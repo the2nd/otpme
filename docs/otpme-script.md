@@ -69,9 +69,9 @@ new one.
 **--sign**  
 Sign the script right away: your signatures of it are made again, with
 their tags; without one you get a new one with the default tags. The
-signatures of others stay as they are. With **enable_autosign** on your
-user, see **otpme-user**(1), or the config parameter **auto_sign**, this
-happens without **--sign**.
+signatures of others stay as they are. With the config parameter
+**auto_sign** of the script, or **sign_changes** of your login token or
+user, see **otpme**(7), this happens without **--sign**.
 
 **del** \[**--no-trash**\] *script*  
 Delete the script. It goes to the trash, see **otpme-trash**(1);
@@ -489,9 +489,8 @@ script or its units say. The full descriptions are in **otpme**(7).
 
 **auto_sign (bool, default: false)**  
 Whether **add** signs the script, as **--sign** does; so do **add -r**,
-**edit** and a **copy** to a new script. A value on the token you are
-signed in with counts first. **enable_autosign** of your user signs as
-well, see **otpme-user**(1).
+**edit** and a **copy** to a new script. **sign_changes** of your login
+token or user signs as well, see **otpme**(7).
 
 **auto_revoke (bool, default: true)**  
 Whether a signature is revoked when it goes: when you sign again with

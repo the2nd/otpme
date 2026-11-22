@@ -32,6 +32,7 @@ table_headers = [
                 "accessgroups (m)",
                 "sync_users",
                 "sync_groups",
+                "sync_roles",
                 "logins",
                 "policies",
                 "inherit",
@@ -74,7 +75,8 @@ def register():
 
 def row_getter(realm, site, host_order, host_data, acls, object_type=None,
     limit=None, max_roles=5, max_tokens=5, max_sync_users=5, max_sync_groups=5,
-    max_policies=5, output_fields=None, acl_checker=None, **kwargs):
+    max_sync_roles=5, max_policies=5, output_fields=None, acl_checker=None,
+    **kwargs):
     """ Build table rows for hosts. """
     if output_fields is None:
         output_fields = []
@@ -87,6 +89,7 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
         max_tokens = limit
         max_sync_users = limit
         max_sync_groups = limit
+        max_sync_roles = limit
         max_policies = limit
     for host_uuid in host_order:
         row = []
@@ -427,6 +430,39 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
         elif "sync_groups" in output_fields:
             if group_access:
                 row.append("")
+            else:
+                row.append("-")
+        # Sync roles.
+        if "sync_roles" in output_fields:
+            if check_acl("view:sync_roles"):
+                host_roles = []
+                return_attrs = ['name', 'site', 'enabled']
+                host_roles_count, \
+                host_roles_result = backend.search(object_type="role",
+                                                attribute="uuid",
+                                                value="*",
+                                                join_object_type=object_type,
+                                                join_search_attr="uuid",
+                                                join_search_val=host_uuid,
+                                                join_attribute="sync_role",
+                                                order_by="rel_path",
+                                                max_results=max_sync_roles,
+                                                return_query_count=True,
+                                                return_attributes=return_attrs)
+                for role_uuid in host_roles_result:
+                    role_data = host_roles_result[role_uuid]
+                    role_string = role_data['name']
+                    # A sync role may be of another site.
+                    if role_data['site'] != site:
+                        role_string = f"{role_data['site']}/{role_string}"
+                    if not role_data['enabled'][0]:
+                        role_string += " (D)"
+                    host_roles.append(role_string)
+                if host_roles_count > max_sync_roles:
+                    msg = _("({processed_roles} of {roles_count} roles total)")
+                    msg = msg.format(processed_roles=len(host_roles), roles_count=host_roles_count)
+                    host_roles.append(msg)
+                row.append("\n".join(host_roles))
             else:
                 row.append("-")
         # Logins limited.

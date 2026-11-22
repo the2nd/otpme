@@ -181,8 +181,8 @@ a signer makes of the tags, is in **otpme-role**(1). A token that cannot
 be signed with **--sign** is an error.
 
 **--no-auto-sign**  
-Do not sign, whatever the **auto_sign** of the host or the **autosign**
-setting of your own user says.
+Do not sign, whatever the **auto_sign** of the host or the
+**sign_changes** of your login token or user says.
 
 **--auto-remove *time***  
 Take the token away again at *time*: **+1D** from now, or a date like
@@ -352,6 +352,11 @@ Needs the ACL **view:sync_users**.
 **list_sync_groups** \[**--return-type** *TYPE*\] *host*  
 The sync groups of the host.
 
+**list_sync_roles** \[**--return-type** *TYPE*\] *host*  
+The sync roles of the host. A role of another site is printed as
+***site*/*name***.  
+Needs the ACL **view:sync_roles**.
+
 **list_dynamic_groups *host***  
 The dynamic groups of the host, with those of the roles it is in.
 
@@ -449,6 +454,9 @@ are off.
 The sync users of the host and of its roles always come along, and so do
 the default tokens of the users and the destinations of link tokens.
 
+The users of the sync roles count with either switch, see
+**add_sync_role**.
+
 **add_sync_user *host* *user***  
 Sync this user to the host whether or not they ever log in there, so the
 machine can resolve them — where it holds their home directory, for
@@ -465,6 +473,22 @@ sync groups are enabled.
 
 **remove_sync_group *host* *group***  
 Remove a sync group from the host.
+
+**add_sync_role *host* \[*site***/**\]*role***  
+Sync the users of this role to the host, without allowing them to log
+in. These are the sync users of the role and the owners of its tokens,
+also those of the roles in it. Of their tokens only the default token
+comes along.  
+Use it for users the host has to know, for example the members of a
+password store, see **otpme-pass**(1). To let the users log in, use
+**add_role**.  
+The role can be of another site.  
+Needs the ACL **add:sync_role**.
+
+**remove_sync_role *host* \[*site***/**\]*role***  
+Remove a sync role from the host. A role that is gone can be given by
+its UUID.  
+Needs the ACL **remove:sync_role**.
 
 **enable_sync_groups *host***  
 Start reading the sync groups.
@@ -929,6 +953,10 @@ The VLAN the machine is answered with. See **otpme-vlan**(1).
 Sync her user object even if she never logs in here, so the machine can
 resolve her as the owner of a file.
 
+**otpme-host add_sync_role notebook1 berlin/pass-users**  
+Sync the users of the role **pass-users** of the site **berlin**. They
+cannot log in here by this.
+
 **otpme-host add_dynamic_group notebook1 plugdev**  
 Everybody who logs in here is put into that local group for the session.
 
@@ -979,14 +1007,14 @@ See **Auth On Action Policy** in **otpme-policy**(1). A host has the
 hooks every object type has, and these; a command of another name is in
 brackets:
 
-> add_dynamic_group, add_role, add_sync_group, add_token, change_mac
-> (mac), change_public_key (public_key), disable_jotp,
+> add_dynamic_group, add_role, add_sync_group, add_sync_role, add_token,
+> change_mac (mac), change_public_key (public_key), disable_jotp,
 > disable_jotp_rejoin, disable_lotp, disable_sync_by_login_token,
 > disable_sync_groups, enable_jotp, enable_jotp_rejoin, enable_lotp,
 > enable_sync_by_login_token, enable_sync_groups, gen_jotp, join, leave,
 > limit_logins, remove_dynamic_group, remove_role, remove_sync_group,
-> remove_token, renew_cert, revoke_cert, set_config_parameter (config),
-> unlimit_logins.
+> remove_sync_role, remove_token, renew_cert, revoke_cert,
+> set_config_parameter (config), unlimit_logins.
 
 # FILES
 

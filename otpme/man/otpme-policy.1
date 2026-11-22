@@ -822,7 +822,7 @@ It is assigned to units; every new unit gets \fBobject_templates\fR.
 When a user or host is added to the unit, it gets the template the policy has for its type.
 .PP
 From its template, a user or host gets the policies, extensions, object classes and attributes, and whether ACL inheritance is on.
-A user also gets the group of the template, if none is given; its key, agent, login and auth script and whether they are enabled; and autosign.
+A user also gets the group of the template, if none is given; its key, agent, login and auth script and whether they are enabled; and \fBsign_changes\fR.
 Templates get no template, nor do admins and base or internal users.
 A template given with \fBotpme\-user add \-\-template\fR or \fBotpme\-host add \-\-template\fR wins over the policy.
 \fBotpme\-user add \-\-no\-template\fR and \fBotpme\-host add \-\-no\-template\fR add one without any template.

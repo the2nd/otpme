@@ -884,13 +884,7 @@ class Script(OTPmeObject):
         script_md5sum = stuff.gen_md5(script_md5sum)
         self.script_md5sum = script_md5sum
 
-        auto_sign = False
         if self.auto_sign:
-            auto_sign = True
-        if config.auth_user:
-            if config.auth_user.autosign_enabled:
-                auto_sign = True
-        if auto_sign:
             sign = True
 
         if sign:

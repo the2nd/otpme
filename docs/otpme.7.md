@@ -916,13 +916,23 @@ asks. The option **-f** skips the questions with every policy.
 Object types: site, unit, token
 
 **auto_sign (bool, default: false)**  
-Offer to sign the object after each change.  
-On an object a token can be assigned to — a role, a group, an access
-group, a host or a node — it says to sign the token for that assignment,
-which is what **add_token --sign** does by hand. A host can be told to
-let an SSH key in only with such a signature, see **otpme-role**(1).  
-Object types: site, unit, user, token, script, role, group, accessgroup,
-host, node
+Sign this object when it changes, whoever changes it.  
+This works in two places. When a token is added to a role, group, access
+group, host or node, the token is signed for that assignment, which is
+what **add_token --sign** does by hand. When a script is added or
+changed, the script is signed.  
+If the person who makes the change cannot sign, the command fails. A
+host can be told to let an SSH key in only with such a signature, see
+**otpme-role**(1).  
+Object types: site, unit, script, role, group, accessgroup, host, node
+
+**sign_changes (bool, default: false)**  
+Sign what this user or token changes, in the same two places as
+**auto_sign**.  
+A value on the login token comes first, then the one on its user. False
+does not stop a signature that the object asks for with **auto_sign**.
+**--no-auto-sign** skips the signature for one command.  
+Object types: user, token
 
 **auto_revoke (bool, default: true)**  
 Revoke the signatures of an object when it is changed.  

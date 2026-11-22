@@ -44,7 +44,7 @@ locking.register_lock_type(SYNC_MAP_LOCK_TYPE, module=__file__)
 
 instance_cache_read_times = {}
 multiprocessing.register_shared_dict("sync_map")
-multiprocessing.register_shared_list("sync_map_cache_clear_queue")
+multiprocessing.register_shared_dict("sync_map_cache_clear_queue")
 # The objects ldapd has to drop from its caches. See outdate_ldap_object().
 # Cleared on start: the times in it are monotonic, which starts over
 # after a reboot.
@@ -85,6 +85,7 @@ from otpme.lib.backends.file.file import get_uuid
 from otpme.lib.backends.file.file import index_dump
 from otpme.lib.backends.file.file import index_restore
 from otpme.lib.backends.file.file import index_search
+from otpme.lib.backends.file.file import fast_index_lookup
 from otpme.lib.backends.file.file import object_exists
 from otpme.lib.backends.file.file import get_last_used
 from otpme.lib.backends.file.file import set_last_used
@@ -773,12 +774,14 @@ def get_checksum(object_id: oid.OTPmeOid):
     read_oid = object_id.read_oid
     object_type = object_id.object_type
     # Try to get checksum from index.
-    result = search(attribute="read_oid",
-                    value=read_oid,
-                    object_type=object_type,
-                    return_type="checksum")
-    if result:
-        checksum = result[0]
+    checksum = fast_index_lookup("read_oid", read_oid, "checksum", object_type)
+    if not checksum:
+        result = search(attribute="read_oid",
+                        value=read_oid,
+                        object_type=object_type,
+                        return_type="checksum")
+        if result:
+            checksum = result[0]
 
     if not checksum:
         # Try to get checksum from object config.
@@ -912,33 +915,22 @@ def outdate_sync_map(
                             attribute="uuid",
                             value="*",
                             return_type="oid")
-    try:
-        current_clear_queue = multiprocessing.sync_map_cache_clear_queue
-    except Exception:
-        current_clear_queue = []
     for x in sites_list:
-        x_realm = x.realm
-        x_site = x.site
-        clear_tuple = (x_realm, x_site, object_types)
-        if clear_tuple in current_clear_queue:
-            continue
-        multiprocessing.sync_map_cache_clear_queue.append(clear_tuple)
+        multiprocessing.add_to_clear_queue(
+                                multiprocessing.sync_map_cache_clear_queue,
+                                [x.realm, x.site, object_types])
 
 def clear_outdated_sync_maps():
     """ Remove outdated sync maps from cache. """
     lock_id = "clear_outdated_sync_maps"
     lock = locking.acquire_lock(lock_type=SYNC_MAP_LOCK_TYPE, lock_id=lock_id)
     try:
-        processed = []
-        for x in list(multiprocessing.sync_map_cache_clear_queue):
-            multiprocessing.sync_map_cache_clear_queue.remove(x)
-            if x in processed:
-                continue
+        queue = multiprocessing.sync_map_cache_clear_queue
+        for x in multiprocessing.drain_clear_queue(queue):
             x_realm = x[0]
             x_site = x[1]
             x_object_types = x[2]
             clear_sync_map(realm=x_realm, site=x_site, object_types=x_object_types)
-            processed.append(x)
     finally:
         lock.release_lock()
 

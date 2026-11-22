@@ -49,7 +49,7 @@ def register():
     locking.register_lock_type(LIST_CACHE_LOCK_TYPE, module=__file__)
     # Register shared objects.
     multiprocessing.register_shared_dict("acl_cache")
-    multiprocessing.register_shared_list("acl_cache_clear_queue")
+    multiprocessing.register_shared_dict("acl_cache_clear_queue")
     multiprocessing.register_shared_dict("function_cache_clear_trigger")
     # Register cache modules.
     _register_modules(modules)
@@ -332,12 +332,15 @@ def init():
             decode_acl_cache,
             ]
 
-def add_instance(instance, invalidate=True):
+def add_instance(instance, invalidate=True, notify=True):
     """ Update the instance cache of this process.
 
     There is no cache of instances between processes. There was one,
     pickled into the shared cache; it was too slow to be read and has
     not been for a long time.
+
+    <notify> is whether the other processes are told to drop their
+    caches as well. See add_modified_object() for when they are not.
     """
     from otpme.lib import config
     if not instance.oid:
@@ -361,14 +364,14 @@ def add_instance(instance, invalidate=True):
         ## Clear object cache.
         #instance_cache.invalidate(object_type)
         # Clear search cache.
-        index_cache.invalidate()
-        search_cache.invalidate()
-        index_search_cache.invalidate()
+        index_cache.invalidate(shared=notify)
+        search_cache.invalidate(shared=notify)
+        index_search_cache.invalidate(shared=notify)
         if object_type in config.tree_object_types:
             # Clear ldif cache.
-            ldif_cache.invalidate()
+            ldif_cache.invalidate(shared=notify)
             # Clear LDAP cache.
-            ldap_search_cache.invalidate()
+            ldap_search_cache.invalidate(shared=notify)
 
     # Whether this process keeps instances of its own is asked here
     # and not at the top: the invalidation above has to happen either
@@ -505,27 +508,20 @@ def get_acl(object_uuid, token_uuid, acl):
 
 def outdate_acl_cache(object_uuid=None, token_uuid=None):
     """ Make sure ACL caches are cleared. """
-    clear_tuple = (object_uuid, token_uuid)
-    try:
-        _list = multiprocessing.acl_cache_clear_queue
-    except Exception:
-        _list = []
-    if clear_tuple in _list:
-        return
-    multiprocessing.acl_cache_clear_queue.append(clear_tuple)
+    multiprocessing.add_to_clear_queue(multiprocessing.acl_cache_clear_queue,
+                                        [object_uuid, token_uuid])
 
 def clear_outdated_acl_cache():
     """ Remove outdated ACL from cache. """
     lock = locking.acquire_lock(lock_type=ACL_CACHE_LOCK_TYPE, lock_id="clear")
-    for clear_tuple in list(multiprocessing.acl_cache_clear_queue):
-        try:
-            multiprocessing.acl_cache_clear_queue.remove(clear_tuple)
-        except ValueError:
-            pass
-        object_uuid = clear_tuple[0]
-        token_uuid = clear_tuple[1]
-        clear_acl_cache(object_uuid=object_uuid, token_uuid=token_uuid)
-    lock.release_lock()
+    try:
+        queue = multiprocessing.acl_cache_clear_queue
+        for clear_entry in multiprocessing.drain_clear_queue(queue):
+            object_uuid = clear_entry[0]
+            token_uuid = clear_entry[1]
+            clear_acl_cache(object_uuid=object_uuid, token_uuid=token_uuid)
+    finally:
+        lock.release_lock()
 
 def clear_acl_cache(object_uuid=None, token_uuid=None):
     """ Clear objects ACL cache. """
@@ -575,7 +571,18 @@ def dump_acl_cache(object_id=None, search_regex=None):
     return dump_data
 
 def add_modified_object(o):
-    """ Add modified object to cache. """
+    """ Add modified object to cache.
+
+    The change is in the memory of this process and nowhere else, so
+    only our own caches are dropped. Telling the others now tells them
+    nothing: what they would read is still the old state. They are told
+    when it is stored -- by commit() after the index is committed, by
+    write_config() without a transaction, and by index_add(). This was
+    a trigger for five caches on every change of an object, about half
+    of all cache invalidations of a mass add (measured 2026-11-21).
+
+    An offline object is written past all of that, so it still tells.
+    """
     read_oid = o.oid.read_oid
     proc_id = multiprocessing.get_id()
     if not proc_id in modified_objects:
@@ -585,7 +592,7 @@ def add_modified_object(o):
     if not read_oid in modified_objects[proc_id]:
         modified_objects[proc_id].append(read_oid)
     modified_objects_cache[proc_id][read_oid] = o
-    add_instance(instance=o)
+    add_instance(instance=o, notify=bool(o.offline))
 
 def get_modified_object(object_id):
     """ Get cached (modified) object. """

@@ -825,22 +825,6 @@ cmd_help = {
                                 },
                 },
 
-    'enable_autosign'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-user enable_autosign {user}'),
-                    'cmd'   :   '<|object|>',
-                    '_help' :   {
-                                    'cmd'                   : _('Enable auto-sign feature of user.'),
-                                },
-                },
-
-
-    'disable_autosign'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-user disable_autosign {user}'),
-                    'cmd'   :   '<|object|>',
-                    '_help' :   {
-                                    'cmd'                   : _('Disable auto-sign feature of user.'),
-                                },
-                },
     'find_groups'   : {
                     '_cmd_usage_help' : _('Usage: otpme-user find_groups [--return-type <type>] {user}'),
                     'cmd'   :   '--return-type :"return_type": [|object|]',

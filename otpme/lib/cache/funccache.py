@@ -37,6 +37,13 @@ from otpme.lib.exceptions import *
 
 #debug_caches = []
 
+# How long a clear trigger stays in the shared cache.
+CLEAR_TRIGGER_EXPIRE = 3600
+# A cache not asked about for this long may have missed a trigger that
+# has expired since, so what it holds is not believed any more. Below the
+# expiry: asked within this time, every trigger since is still there.
+CLEAR_TRIGGER_MAX_AGE = CLEAR_TRIGGER_EXPIRE - 60
+
 _CacheInfo = collections.namedtuple('CacheInfo', [
     'hits', 'misses', 'maxsize', 'currsize'
 ])
@@ -76,6 +83,8 @@ class Cache(object):
         self._stats = {}
         self._caches = {}
         self.last_clear = {}
+        # When each cache was last asked about its triggers.
+        self.last_checked = {}
         self._shared_caches = {}
         self.caches = caches
         self.shared = shared
@@ -132,6 +141,7 @@ class Cache(object):
             self._caches[cache_name] = {}
         self._caches[cache_name]['cache'] = new_cache
         self._stats[cache_name] = [0, 0]
+        self.last_checked[cache_name] = time.time()
         if config.debug_level("func_cache_adds") > 0 \
         or config.debug_level("func_cache_hits") > 0:
             log_msg = _("Initialized cache: {name} ({cache_name}): {cache_type}:maxsize={maxsize}", log=True)[1]
@@ -565,18 +575,31 @@ class FuncCache(object):
                     whether to believe it. With nothing found the
                     function runs anyway.
 
-                    Every cache the trigger names is thrown away, not
-                    only the one asked about -- the others hold stale
-                    values too, and this is where we know. Returns
-                    False when the value the caller found went with
-                    them.
+                    Only two triggers are asked for, in one roundtrip:
+                    the one for all caches and the one for this cache.
+                    Each has a key of its own, see invalidate(). Returns
+                    False when the value the caller found is stale.
+
+                    A trigger expires. A cache nobody asked about for
+                    that long may have missed one, so it goes.
                     """
-                    try:
-                        clear_trigger = multiprocessing.function_cache_clear_trigger[self.name].copy()
-                    except KeyError:
+                    now = time.time()
+                    last_checked = _cache.last_checked.get(wanted_cache)
+                    _cache.last_checked[wanted_cache] = now
+                    if last_checked is None \
+                    or now - last_checked >= CLEAR_TRIGGER_MAX_AGE:
+                        _cache.clear_cache(cache_name=wanted_cache)
+                        return False
+                    all_key = self.get_trigger_key("all")
+                    name_key = self.get_trigger_key(wanted_cache)
+                    triggers = multiprocessing.function_cache_clear_trigger.get_multi([all_key, name_key])
+                    if not triggers:
                         return True
-                    if not clear_trigger:
-                        return True
+                    clear_trigger = {}
+                    if all_key in triggers:
+                        clear_trigger["all"] = triggers[all_key]
+                    if name_key in triggers:
+                        clear_trigger[wanted_cache] = triggers[name_key]
                     still_valid = True
                     for cache_name in clear_trigger:
                         clear_time = clear_trigger[cache_name]
@@ -639,30 +662,23 @@ class FuncCache(object):
         if trigger_name is None:
             trigger_name = "all"
         if shared:
-            # Make sure we update the clear trigger to get other processes notified.
-            if trigger_name == "all":
-                # Nothing to read first. This trigger says that every
-                # cache of this name is stale, whatever anybody else
-                # wrote before: a reader that finds it throws all of its
-                # caches away, which is more than any of the finer
-                # triggers would have made it do. So they can go with it.
-                #
-                # It is worth the special case because it is the only
-                # trigger there is in the write path -- a written object
-                # invalidates around two dozen caches, none of them by
-                # name -- and reading the old value before writing the
-                # new one is a roundtrip to the shared cache each time.
-                clear_trigger = {}
-            else:
-                try:
-                    clear_trigger = multiprocessing.function_cache_clear_trigger[self.name].copy()
-                except Exception:
-                    clear_trigger = {}
-            clear_trigger[trigger_name] = time.time()
-            # Expire clear trigger after 1h. This is required for caches based on
-            # object UUID which would otherwise grow forever.
-            multiprocessing.function_cache_clear_trigger.add(self.name,
-                                                            clear_trigger,
-                                                            expire=3600)
+            # Tell the other processes, with a key per trigger. They were
+            # one dict per cache, read, added to and written back. For
+            # index_acl_cache, which has a cache per object UUID, that
+            # dict held every object written in the last hour: 1.2 MB at
+            # 12,000 users, for every object written and every value read
+            # (measured 2026-11-21). And of two processes doing it at the
+            # same time, one lost its trigger.
+            #
+            # The expiry is there for the caches by object UUID, whose
+            # triggers would otherwise stay for ever.
+            multiprocessing.function_cache_clear_trigger.add(
+                                        self.get_trigger_key(trigger_name),
+                                        time.time(),
+                                        expire=CLEAR_TRIGGER_EXPIRE)
         # Get cache of this thread.
         _cache.clear_cache(cache_name)
+
+    def get_trigger_key(self, trigger_name):
+        """ The key of a clear trigger in the shared dict. """
+        return f"{self.name}:{trigger_name}"

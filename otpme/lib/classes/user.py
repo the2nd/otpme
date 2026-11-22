@@ -169,7 +169,6 @@ write_value_acls = {
                     # ACLs on the token, not on its user.
                     "enable"    : [
                                 "disabled_login",
-                                "autosign",
                                 "auth_script",
                                 "login_script",
                                 "auto_mount",
@@ -178,7 +177,6 @@ write_value_acls = {
                                 ],
                     "disable"   : [
                                 "disabled_login",
-                                "autosign",
                                 "auth_script",
                                 "login_script",
                                 "auto_mount",
@@ -468,22 +466,6 @@ commands = {
                 'exists'    : {
                     'method'            : 'disable_disabled_login',
                     'job_type'          : 'thread',
-                    },
-                },
-            },
-    'enable_autosign'   : {
-            'default'    : {
-                'exists'    : {
-                    'method'            : 'enable_autosign',
-                    'job_type'          : 'process',
-                    },
-                },
-            },
-    'disable_autosign'   : {
-            'default'    : {
-                'exists'    : {
-                    'method'            : 'disable_autosign',
-                    'job_type'          : 'process',
                     },
                 },
             },
@@ -1329,8 +1311,6 @@ def register_hooks():
     config.register_auth_on_action_hook("user", "disable_disabled_login")
     config.register_auth_on_action_hook("user", "enable_auto_mount")
     config.register_auth_on_action_hook("user", "disable_auto_mount")
-    config.register_auth_on_action_hook("user", "enable_autosign")
-    config.register_auth_on_action_hook("user", "disable_autosign")
     config.register_auth_on_action_hook("user", "change_sign_private_key")
     config.register_auth_on_action_hook("user", "change_encrypt_private_key")
     config.register_auth_on_action_hook("user", "change_sign_public_key")
@@ -1963,8 +1943,6 @@ class User(OTPmeObject):
         self.encrypt_key_type = "rsa"
         # Token that owns the users keys.
         self.keys_token = None
-        # Indicates if user auto-sign feature is enabled.
-        self.autosign_enabled = False
         # The OTPmeScript used to handle users private key.
         self.key_script = None
         # The OTPmeScript used to start/stop users gpg/ssh-agent.
@@ -2003,7 +1981,6 @@ class User(OTPmeObject):
                             # What nsscache builds a passwd entry from
                             # it reads off the index.
                             #"EXTENSION_ATTRIBUTES",
-                            "AUTOSIGN_ENABLED",
                             "ALLOW_DISABLED_LOGIN",
                             "AUTO_MOUNT",
                             "KEY_CACHE_TIME",
@@ -2025,7 +2002,6 @@ class User(OTPmeObject):
                             "DEFAULT_TOKEN",
                             "EXTENSIONS",
                             "EXTENSION_ATTRIBUTES",
-                            "AUTOSIGN_ENABLED",
                             "ALLOW_DISABLED_LOGIN",
                             "AUTO_MOUNT",
                             "KEY_CACHE_TIME",
@@ -2034,6 +2010,9 @@ class User(OTPmeObject):
                             "ACLS",
                             "ACL_INHERITANCE_ENABLED",
                             "CONFIG_PARAMS:allow_temp_passwords",
+                            # A user can change objects of another site,
+                            # and that site reads this of its copy.
+                            "CONFIG_PARAMS:sign_changes",
                             # Which device token roles this user may
                             # carry. Roles of any site may be named, so
                             # the sites those roles live on need the
@@ -2119,12 +2098,6 @@ class User(OTPmeObject):
                                                         'var_name'  : 'cache_private_key',
                                                         'type'      : bool,
                                                         'default'   : False,
-                                                        'required'  : False,
-                                                    },
-
-                        'AUTOSIGN_ENABLED'          : {
-                                                        'var_name'  : 'autosign_enabled',
-                                                        'type'      : bool,
                                                         'required'  : False,
                                                     },
 
@@ -6407,76 +6380,6 @@ class User(OTPmeObject):
 
         return self._cache(callback=callback)
 
-    @check_acls(['enable:autosign'])
-    @object_lock()
-    @audit_log()
-    @object_changelog("enable autosign")
-    def enable_autosign(
-        self,
-        force: bool=False,
-        run_policies: bool=True,
-        callback: JobCallback=default_callback,
-        _caller: str="API",
-        **kwargs,
-        ):
-        """ Enable user auto-sign feature. """
-        msg = _("Enable autosign for user '{user_name}'? Objects the user changes get signed automatically.: ")
-        msg = msg.format(user_name=self.name)
-        if not self.ask_change_confirmation(msg, force=force, callback=callback):
-            return callback.abort()
-
-        if run_policies:
-            try:
-                self.run_policies("modify",
-                                callback=callback,
-                                _caller=_caller)
-                self.run_policies("enable_autosign",
-                                callback=callback,
-                                _caller=_caller)
-            except Exception as e:
-                msg = _("Error running policies: {e}")
-                msg = msg.format(e=e)
-                return callback.error(msg)
-
-        self.autosign_enabled = True
-
-        return self._cache(callback=callback)
-
-    @check_acls(['disable:autosign'])
-    @object_lock()
-    @audit_log()
-    @object_changelog("disable autosign")
-    def disable_autosign(
-        self,
-        force: bool=False,
-        run_policies: bool=True,
-        callback: JobCallback=default_callback,
-        _caller: str="API",
-        **kwargs,
-        ):
-        """ Disable user auto-sign feature. """
-        msg = _("Disable autosign for user '{user_name}'?: ")
-        msg = msg.format(user_name=self.name)
-        if not self.ask_change_confirmation(msg, force=force, callback=callback):
-            return callback.abort()
-
-        if run_policies:
-            try:
-                self.run_policies("modify",
-                                callback=callback,
-                                _caller=_caller)
-                self.run_policies("disable_autosign",
-                                callback=callback,
-                                _caller=_caller)
-            except Exception as e:
-                msg = _("Error running policies: {e}")
-                msg = msg.format(e=e)
-                return callback.error(msg)
-
-        self.autosign_enabled = False
-
-        return self._cache(callback=callback)
-
     @check_acls(['enable:auth_script'])
     @object_lock()
     @audit_log()
@@ -7568,15 +7471,14 @@ class User(OTPmeObject):
                     self.disable_auth_script(force=True,
                                             verify_acls=False)
 
-        # Handle auto sign setting
-        if template and template.autosign_enabled != self.autosign_enabled:
-            # As the template has it: this was the wrong way round.
-            if template.autosign_enabled:
-                self.enable_autosign(force=True,
-                                    verify_acls=False,
-                                    callback=callback)
-            else:
-                self.disable_autosign(force=True,
+        # Signs what it changes as the template does, if that says.
+        if template:
+            sign_changes = template.get_config_parameter("sign_changes",
+                                                        recursive=False)
+            if sign_changes is not None:
+                self.set_config_param("sign_changes",
+                                    sign_changes,
+                                    force=True,
                                     verify_acls=False,
                                     callback=callback)
 
@@ -7960,12 +7862,12 @@ class User(OTPmeObject):
             lines.append("\tauto-mount:\t\t-\n")
 
         if view_acl or edit_acl:
-            autosign = "Disabled"
-            if self.autosign_enabled:
-                autosign = "Enabled"
-            lines.append(f"\tauto-sign:\t\t{autosign}\n")
+            sign_changes = "Disabled"
+            if self.get_config_parameter("sign_changes", recursive=False):
+                sign_changes = "Enabled"
+            lines.append(f"\tsign-changes:\t\t{sign_changes}\n")
         else:
-            lines.append("\tauto-sign:\t\t-\n")
+            lines.append("\tsign-changes:\t\t-\n")
 
         if view_acl or edit_acl:
             lines.append(f"\tkey-mode:\t\t{self.key_mode}\n")

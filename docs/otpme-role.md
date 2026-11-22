@@ -156,10 +156,9 @@ host does not trust cannot get a key onto it by putting a token into a
 role. The host side of this is **otpme-tool add_signer --signer-type
 token,** see **otpme-tool**(1).
 
-Signing usually happens on its own. It does when the token you are
-logged in with says **auto_sign**, when you have auto-sign switched on
-as a user, or when the role, its unit or its site say **auto_sign** (see
-**otpme**(7)).
+Signing usually happens on its own. It does when the role, its unit or
+its site say **auto_sign**, or when your login token or your user says
+**sign_changes** (see **otpme**(7)).
 
 Some token types cannot be signed at all. Those are added without a
 signature. A link token can be signed when the token it points at can,

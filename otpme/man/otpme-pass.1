@@ -84,6 +84,10 @@ With \fBPIN_USER_KEYS\fR in
 .BR otpme.conf (5),
 the host also checks the encrypt public key of each member against the one
 written down on the host.
+The host must know the members for this.
+.B otpme\-host add_sync_role
+brings the users of a role to the host, without allowing them to log in, see
+.BR otpme\-host (1).
 .SS Who may do what
 ACLs decide what a user may do with a password object.
 The key decides whether the user can read it.

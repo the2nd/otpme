@@ -179,7 +179,7 @@ A disabled token or role counts for nothing.
 \fBadd_token\fR [\fB\-\-sign\fR] [\fB\-\-tags\fR \fItag1,tag2\fR] [\fB\-\-no\-auto\-sign\fR] [\fB\-\-auto\-remove\fR \fItime\fR] \fIgroup\fR \fItoken\fR
 Put a token (\fI<user>/<token>\fR) into the group.
 .br
-It is signed when you ask for it, or when auto_sign is on: for you, or as config parameter of the group.
+It is signed when you ask for it, when the group says \fBauto_sign\fR, or when your login token or user says \fBsign_changes\fR.
 The signature is made with your login token and says the token is in this group.
 A token signer of a host that wants this tag (\fBotpme\-tool add_signer \-\-tag group:<group>\fR) lets only the SSH keys of signed members in, see
 .BR otpme\-tool (1).
@@ -628,9 +628,8 @@ What each of them does, and how a parameter is resolved, is in
 .TP
 .B auto_sign \fR(bool, default: false)
 Whether \fBadd_token\fR signs the token it puts into the group, as \fB\-\-sign\fR does, see above.
-One set on your login token itself comes first and counts for everything you change.
-\fBenable_autosign\fR of your user signs as well, see
-.BR otpme\-user (1).
+\fBsign_changes\fR of your login token or user signs as well, see
+.BR otpme (7).
 \fB\-\-no\-auto\-sign\fR skips it for one call.
 .TP
 .B changelog \fR(bool, default: true)

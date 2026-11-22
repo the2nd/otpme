@@ -998,8 +998,6 @@ class JoinHandler(object):
 
         # Remove realm data.
         remove_files = [
-                    # FIXME: remove site cert files.
-                    #config.ssl_site_cert_file,
                     config.ssl_ca_file,
                     ]
 
@@ -1024,6 +1022,10 @@ class JoinHandler(object):
             # off the host object on leave, so a private key kept here
             # would match nothing.
             remove_files.append(config.host_key_file)
+
+            # A site cert is pinned: a join does not replace one that is
+            # there, and the old one fails the preauth of a new realm.
+            remove_files += host.get_site_cert_files()
 
             # Remove data from backend.
             backend.drop()

@@ -76,7 +76,9 @@ A user without an encrypt public key gets no key. OTPme says so.
 
 With **PIN_USER_KEYS** in **otpme.conf**(5), the host also checks the
 encrypt public key of each member against the one written down on the
-host.
+host. The host must know the members for this. **otpme-host
+add_sync_role** brings the users of a role to the host, without allowing
+them to log in, see **otpme-host**(1).
 
 ## Who may do what
 

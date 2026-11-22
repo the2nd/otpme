@@ -270,15 +270,6 @@ Needs the ACL **delete:sso_terms**.
 **enable_auto_mount *user* / **disable_auto_mount** *user***  
 See **User Management** above.
 
-**enable_autosign *user***  
-Sign every object this user changes, without asking.  
-It works next to the config parameter **auto_sign** (see **otpme**(7)):
-one of the two is enough for the signature to happen.
-
-**disable_autosign *user***  
-Do not sign automatically any more. An object whose **auto_sign** says
-otherwise is still signed.
-
 ## User Scripts
 
 The script options after **--** say how the script gets its values:
@@ -1213,13 +1204,12 @@ brackets:
 > change_login_script (login_script), change_sign_private_key
 > (sign_private_key), change_sign_public_key (sign_public_key), decrypt,
 > del_keys, del_photo, del_token, deploy_token, disable_admin_access,
-> disable_auth_script, disable_auto_mount, disable_autosign,
-> disable_disabled_login, disable_key_caching, disable_login_script,
-> dump_photo, enable_admin_access, enable_auth_script,
-> enable_auto_mount, enable_autosign, enable_disabled_login,
-> enable_key_caching, enable_login_script, encrypt, gen_keys, move,
-> pre_add_token, reset_sso_terms, set_config_parameter (config),
-> show_sso_terms, sign, unblock, verify.
+> disable_auth_script, disable_auto_mount, disable_disabled_login,
+> disable_key_caching, disable_login_script, dump_photo,
+> enable_admin_access, enable_auth_script, enable_auto_mount,
+> enable_disabled_login, enable_key_caching, enable_login_script,
+> encrypt, gen_keys, move, pre_add_token, reset_sso_terms,
+> set_config_parameter (config), show_sso_terms, sign, unblock, verify.
 
 # SEE ALSO
 

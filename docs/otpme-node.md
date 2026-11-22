@@ -189,8 +189,8 @@ a signer makes of the tags, is in **otpme-role**(1). A token that cannot
 be signed with **--sign** is an error.
 
 **--no-auto-sign**  
-Do not sign, whatever the **auto_sign** of the node or the **autosign**
-setting of your own user says.
+Do not sign, whatever the **auto_sign** of the node or the
+**sign_changes** of your login token or user says.
 
 **--auto-remove *time***  
 Take the token away again at *time*: **+1D** from now, or a date like

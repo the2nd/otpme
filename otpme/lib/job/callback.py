@@ -205,6 +205,16 @@ class JobCallback(object):
             if not o or not o._modified:
                 continue
             objects.append(o)
+        # Done with them, whatever comes of the write: they are out of
+        # the cache. Kept, every next call went through all of them again
+        # and invalidated the caches of each. A job calls this once, the
+        # workers of mass_object_add after every object: at 5,600 users
+        # that was 56 % of their time and the run got slower with every
+        # user (measured 2026-11-21). With no_backend_writes they stay,
+        # as they stay in the cache.
+        if not config.no_backend_writes:
+            self.modified_objects = []
+            self._modified_object_ids = set()
         if not objects:
             return []
 
@@ -267,10 +277,33 @@ class JobCallback(object):
         self._modified_object_ids = set()
 
     def release_cache_locks(self):
-        """ Release all 'cached' locks. """
-        for o in list(self.locked_objects):
-            self.locked_objects.remove(o)
-            o.release_lock(lock_caller="cached")
+        """ Release all 'cached' locks and let go of their objects.
+
+        _write() gives the lock back and leaves the object in our list,
+        so it may not be ours to release any more: asked anyway, a lock
+        that somebody else still holds refuses the unknown caller.
+
+        The list holds whole instances. A job ends soon after, but the
+        workers of mass_object_add use one callback for all their objects
+        and call this after each of them. Without that every user and
+        token a worker added stayed in its memory, 3 GB for 16 workers
+        at 5,000 users until the OOM killer came, and every change of an
+        object searched the whole list (add_locked_object()).
+
+        One lock that cannot be given back does not stop the others.
+        """
+        locked_objects = self.locked_objects
+        self.locked_objects = []
+        for o in locked_objects:
+            _lock = o._object_lock
+            if _lock is None or "cached" not in _lock.lock_callers:
+                continue
+            try:
+                o.release_lock(lock_caller="cached")
+            except Exception as e:
+                log_msg = _("Failed to release cached lock: {object_id}: {error}", log=True)[1]
+                log_msg = log_msg.format(object_id=o.oid, error=e)
+                self.logger.warning(log_msg)
 
     def handle_exception(method):
         """ Raise exception. """

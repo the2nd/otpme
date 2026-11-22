@@ -1407,6 +1407,9 @@ class Token(OTPmeObject):
                             "DYNAMIC_GROUPS",
                             "CONFIG_PARAMS:allow_temp_passwords",
                             "CONFIG_PARAMS:vlans",
+                            # Says more than its user about what is
+                            # changed with it, on another site as well.
+                            "CONFIG_PARAMS:sign_changes",
                             ]
                         },
                     }

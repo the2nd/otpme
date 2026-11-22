@@ -169,11 +169,12 @@ for nothing.
 
 **add_token** \[**--sign**\] \[**--tags** *tag1,tag2*\] \[**--no-auto-sign**\] \[**--auto-remove** *time*\] *group* *token*  
 Put a token (*\<user\>/\<token\>*) into the group.  
-It is signed when you ask for it, or when auto_sign is on: for you, or
-as config parameter of the group. The signature is made with your login
-token and says the token is in this group. A token signer of a host that
-wants this tag (**otpme-tool add_signer --tag group:\<group\>**) lets
-only the SSH keys of signed members in, see **otpme-tool**(1).  
+It is signed when you ask for it, when the group says **auto_sign**, or
+when your login token or user says **sign_changes**. The signature is
+made with your login token and says the token is in this group. A token
+signer of a host that wants this tag (**otpme-tool add_signer --tag
+group:\<group\>**) lets only the SSH keys of signed members in, see
+**otpme-tool**(1).  
 Needs **add:token**.
 
 **--sign**  
@@ -608,10 +609,9 @@ resolved, is in **otpme**(7).
 
 **auto_sign (bool, default: false)**  
 Whether **add_token** signs the token it puts into the group, as
-**--sign** does, see above. One set on your login token itself comes
-first and counts for everything you change. **enable_autosign** of your
-user signs as well, see **otpme-user**(1). **--no-auto-sign** skips it
-for one call.
+**--sign** does, see above. **sign_changes** of your login token or user
+signs as well, see **otpme**(7). **--no-auto-sign** skips it for one
+call.
 
 **changelog (bool, default: true)**  
 Whether the commands on this group are written to its changelog.

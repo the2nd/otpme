@@ -106,6 +106,34 @@ def register_module_var(v_name, v_type):
     module = sys.modules[MODULE_PATH]
     setattr(module, v_name, v_type)
 
+def add_to_clear_queue(queue, entry):
+    """ Note in a shared dict that something is to be cleared.
+
+    A key per entry, named after what it says, so the same thing asked
+    for again is the same key. The clear queues were shared lists: one
+    JSON value, read and written whole under one lock for every entry,
+    and asked for duplicates with a tuple where JSON gives back lists, so
+    they never found one. On a mass add of 8,700 users one held 18,652
+    entries of which 4 differed, 16 workers queued behind its lock, and
+    the run fell from 4.3 to 1.2 users per second (measured 2026-11-21).
+    """
+    key = stuff.gen_md5(json.dumps(entry))
+    queue.add(key, entry)
+
+def drain_clear_queue(queue):
+    """ Yield what a clear queue holds, each entry taken out first.
+
+    In that order: the same thing asked for again while it is being
+    cleared is a new entry, and stays for the next round. One somebody
+    else took in the meantime is theirs.
+    """
+    for key in list(queue.keys()):
+        try:
+            entry = queue.delete(key)
+        except KeyError:
+            continue
+        yield entry
+
 def register_shared_dict(name, clear=False, locking=False, pickle=False):
     """ Register shared dict. """
     global shared_objects

@@ -440,6 +440,30 @@ class RedisHandler(object):
 # redis, and pays more the fuller redis gets. Whoever needs to know
 # which keys a dict holds asks the set it keeps (RedisDict).
 
+    def set_and_remember(self, key, value, keys_set, ex=None):
+        """ Set a key and add it to the set of keys of its dict.
+
+        In one roundtrip. Each write of a shared dict was two, and the
+        second one nearly always told redis what it knew: the clear
+        triggers of the function caches are written over and over, about
+        500 times per user of a mass add. Not a MULTI, the two do not
+        have to happen as one: clear() copes with either being missing.
+        """
+        try:
+            pipeline = self.redis_db.pipeline(transaction=False)
+            pipeline.set(key, value, ex=ex)
+            pipeline.sadd(keys_set, key)
+            return pipeline.execute()
+        except (redis.ConnectionError, redis.ResponseError) as e:
+            msg, log_msg = _("Redis error: {error}", log=True)
+            msg = msg.format(error=e)
+            log_msg = log_msg.format(error=e)
+            if "set" in self.raise_exceptions:
+                raise KeyError(msg) from e
+            if not self.connection_error_logged:
+                self.connection_error_logged = True
+                self.logger.critical(log_msg)
+
     def set(self, *args, **kwargs):
         try:
             return self.redis_db.set(*args, **kwargs)
@@ -691,10 +715,8 @@ class RedisDict(SharedDict):
         if self.locking:
             _lock = locking.acquire_lock(lock_type=LOCK_TYPE, lock_id=_key)
         try:
-            # Add key.
+            # Add key, and remember it so clear() finds it without a scan.
             self._add(_key, value, expire=expire, **kwargs)
-            # Remember it, so clear() finds it without a scan.
-            self.redis_db.sadd(self.keys_set_id, _key)
             if self.refresh_keys:
                 # Set key expire time.
                 if expire is not None:
@@ -759,10 +781,7 @@ class RedisDict(SharedDict):
         if self.compression:
             value = stuff.compress(value, self.compression)
         #self.redis_db.mset({key:value})
-        if expire is None:
-            self.redis_db.set(key, value)
-        else:
-            self.redis_db.set(key, value, ex=expire)
+        self.redis_db.set_and_remember(key, value, self.keys_set_id, ex=expire)
 
     def _get(self, key):
         # Get value (single roundtrip; None means missing key since

@@ -57,22 +57,74 @@ MASS_ADD_COLUMNS = {
                 'role'  : 5,
                 }
 
-def mass_add_summary(added, failures, verify_only=False,
-    callback=default_callback):
+def interleave_by_group(work_plan):
+    """ The users of a work plan with their default groups taking turns.
+
+    Adding a user takes the object lock of its default group twice. With
+    the users of a group one after the other, all workers want the same
+    lock: of 16 workers 3.6 were waiting on average, up to 12, and the
+    time per user went from 0.32 to 0.76 seconds. In turns it was 0.2
+    waiting and 0.32 seconds still after 1400 users (14 groups of 1000
+    users, measured 2026-11-21).
+
+    Only within a run of users: the job waits for one type to finish
+    before the next begins, so what a line depends on stays before it.
+    The users of a group keep their order.
+    """
+    result = []
+    start = 0
+    while start < len(work_plan):
+        object_type = work_plan[start][0]
+        end = start
+        while end < len(work_plan) and work_plan[end][0] == object_type:
+            end += 1
+        run = work_plan[start:end]
+        start = end
+        if object_type != "user":
+            result += run
+            continue
+        by_group = {}
+        for x in run:
+            by_group.setdefault(x[2].get('group'), []).append(x)
+        longest = max(len(x) for x in by_group.values())
+        for i in range(longest):
+            for members in by_group.values():
+                if i < len(members):
+                    result.append(members[i])
+    return result
+
+def mass_add_summary(added, failures, verify_only=False, start_time=None,
+    end_time=None, callback=default_callback):
     """ What otpme-tool mass_object_add ends with: how many objects were
     added (or, with --verify-only, can be), and every line that was not,
     with why. With failures it ends as an error, so a script running it
-    sees that something was left out. """
+    sees that something was left out.
+
+    With <start_time> and <end_time> also how long it took. These come
+    last, so a long list of failures does not push them out of sight. """
     if verify_only:
         msg = _("CSV checked: {count} object(s) can be added, {failed} cannot.")
     else:
         msg = _("Added {count} object(s), {failed} not added.")
     msg = msg.format(count=added, failed=len(failures))
-    if not failures:
-        return callback.ok(msg)
-    lines = [msg, _("Not added:")]
-    lines += [f"  {x}" for x in failures]
-    return callback.error("\n".join(lines))
+    lines = [msg]
+    if failures:
+        lines.append(_("Not added:"))
+        lines += [f"  {x}" for x in failures]
+    if start_time is not None and end_time is not None:
+        duration = end_time - start_time
+        rate = added / duration if duration > 0 else 0
+        time_format = '%Y-%m-%d %H:%M:%S'
+        start = datetime.datetime.fromtimestamp(start_time).strftime(time_format)
+        end = datetime.datetime.fromtimestamp(end_time).strftime(time_format)
+        duration = ":".join(units.int2time(duration, time_unit="s", exact_only=False))
+        lines.append(_("Start time: {time}").format(time=start))
+        lines.append(_("End time: {time}").format(time=end))
+        lines.append(_("Duration: {duration}").format(duration=duration))
+        lines.append(_("Objects/s: {rate:.2f}").format(rate=rate))
+    if failures:
+        return callback.error("\n".join(lines))
+    return callback.ok("\n".join(lines))
 
 # What otpme-tool search hands a user who is not an admin: what names an
 # object and nothing about what is in it. The others (ldif, path,
@@ -732,8 +784,10 @@ class OTPmeMgmtP1(OTPmeServer1):
         return False, msg
 
     def mass_object_add(self, csv_data, procs=None, verify_csv=False,
-        callback=default_callback, **kwargs):
+        wait_for_cluster_writes=False, callback=default_callback, **kwargs):
         """ Handle mass object add. """
+        # The whole run, with checking the file and getting the IDs.
+        run_start_time = time.time()
         org_termin_signal_handler = signal.getsignal(signal.SIGTERM)
         org_int_signal_handler = signal.getsignal(signal.SIGINT)
         def signal_handler(_signal, frame):
@@ -776,13 +830,22 @@ class OTPmeMgmtP1(OTPmeServer1):
             # "list index out of range". The ldif_attributes of a role
             # were taken and dropped: Role.add() has nothing to put them
             # in, so the column is refused.
+            #
+            # Empty columns at the end are cut off: a spreadsheet writes
+            # every line as wide as the widest one, and
+            # create_mass_user_add.py ends a group with ";;" and a role
+            # with ";;;". A column past the end with something in it is
+            # still refused.
             if object_type in MASS_ADD_COLUMNS:
                 columns = MASS_ADD_COLUMNS[object_type]
-                if object_type == "role" and len(csv_entry) == columns + 1:
-                    if csv_entry[columns]:
+                if len(csv_entry) > columns:
+                    extra = csv_entry[columns:]
+                    if object_type == "role" and extra[0] \
+                    and not any(extra[1:]):
                         msg = _("A role takes no ldif_attributes.")
                         raise OTPmeException(msg)
-                    csv_entry = csv_entry[:columns]
+                    if not any(extra):
+                        csv_entry = csv_entry[:columns]
                 if len(csv_entry) != columns:
                     msg = _("{type} needs {columns} columns, got {count}")
                     msg = msg.format(type=object_type, columns=columns,
@@ -1054,7 +1117,8 @@ class OTPmeMgmtP1(OTPmeServer1):
             ldif_ids[idrange_policy]['user'] = uidnumbers
             ldif_ids[idrange_policy]['group'] = gidnumbers
 
-        def build_add_message(x_oid, start_time, counter, objects_remaining):
+        def build_add_message(object_type, object_name, start_time, counter,
+            objects_remaining):
             now = time.time()
             used_time = int(now - start_time)
             per_object_time = used_time / counter
@@ -1065,7 +1129,7 @@ class OTPmeMgmtP1(OTPmeServer1):
             est_time = datetime.datetime.fromtimestamp(est_time)
             est_time = est_time.strftime('%H:%M:%S')
             msg = _("Added {type} {name} ({counter}/{total}) ({time:.2f}): (eta: {eta} ({duration}))")
-            msg = msg.format(type=x_oid.object_type, name=x_oid.name, counter=counter, total=objects_count, time=per_object_time, eta=est_time, duration=duration)
+            msg = msg.format(type=object_type, name=object_name, counter=counter, total=objects_count, time=per_object_time, eta=est_time, duration=duration)
             return msg
 
         msg = _("Processing objects...")
@@ -1094,6 +1158,8 @@ class OTPmeMgmtP1(OTPmeServer1):
                     ldif_attributes = list(ldif_attributes) + [f'{attr}={new_id}']
                     method_kwargs['ldif_attributes'] = ldif_attributes
             work_plan.append((object_type, object_name, method_kwargs))
+        # After the numbers are handed out: they stay in the order of the file.
+        work_plan = interleave_by_group(work_plan)
 
         objects_count = len(work_plan)
         objects_add_counter = 0
@@ -1138,7 +1204,8 @@ class OTPmeMgmtP1(OTPmeServer1):
                 hard_exit=True,
                                 target_args=(self.mass_add_work_queue,
                                             self.mass_add_result_queue,
-                                            force, callback),
+                                            force, callback,
+                                            wait_for_cluster_writes),
                                 daemon=True,
                                 start=True)
             self.mass_add_workers.append(w)
@@ -1164,21 +1231,28 @@ class OTPmeMgmtP1(OTPmeServer1):
                     break
                 drained += 1
                 objects_done_counter += 1
-                x_oid_str = msg_in.get("oid")
+                # Type and name as the worker got them. It used to send
+                # "<type>|<realm>/<site>/<name>", read back here as an
+                # OID: that is none for a user or a group, whose OID has
+                # the unit after the site (or no site at all), and the
+                # first result ended the whole job in "Invalid OID".
+                object_type = msg_in.get("type")
+                object_name = msg_in.get("name")
                 ok = msg_in.get("ok", False)
                 err = msg_in.get("err")
-                x_oid = oid.get(object_id=x_oid_str)
                 if ok:
                     objects_add_counter += 1
                     remaining = objects_count - objects_done_counter
-                    callback.send(build_add_message(x_oid, start_time,
+                    callback.send(build_add_message(object_type,
+                                                object_name,
+                                                start_time,
                                                 objects_done_counter,
                                                 remaining))
                 else:
-                    if x_oid is not None:
+                    if object_type and object_name:
                         msg = _("Error adding {type} {name}: {error}")
-                        msg = msg.format(type=x_oid.object_type,
-                                        name=x_oid.name, error=err)
+                        msg = msg.format(type=object_type,
+                                        name=object_name, error=err)
                     else:
                         msg = _("Error in mass-add worker: {error}")
                         msg = msg.format(error=err)
@@ -1288,12 +1362,15 @@ class OTPmeMgmtP1(OTPmeServer1):
         # Update data revision.
         config.update_data_revision()
         return mass_add_summary(objects_add_counter, failures,
+                                start_time=run_start_time,
+                                end_time=time.time(),
                                 callback=callback)
 
-    def _mass_add_worker_loop(self, work_queue, result_queue, force, callback):
+    def _mass_add_worker_loop(self, work_queue, result_queue, force, callback,
+        wait_for_cluster_writes=False):
         """ Long-lived worker: receive {"type", "name", "kwargs"}
         messages from work_queue, run self.add_object, send
-        {"oid", "ok", "err"} on result_queue. Exits cleanly when a
+        {"type", "name", "ok", "err"} on result_queue. Exits cleanly when a
         {"stop": True} sentinel is received.
 
         Every iteration is wrapped in a broad try/except so any
@@ -1304,6 +1381,15 @@ class OTPmeMgmtP1(OTPmeServer1):
         import gc
         from otpme.lib import cache as _cache_mod
         from otpme.lib import backend as _backend_mod
+
+        # Not waiting for the other nodes after each object, unless asked
+        # to: that was 11 % of the time of the workers. The objects stay
+        # in the cluster journal until every node has them. Set here, in
+        # the process of this worker and for nobody else. Only ever
+        # turned off, so the option does not override a node that is
+        # configured not to wait.
+        if not wait_for_cluster_writes:
+            config.wait_for_cluster_writes = False
 
         # The signal handler used to call os._exit(1), which could
         # leave shared state corrupt if it fired mid-IPC. With
@@ -1343,7 +1429,6 @@ class OTPmeMgmtP1(OTPmeServer1):
                 object_type = msg_in.get("type")
                 object_name = msg_in.get("name")
                 method_kwargs = msg_in.get("kwargs", {}) or {}
-                x_oid_str = f"{object_type}|{config.realm}/{config.site}/{object_name}"
                 try:
                     method_kwargs = dict(method_kwargs)
                     method_kwargs['gen_qrcode'] = False
@@ -1358,8 +1443,10 @@ class OTPmeMgmtP1(OTPmeServer1):
                                                 **method_kwargs)
                     try:
                         # "said": add_object() sent the error itself.
-                        result_queue.send({"oid": x_oid_str, "ok": added,
-                                        "err": error, "said": True},
+                        result_queue.send({"type": object_type,
+                                        "name": object_name,
+                                        "ok": added, "err": error,
+                                        "said": True},
                                         timeout=5)
                     except Exception:
                         pass
@@ -1367,10 +1454,15 @@ class OTPmeMgmtP1(OTPmeServer1):
                     # Best-effort: still send an error so the parent
                     # loop doesn't deadlock waiting for this item.
                     try:
-                        result_queue.send({"oid": x_oid_str, "ok": False,
-                                        "err": str(e)}, timeout=5)
+                        result_queue.send({"type": object_type,
+                                        "name": object_name,
+                                        "ok": False, "err": str(e)},
+                                        timeout=5)
                     except Exception:
                         pass
+                # After every object, whatever came of it: the callback
+                # is the same for all of them and holds their instances.
+                callback.release_cache_locks()
                 processed_since_clean += 1
                 if processed_since_clean >= clean_every:
                     try:
@@ -3109,7 +3201,8 @@ class OTPmeMgmtP1(OTPmeServer1):
                                 target_method=self.mass_object_add,
                                 command_args=command_args,
                                 _args=['csv_data'],
-                                _opt_args=['verify_csv', 'procs'],
+                                _opt_args=['verify_csv', 'procs',
+                                        'wait_for_cluster_writes'],
                                 process=True,
                                 thread=False)
         except Exception as e:

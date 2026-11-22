@@ -13,6 +13,7 @@ except Exception:
 
 from otpme.lib import oid
 from otpme.lib import cli
+from otpme.lib import stuff
 from otpme.lib import config
 from otpme.lib import backend
 from otpme.lib import otpme_acl
@@ -62,6 +63,7 @@ read_value_acls = {
                                 "tokens",
                                 "sync_users",
                                 "sync_groups",
+                                "sync_roles",
                                 "dynamic_groups",
                                 "accessgroups",
                                 "logins_limited",
@@ -80,6 +82,7 @@ write_value_acls = {
                 "add"       : [
                                 "sync_user",
                                 "sync_group",
+                                "sync_role",
                                 "dynamic_group",
                             ],
                 "set"        : [
@@ -91,6 +94,7 @@ write_value_acls = {
                 "remove"    : [
                                 "sync_user",
                                 "sync_group",
+                                "sync_role",
                                 "dynamic_group",
                             ],
                 "enable"    : [
@@ -558,6 +562,24 @@ commands = {
                     },
                 },
             },
+    'add_sync_role'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'add_sync_role',
+                    'args'              : ['role_name'],
+                    'job_type'          : 'thread',
+                    },
+                },
+            },
+    'remove_sync_role'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'remove_sync_role',
+                    'args'              : ['role_name'],
+                    'job_type'          : 'thread',
+                    },
+                },
+            },
     'enable_sync_groups'   : {
             'default'    : {
                 'exists'    : {
@@ -620,6 +642,16 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'list_sync_groups',
+                    'oargs'             : ['return_type'],
+                    'dargs'             : {'return_type':'name'},
+                    'job_type'          : 'thread',
+                    },
+                },
+            },
+    'list_sync_roles'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'list_sync_roles',
                     'oargs'             : ['return_type'],
                     'dargs'             : {'return_type':'name'},
                     'job_type'          : 'thread',
@@ -1048,6 +1080,8 @@ def register():
     # Shown by the management interface, searched by nothing else.
     config.register_index_attribute("sync_group", sync=["node:untrusted"],
                                     object_types=host_types)
+    config.register_index_attribute("sync_role", sync=["node:untrusted"],
+                                    object_types=host_types)
     # A host is told whether it may log in every user or only the ones
     # it holds tokens for, about itself (HOST_SELF_SYNC_FIELDS). The
     # client and the node carry it too, see there.
@@ -1127,6 +1161,8 @@ def register_hooks():
     config.register_auth_on_action_hook("host", "remove_dynamic_group")
     config.register_auth_on_action_hook("host", "add_sync_group")
     config.register_auth_on_action_hook("host", "remove_sync_group")
+    config.register_auth_on_action_hook("host", "add_sync_role")
+    config.register_auth_on_action_hook("host", "remove_sync_role")
     config.register_auth_on_action_hook("host", "enable_sync_groups")
     config.register_auth_on_action_hook("host", "disable_sync_groups")
     config.register_auth_on_action_hook("host", "enable_sync_by_login_token")
@@ -1320,6 +1356,12 @@ class Host(OTPmeHost, OTPmeDevice):
                                                         'required'  : False,
                                                     },
 
+                        'SYNC_ROLES'                : {
+                                                        'var_name'  : 'sync_roles',
+                                                        'type'      : list,
+                                                        'required'  : False,
+                                                    },
+
                         'SYNC_GROUPS_ENABLED'      : {
                                                         'var_name'  : 'sync_groups_enabled',
                                                         'type'      : bool,
@@ -1447,6 +1489,22 @@ class Host(OTPmeHost, OTPmeDevice):
                                                 return_type="uuid")
                 # Get default group users.
                 user_uuids += x_group.default_group_users
+
+        # The users of the sync roles, e.g. the members of a password
+        # store, whose public keys this host needs. Outside the two
+        # blocks above because it counts in both, and only the users:
+        # a role here says who the host knows, not who may log in, which
+        # is what the roles and tokens of the host say.
+        for role_uuid in self.sync_roles:
+            x_role = backend.get_object(uuid=role_uuid)
+            if not x_role:
+                continue
+            user_uuids += x_role.get_sync_users(include_roles=True,
+                                                skip_disabled=False,
+                                                return_type="uuid")
+            user_uuids += x_role.get_token_users(include_roles=True,
+                                                skip_disabled=False,
+                                                return_type="uuid")
 
         # Check for admin user/token to sync.
         admin_user = None
@@ -1670,6 +1728,102 @@ class Host(OTPmeHost, OTPmeDevice):
         self.del_index('sync_group', group_uuid)
         return self._cache(callback=callback)
 
+    @check_acls(['add:sync_role'])
+    @object_lock()
+    @backend.transaction
+    @audit_log()
+    @object_changelog("add sync role {role_name}")
+    def add_sync_role(
+        self,
+        role_name: str,
+        force: bool=False,
+        run_policies: bool=True,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ Add a role whose users are synced to this host.
+
+        It may be a role of another site (<site>/<role>), because the
+        members of a password store may be. Its users do not get a
+        login here by this, see get_sync_parameters().
+        """
+        role_uuid = self.get_role_uuid(role_name, callback=callback)
+        if not role_uuid:
+            return callback.error()
+
+        if role_uuid in self.sync_roles:
+            msg = _("Sync role already assigned: {role_name}")
+            msg = msg.format(role_name=role_name)
+            return callback.error(msg)
+
+        msg = _("Add sync role '{role_name}' to host '{host_name}'?: ")
+        msg = msg.format(role_name=role_name, host_name=self.name)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies("add_sync_role",
+                                callback=callback,
+                                _caller=_caller)
+            except Exception as e:
+                return callback.error()
+        self.sync_roles.append(role_uuid)
+        # Update index.
+        self.add_index('sync_role', role_uuid)
+        return self._cache(callback=callback)
+
+    @check_acls(['remove:sync_role'])
+    @object_lock()
+    @backend.transaction
+    @audit_log()
+    @object_changelog("remove sync role {role_name}")
+    def remove_sync_role(
+        self,
+        role_name: str,
+        force: bool=False,
+        run_policies: bool=True,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ Remove a sync role, by name or by the UUID of one that is gone. """
+        if stuff.is_uuid(role_name) and role_name in self.sync_roles:
+            role_uuid = role_name
+        else:
+            role_uuid = self.get_role_uuid(role_name, callback=callback)
+            if not role_uuid:
+                return callback.error()
+
+        if role_uuid not in self.sync_roles:
+            msg = _("Sync role not assigned: {role_name}")
+            msg = msg.format(role_name=role_name)
+            return callback.error(msg)
+
+        msg = _("Remove sync role '{role_name}' from host '{host_name}'?: ")
+        msg = msg.format(role_name=role_name, host_name=self.name)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies("remove_sync_role",
+                                callback=callback,
+                                _caller=_caller)
+            except Exception as e:
+                return callback.error()
+        self.sync_roles.remove(role_uuid)
+        # Update index.
+        self.del_index('sync_role', role_uuid)
+        return self._cache(callback=callback)
+
     @check_acls(['enable:sync_groups'])
     @object_lock()
     @backend.transaction
@@ -1793,6 +1947,69 @@ class Host(OTPmeHost, OTPmeDevice):
 
         return callback.ok(result)
 
+    @cli.check_rapi_opts()
+    @check_acls(acls=['view:sync_roles'])
+    def list_sync_roles(
+        self,
+        **kwargs,
+        ):
+        """ Return list with all sync roles of this host. """
+        return self.get_sync_roles(**kwargs)
+
+    def get_sync_roles(
+        self,
+        return_type: str="name",
+        skip_disabled: bool=False,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ Get the sync roles, a role of another site as <site>/<name>. """
+        exception = None
+        if return_type not in ['instance', 'uuid', 'oid', 'name', 'read_oid', 'full_oid']:
+            exception = _("Unknown return type: {return_type}")
+            exception = exception.format(return_type=return_type)
+        if _caller != "API" and return_type == "instance":
+            exception = _("Unknown return type: {return_type}")
+            exception = exception.format(return_type=return_type)
+        if exception:
+            if _caller != "API":
+                return callback.error(exception)
+            raise Exception(exception)
+
+        result = []
+        if self.sync_roles:
+            role_uuids = sorted(set(self.sync_roles))
+            search_attrs = {}
+            if skip_disabled:
+                search_attrs['enabled'] = {}
+                search_attrs['enabled']['value'] = True
+            if return_type == "name":
+                roles = backend.search(object_type="role",
+                                        attribute="uuid",
+                                        values=role_uuids,
+                                        attributes=search_attrs,
+                                        return_attributes=['name', 'site'])
+                for x_uuid in roles:
+                    x_name = roles[x_uuid]['name']
+                    x_site = roles[x_uuid]['site']
+                    if x_site != self.site:
+                        x_name = f"{x_site}/{x_name}"
+                    result.append(x_name)
+                result.sort()
+            else:
+                result += backend.search(object_type="role",
+                                        attribute="uuid",
+                                        values=role_uuids,
+                                        attributes=search_attrs,
+                                        return_type=return_type)
+        if _caller == "RAPI":
+            result = ",".join(result)
+        if _caller == "CLIENT":
+            result = "\n".join(result)
+
+        return callback.ok(result)
+
     @object_lock(full_lock=True)
     @backend.transaction
     @audit_log()
@@ -1881,13 +2098,14 @@ class Host(OTPmeHost, OTPmeDevice):
         ):
         """ Remove orphan UUIDs.
 
-        The two lists only a host has. Both are read when the sync list
-        for this host is built (get_sync_parameters()), so a user or a
-        group that is gone is looked up there at every sync.
+        The three lists only a host has. All are read when the sync list
+        for this host is built (get_sync_parameters()), so a user, a
+        group or a role that is gone is looked up there at every sync.
         """
         ref_lists = [
                 ('sync_users', 'user', None),
                 ('sync_groups', 'group', None),
+                ('sync_roles', 'role', None),
                 ]
         ref_lists += extra_ref_lists or []
         return super().remove_orphans(extra_ref_lists=ref_lists, **kwargs)
@@ -1995,6 +2213,27 @@ class Host(OTPmeHost, OTPmeDevice):
         else:
             sync_group_list = [""]
         lines.append(f'SYNC_GROUPS="{",".join(sync_group_list)}"')
+        if self.verify_acl("view:sync_roles") \
+        or self.verify_acl("add:sync_role") \
+        or self.verify_acl("remove:sync_role"):
+            sync_role_list = []
+            for x_uuid in self.sync_roles:
+                role_oid = backend.get_oid(x_uuid, instance=True)
+                # Add UUIDs of orphan roles.
+                if not role_oid:
+                    sync_role_list.append(x_uuid)
+                    continue
+                if not otpme_acl.access_granted(object_id=role_oid,
+                                                acl="view_public:object"):
+                    continue
+                role_name = role_oid.name
+                if role_oid.site != self.site:
+                    role_name = f"{role_oid.site}/{role_name}"
+                sync_role_list.append(role_name)
+            sync_role_list.sort()
+        else:
+            sync_role_list = [""]
+        lines.append(f'SYNC_ROLES="{",".join(sync_role_list)}"')
 
         return super().show_config(config_lines=lines,
                                     callback=callback, **kwargs)

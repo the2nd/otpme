@@ -478,11 +478,13 @@ class OTPmeBackupP1(OTPmeFsClient1):
 
         return response
 
-    def open_entry_cursor(self, snap_name, filter_path=None, full=False):
+    def open_entry_cursor(self, snap_name, filter_path=None, full=False,
+                        children=False):
         command_args = {
                         'snap_name'     : snap_name,
                         'filter_path'   : filter_path,
                         'full'          : full,
+                        'children'      : children,
                     }
         try:
             status, \

@@ -176,12 +176,13 @@ cmd_help = {
                 },
 
     'mass_object_add'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-tool mass_object_add [--verify-only] [--procs <n>] {csv_file}'),
-                    'cmd'   :   '--verify-only :verify_csv=True: --procs :procs: <"csv_file">',
+                    '_cmd_usage_help' : _('Usage: otpme-tool mass_object_add [--verify-only] [--procs <n>] [--wait-for-cluster-writes] {csv_file}'),
+                    'cmd'   :   '--verify-only :verify_csv=True: --procs :procs: --wait-for-cluster-writes :wait_for_cluster_writes=True: <"csv_file">',
                     '_help' :   {
-                                    'cmd'                   : _('Add users, groups and roles from a CSV file.'),
-                                    '--verify-only'         : _('Only check the CSV file.'),
-                                    '--procs <n>'           : _('Add with n processes (default: half the CPUs).'),
+                                    'cmd'                       : _('Add users, groups and roles from a CSV file.'),
+                                    '--verify-only'             : _('Only check the CSV file.'),
+                                    '--procs <n>'               : _('Add with n processes (default: half the CPUs).'),
+                                    '--wait-for-cluster-writes' : _('Wait after each object until the other nodes have it.'),
                                 },
                 },
 

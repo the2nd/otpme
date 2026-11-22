@@ -686,10 +686,11 @@ as it is in the file, with its UUID; ACLs and policies are not asked. If
 it exists, import asks before it writes over it. Only objects of this
 realm and site, and the realm and its sites themselves.
 
-**mass_object_add** \[**--verify-only**\] \[**--procs** *n*\] *csv_file*  
+**mass_object_add** \[**--verify-only**\] \[**--procs** *n*\] \[**--wait-for-cluster-writes**\] *csv_file*  
 Add users, groups and roles from a CSV file: one object per line, **;**
 between the columns, no header line. A column that holds a list
-separates its items with commas.
+separates its items with commas. Empty columns at the end of a line are
+left out.
 
     user;name;unit;group;groups;default_role;roles;default_token_type;default_token_password;ldif_attributes
     group;name;unit;ldif_attributes
@@ -703,7 +704,14 @@ First every line is checked: that it has its columns, that the name is
 free and not in the file twice, that the unit exists and has an IDRange
 policy where one is needed. **--verify-only** stops there. Then the
 objects are added, by *n* processes (default: half the CPUs), one type
-after the other in the order of the file.
+after the other in the order of the file. Users of different groups take
+turns, so that the processes do not wait for the same group. The users
+of one group stay in the order of the file.
+
+The command does not wait for the other nodes. They get the objects from
+the cluster journal, and can still be catching up when it ends. With
+**--wait-for-cluster-writes** it waits after each object until they have
+it, for up to 30 seconds. This is slower.
 
 A line that fails is said at once, and the others are added all the
 same; nothing is rolled back. At the end it says how many objects were

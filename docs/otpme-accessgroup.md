@@ -824,8 +824,8 @@ An access group takes these:
 
 **auto_sign (bool)**  
 Sign the assignment when a token is added to this group. There is no
-**--sign** on **add_token** here, so this parameter, or the one of the
-token you are signed in with, is what decides.  
+**--sign** on **add_token** here, so this parameter, or **sign_changes**
+of your login token or user, is what decides.  
 Default: false
 
 **changelog (bool)**  

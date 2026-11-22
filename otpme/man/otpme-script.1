@@ -70,9 +70,9 @@ Needs \fBedit:script\fR on the script, or \fBadd:script\fR on the unit for a new
 .B \-\-sign
 Sign the script right away: your signatures of it are made again, with their tags; without one you get a new one with the default tags.
 The signatures of others stay as they are.
-With \fBenable_autosign\fR on your user, see
-.BR otpme\-user (1),
-or the config parameter \fBauto_sign\fR, this happens without \fB\-\-sign\fR.
+With the config parameter \fBauto_sign\fR of the script, or \fBsign_changes\fR of your login token or user, see
+.BR otpme (7),
+this happens without \fB\-\-sign\fR.
 .RE
 .TP
 \fBdel\fR [\fB\-\-no\-trash\fR] \fIscript\fR
@@ -497,9 +497,8 @@ The full descriptions are in
 .TP
 .B auto_sign \fR(bool, default: false)
 Whether \fBadd\fR signs the script, as \fB\-\-sign\fR does; so do \fBadd \-r\fR, \fBedit\fR and a \fBcopy\fR to a new script.
-A value on the token you are signed in with counts first.
-\fBenable_autosign\fR of your user signs as well, see
-.BR otpme\-user (1).
+\fBsign_changes\fR of your login token or user signs as well, see
+.BR otpme (7).
 .TP
 .B auto_revoke \fR(bool, default: true)
 Whether a signature is revoked when it goes: when you sign again with the same tags, and for all signatures when the script is deleted.

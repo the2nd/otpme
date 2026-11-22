@@ -498,6 +498,15 @@ cmd_help = {
                                 },
                 },
 
+    'list_sync_roles'   : {
+                    '_cmd_usage_help' : _('Usage: otpme-host list_sync_roles [--return-type <type>] {host}'),
+                    'cmd'   :   '--return-type :"return_type": [|object|]',
+                    '_help' :   {
+                                    'cmd'                       : _('List sync roles.'),
+                                    '--return-type'             : _('Attribute to return.'),
+                                },
+                },
+
     'dump_cert'   : {
                     '_cmd_usage_help' : _('Usage: otpme-host dump_cert {host}'),
                     'cmd'   :   '<|object|>',
@@ -690,6 +699,22 @@ cmd_help = {
                     'cmd'   :   '<|object|> <"group_name">',
                     '_help' :   {
                                     'cmd'                   : _('Remove sync group.'),
+                                },
+                },
+
+    'add_sync_role'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-host add_sync_role {host} {[site/]role}'),
+                    'cmd'   :   '<|object|> <"role_name">',
+                    '_help' :   {
+                                    'cmd'                   : _('Sync the users of this role to the host, without allowing them to log in.'),
+                                },
+                },
+
+    'remove_sync_role'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-host remove_sync_role {host} {[site/]role}'),
+                    'cmd'   :   '<|object|> <"role_name">',
+                    '_help' :   {
+                                    'cmd'                   : _('Remove sync role.'),
                                 },
                 },
 

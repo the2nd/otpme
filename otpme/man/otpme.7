@@ -857,15 +857,30 @@ The option \fB\-f\fR skips the questions with every policy.
 Object types: site, unit, token
 .TP
 .B auto_sign \fR(bool, default: false)
-Offer to sign the object after each change.
+Sign this object when it changes, whoever changes it.
 .br
-On an object a token can be assigned to \(em a role, a group, an access group, a host or a node \(em it says to sign the token for that assignment, which is what
+This works in two places.
+When a token is added to a role, group, access group, host or node, the token is signed for that assignment, which is what
 .B add_token \-\-sign
 does by hand.
+When a script is added or changed, the script is signed.
+.br
+If the person who makes the change cannot sign, the command fails.
 A host can be told to let an SSH key in only with such a signature, see
 .BR otpme\-role (1).
 .br
-Object types: site, unit, user, token, script, role, group, accessgroup, host, node
+Object types: site, unit, script, role, group, accessgroup, host, node
+.TP
+.B sign_changes \fR(bool, default: false)
+Sign what this user or token changes, in the same two places as
+.BR auto_sign .
+.br
+A value on the login token comes first, then the one on its user.
+False does not stop a signature that the object asks for with
+.BR auto_sign .
+\fB\-\-no\-auto\-sign\fR skips the signature for one command.
+.br
+Object types: user, token
 .TP
 .B auto_revoke \fR(bool, default: true)
 Revoke the signatures of an object when it is changed.

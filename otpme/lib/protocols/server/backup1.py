@@ -1236,8 +1236,10 @@ class OTPmeBackupP1(OTPmeFsServer1):
                 return self.build_response(status, message)
             filter_path = command_args.get('filter_path')
             full = command_args.get('full', False)
+            children = command_args.get('children', False)
             try:
-                self.backup_handler.open_entry_cursor(snap_name, filter_path, full)
+                self.backup_handler.open_entry_cursor(snap_name, filter_path,
+                                                    full, children=children)
                 message = "Cursor opened."
             except Exception as e:
                 status = False

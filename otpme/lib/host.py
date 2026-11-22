@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
+import glob
 import socket
 
 try:
@@ -50,6 +51,27 @@ def get_cert_file(realm, site):
     site_cert_filename = config.ssl_site_cert_file.format(realm=realm, site=site)
     site_cert_file = os.path.join(site_cert_dir, site_cert_filename)
     return site_cert_file
+
+def get_site_cert_files():
+    """ The site certs in the SSL dir, of every site.
+
+    Found by name and CN together: an offline leave does not know the
+    realm, and a file of the admin that happens to have a dash in its
+    name is not ours to touch.
+    """
+    from otpme.lib.pki.utils import get_cn
+    site_cert_dir = os.path.dirname(config.ssl_site_cert_file)
+    site_cert_files = []
+    for x_file in glob.glob(os.path.join(glob.escape(site_cert_dir), "*-*.pem")):
+        try:
+            with open(x_file, "r") as fd:
+                cert_cn = get_cn(fd.read())
+            site, realm = cert_cn.split(".", 1)
+        except Exception:
+            continue
+        if get_cert_file(realm=realm, site=site) == x_file:
+            site_cert_files.append(x_file)
+    return site_cert_files
 
 def get_ssl_file_perms():
     # Realm users group may not exist (e.g. on realm init)

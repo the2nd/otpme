@@ -494,6 +494,7 @@ HOST_SELF_SYNC_FIELDS = [
                     "ROLES",
                     "SYNC_GROUPS_ENABLED",
                     "SYNC_GROUPS",
+                    "SYNC_ROLES",
                     # Read by authorize_token(), which on a host asks the
                     # host object itself. Only its own are of use to it.
                     "TOKEN_LOGIN_INTERFACES",
@@ -1203,11 +1204,23 @@ def register_config_parameters():
                     'host',
                     'node',
                     ]
-    # With the auto sign parameter enabled the user gets offered to sign the object she changes.
+    # auto_sign is about the object that changes: it wants to be signed.
+    # Who makes the change has sign_changes. On a user or a token the one
+    # name would have meant both.
+    auto_sign_types = [
+                    'site',
+                    'unit',
+                    'script',
+                    ]
     config.register_config_parameter(name="auto_sign",
                                     ctype=bool,
                                     default_value=False,
-                                    object_types=object_types + assignment_types)
+                                    object_types=auto_sign_types + assignment_types)
+    # What this user or token changes gets signed, see auto_sign below.
+    config.register_config_parameter(name="sign_changes",
+                                    ctype=bool,
+                                    default_value=False,
+                                    object_types=['user', 'token'])
     # Auto-revoke object signatures.
     config.register_config_parameter(name="auto_revoke",
                                     ctype=bool,
@@ -2452,6 +2465,32 @@ class OTPmeBaseObject(OTPmeLockObject):
                         cache_type=cache.PROCESS_CACHE,
                         keep_modified=False)
             raise
+
+    def check_maintenance_once(self):
+        """ check_maintenance() for a change in memory, once per transaction.
+
+        Every change of an object asked, and each answer loads the site:
+        51 times and 7 % of the time of adding a user (measured
+        2026-11-21). A change in memory stores nothing. What stores it,
+        _write() and backend.write_config(), still asks every time, so a
+        site that goes into maintenance during a transaction refuses it
+        there, and end_transaction() takes it back as a whole.
+
+        Remembered only for what the answer is about: an object of the
+        tree, in a transaction, without an override. For anything else it
+        says nothing about the next object.
+        """
+        transaction = None
+        if not self.offline and not self.no_transaction \
+        and not config.maintenance_override \
+        and self.oid.object_type in config.tree_object_types:
+            transaction = backend.get_transaction()
+        if transaction is None:
+            return self.check_maintenance()
+        if transaction.maintenance_checked:
+            return
+        self.check_maintenance()
+        transaction.maintenance_checked = True
 
     def get_sub_type(self):
         """ The sub type of this object, None if its type has none.
@@ -4551,23 +4590,26 @@ class OTPmeObject(OTPmeBaseObject):
 
     @property
     def auto_sign(self):
-        """
-        The auto-sign config parameter to configre if the object should be
-        signed automatically on change.
+        """ If a change of this object gets signed.
 
-        A setting on the acting token itself wins, so a token can say it
-        signs whatever it changes. Everything else comes from this
-        objects cascade, which is what lets an object ask to be signed.
+        An object that asks for it (auto_sign, through its unit and site)
+        gets it, whoever makes the change. Otherwise the one who makes it
+        decides with sign_changes: the login token where it says so
+        itself, else its user.
         """
         # Disable auto-sign while adding a site.
         if config.site_init:
             return False
-        if config.auth_token:
-            auto_sign = config.auth_token.get_config_parameter("auto_sign",
-                                                            recursive=False)
-            if auto_sign is not None:
-                return auto_sign
-        return self.get_config_parameter("auto_sign")
+        if self.get_config_parameter("auto_sign"):
+            return True
+        for x_actor in (config.auth_token, config.auth_user):
+            if not x_actor:
+                continue
+            sign_changes = x_actor.get_config_parameter("sign_changes",
+                                                        recursive=False)
+            if sign_changes is not None:
+                return sign_changes
+        return False
 
     @property
     def auto_revoke(self):
@@ -4611,7 +4653,7 @@ class OTPmeObject(OTPmeBaseObject):
         """ Mark object changes to be written on next write. """
         # Most commands that change an object end here. Refused now,
         # a change is not kept to be written later.
-        self.check_maintenance()
+        self.check_maintenance_once()
         # Mark object as modified.
         self._modified = True
         self._cached = True
@@ -6166,13 +6208,7 @@ class OTPmeObject(OTPmeBaseObject):
         # is refused here must neither be announced as added nor be taken
         # off the object by the remove_token() below.
         if auto_sign is None:
-            # Check user auto-sign feature.
-            if config.auth_user:
-                if config.auth_user.autosign_enabled:
-                    auto_sign = True
-            # Check for auto sign config parameter.
-            if self.auto_sign:
-                auto_sign = True
+            auto_sign = self.auto_sign
 
         # A signature the user asked for explicitly (--sign) must not be
         # skipped silently below.
@@ -8838,6 +8874,20 @@ class OTPmeObject(OTPmeBaseObject):
 
         return self._cache(callback=callback)
 
+    def _invalidate_ldif_caches(self):
+        """ The LDIF of this object changed in memory.
+
+        Our own caches go. The other processes are told when it is
+        stored, see cache.add_modified_object(), and for the LDIF that
+        is outdate_object(), which asks for a tree object. An offline
+        object or one of another type is told about here, as nobody
+        does it later.
+        """
+        notify = bool(self.offline) \
+                or self.type not in config.tree_object_types
+        ldif_cache.invalidate(shared=notify)
+        ldap_search_cache.invalidate(shared=notify)
+
     def add_ldif(self, ldif: List, position=-1):
         """ Add LDIF to object. """
         for x in ldif:
@@ -8872,8 +8922,7 @@ class OTPmeObject(OTPmeBaseObject):
         self.ldif_journal.append([now, "add", ldif, position])
 
         # Invalidate LDIF cache.
-        ldif_cache.invalidate()
-        ldap_search_cache.invalidate()
+        self._invalidate_ldif_caches()
 
     def del_ldif(self, ldif: List):
         """ Del LDIF from object. """
@@ -8904,8 +8953,7 @@ class OTPmeObject(OTPmeBaseObject):
 
         self.del_ldif_attributes(ldif)
 
-        ldif_cache.invalidate()
-        ldap_search_cache.invalidate()
+        self._invalidate_ldif_caches()
 
     def add_ldif_attributes(self, ldif: List):
         """ Add LDIF attributes to object. """
@@ -8914,8 +8962,7 @@ class OTPmeObject(OTPmeBaseObject):
             if a in self.ldif_attributes:
                 continue
             self.ldif_attributes.append(a)
-        ldif_cache.invalidate()
-        ldap_search_cache.invalidate()
+        self._invalidate_ldif_caches()
 
     def del_ldif_attributes(self, ldif: List):
         """ Remove LDIF attributes from object, the ones without a value.
@@ -8931,8 +8978,7 @@ class OTPmeObject(OTPmeBaseObject):
             if a in self.ldif:
                 continue
             self.ldif_attributes.remove(a)
-        ldif_cache.invalidate()
-        ldap_search_cache.invalidate()
+        self._invalidate_ldif_caches()
 
     def get_ldif(
         self,
@@ -10017,7 +10063,8 @@ class OTPmeObject(OTPmeBaseObject):
                                                 owner_type)[1]
                 if not object_desc:
                     object_desc = owner_uuid
-                return f"{owner_type}:{object_desc}:{_acl.id}"
+                acl_desc = otpme_acl.resolve_aclgroup_acl(_acl.id)
+                return f"{owner_type}:{object_desc}:{acl_desc}"
 
             object_match = True
             if object_types and self.type not in object_types:
@@ -12601,9 +12648,12 @@ class OTPmeObject(OTPmeBaseObject):
             if not inherit_status:
                 return callback.error(inherit_error)
 
-        # Call base class add method.
+        # Call base class add method. It does not write: that is done
+        # below, with the enabled status, and until then nobody looks.
+        kwargs.pop("write", None)
         add_result = super().add(verbose_level=verbose_level,
                                                     callback=callback,
+                                                    write=False,
                                                     **kwargs)
         # FIXME: post add policies are run by run_pre_post_add_policies() decorator.
         #if run_policies:

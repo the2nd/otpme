@@ -124,6 +124,54 @@ otpme-site mgmt_fqdn <site> <mgmt_fqdn>
 otpme-site sso_fqdn <site> <sso_fqdn>
 ```
 
+### Site Admin with a YubiKey
+
+> **Important:** Signatures decide what your hosts trust: scripts, SSH
+> tokens, jobs and the members of the password store. Whoever has the sign
+> key can run code as root on your hosts. So do all signing with a YubiKey
+> in PIV mode. The private key never leaves the YubiKey. Software keys
+> (`gen_keys`) are not safe: while they are used, the private key is
+> unencrypted in memory and in otpme-agent. Use them only to test OTPme.
+
+Add the user dave and make them a site admin. The role `SITE_ADMIN` is what
+makes a user an admin:
+
+```bash
+otpme-user add --role SITE_ADMIN dave
+```
+
+Put the YubiKey into the machine you run the next command on. If you cannot
+plug it into a node (e.g. a VM), do this step on your first host, after it
+joined the realm (see chapter 20):
+
+```bash
+# WARNING: This erases all PIV keys on the YubiKey.
+otpme-token --type yubikey_piv deploy --add-user-key -r dave/login
+```
+
+This writes an encrypted backup of the private keys to
+`/dev/shm/dave_login.json`. Move it to a safe place. `/dev/shm` is gone after
+a reboot.
+
+Let the user sign and decrypt on the YubiKey, set how long the agent keeps
+the card open after the PIN, and add the key to the SSH agent at login.
+`otpme-shell` needs the last one:
+
+```bash
+otpme-user key_script dave scripts/key_script.sh -- --yubikey-piv
+otpme-user key_cache_time dave 5m
+otpme-user agent_script dave scripts/agent_script.sh -- --yubikey-piv
+```
+
+In this guide *the admin* is dave. Everything that signs is done by the
+admin. The next chapters do not need the login, so log out again. The
+commands that sign log in first:
+
+```bash
+otpme-tool login dave
+otpme-tool logout
+```
+
 ## 5. Configure WLAN Access
 
 A common use case is authenticating WLAN clients via RADIUS. Create an access
@@ -1528,11 +1576,12 @@ encrypted on the client side. Every user who needs access to the share
 > **Note:** Keys made with `gen_keys` are only meant to demonstrate and test
 > OTPme. While they are used, the private keys are held unencrypted in memory
 > and in otpme-agent. For real use we recommend a YubiKey in PIV mode, see
-> *Using a Yubikey for Key Management* below: there the private key never
-> leaves the key.
+> *Site Admin with a YubiKey* in chapter 4 and *Using a Yubikey for Key
+> Management* below: there the private key never leaves the key.
+
+Generate a key pair for joe, to test:
 
 ```bash
-otpme-user gen_keys root
 otpme-user gen_keys joe
 ```
 
@@ -1543,12 +1592,15 @@ with a key that the client encrypts with the key password (key mode
 `server`), e.g. `otpme-user gen_keys --server joe`. `otpme-user get_key_mode
 joe` shows the mode of a user.
 
-Create an encrypted share — you will be asked for a master password. Store
-this password in a secure place, as it is needed to decrypt the share if the
-last token is removed and no share keys are available any more:
+Create an encrypted share as the admin, who has a key on the YubiKey. You
+will be asked for a master password. Store this password in a secure place,
+as it is needed to decrypt the share if the last token is removed and no
+share keys are available any more:
 
 ```bash
+otpme-tool login dave
 otpme-share add --crypt testcrypt
+otpme-tool logout
 ```
 
 ### Encrypted Home Shares
@@ -1655,19 +1707,22 @@ otpme-tool encrypt -u joe test.txt test.txt.enc
 
 Signing can also be used to sign OTPme scripts such as the agent script. A
 host can then be configured to verify script signatures before executing
-them. To sign the agent script with the root user on the master node:
+them. The admin signs the agent script (see *Site Admin with a YubiKey* in
+chapter 4):
 
 ```bash
+otpme-tool login dave
 otpme-script sign scripts/agent_script.sh
+otpme-tool logout
 ```
 
-On the host that should verify the agent script signature, add root as a
-trusted signer. After this, the PAM module will verify the script signature
-on login — if no valid signature from user root exists, the script will not
+On the host that should verify the agent script signature, add the admin as
+a trusted signer. After this, the PAM module will verify the script signature
+on login — if no valid signature from the admin exists, the script will not
 run:
 
 ```bash
-otpme-tool add_signer --signer-type agent_script "user|realm/root"
+otpme-tool add_signer --signer-type agent_script "user|otpme.org/dave"
 
 # Show configured signers.
 otpme-tool show_signer
@@ -1698,25 +1753,73 @@ accepted:
 
 ```bash
 # Add token signer (run on host as root).
-otpme-tool add_signer --signer-type token "user|realm/root"
+otpme-tool add_signer --signer-type token "user|otpme.org/dave"
 otpme-tool sync
 
 # The SSH key should no longer be shown — it is not signed yet.
 otpme-get-authorized-keys joe
 ```
 
-Sign the SSH token on the master node, then sync again:
+The admin signs the SSH token, then sync again:
 
 ```bash
-# Sign SSH token (run on master node).
+# As the admin (see chapter 4).
+otpme-tool login dave
 otpme-token --type ssh sign joe/ssh
+otpme-tool logout
 
 # Trigger sync on the host.
 otpme-tool sync
 
-# Now the SSH public key should be shown — it is signed by root.
+# Now the SSH public key should be shown — it is signed by the admin.
 otpme-get-authorized-keys joe
 ```
+
+### Signing Automatically
+
+Signing by hand is easy to forget. OTPme can sign when something changes, in
+two places:
+
+- A token is added to a role, group, access group, host or node. The token
+  is signed for that assignment. A host that trusts the signer then accepts
+  its SSH key.
+- A script is added or changed. The script is signed.
+
+The signature always comes from the user who makes the change. If they cannot
+sign, the command fails. So use this for admins with a YubiKey (see *Site
+Admin with a YubiKey* in chapter 4).
+
+`auto_sign` is set on the object that should be signed: a role, group, access
+group, host, node or script, or a unit or the site for everything below it.
+Whoever changes the object signs:
+
+```bash
+otpme-role add ssh-users
+otpme-role config ssh-users auto_sign True
+```
+
+The admin adds a token to the role. It is signed without `--sign`. To skip
+the signature for one command, use `--no-auto-sign`:
+
+```bash
+otpme-tool login dave
+otpme-role add_token ssh-users joe/ssh
+
+otpme-role remove_token ssh-users joe/ssh
+otpme-role add_token --no-auto-sign ssh-users joe/ssh
+otpme-tool logout
+```
+
+`sign_changes` is set on the user or token who makes the change. Then
+everything they change in these two places is signed, whatever the object
+says. A value on the login token comes first, then the one on the user:
+
+```bash
+otpme-user config dave sign_changes True
+otpme-token config dave/login sign_changes False
+```
+
+False does not stop a signature the object asks for with `auto_sign`.
 
 ## 27. SSH Login Configuration
 
@@ -2748,12 +2851,42 @@ Some notes on the types:
 - **tiqr** needs the tiqr app on the phone, and the phone has to trust the
   certificate of the portal — set the full chain, see *Certificate* above.
   The app shows the account under `tiqr_service_display_name` (default: the
-  realm name) and with the logo of the site. The tiqr secret of the site
-  is made with the site; `otpme-site tiqr_secret` makes a new one.
+  realm name) and with the logo of the site. The name must not contain
+  spaces. With a space the tiqr app refuses every login.
 
   ```bash
   otpme-site config <site> tiqr_service_display_name OTPme
   ```
+
+  To add a phone, the user scans a QR code. The code works for 5 minutes.
+  To sign in, the user scans a QR code and confirms on the phone. That
+  code works for 3 minutes. To give users 10 minutes to add a phone, and
+  2 minutes to sign in:
+
+  ```bash
+  otpme-site config <site> tiqr_enrollment_expiry 600
+  otpme-site config <site> tiqr_challenge_expiry 120
+  ```
+
+  By default a user cannot choose tiqr for their SSO token. To offer it,
+  and to offer it in the account recovery too, add tiqr to the token
+  types of the recovery:
+
+  ```bash
+  otpme-site config <site> sso_allow_tiqr_deploy True
+  otpme-site config <site> allow_sso_token_recovery fido2,totp,tiqr
+  ```
+
+  If somebody may know the tiqr secret of the site, make a new one. Phones
+  that are set up keep working. A user who is signing in with tiqr at that
+  moment has to start again:
+
+  ```bash
+  otpme-site tiqr_secret <site>
+  ```
+
+  `tiqr_auth_scheme`, `tiqr_enroll_scheme` and `tiqr_ocra_suite` are for
+  special setups, see `otpme(7)`. Normally you leave them as they are.
 
 The login page shows the buttons *Security Key* and *Sign in with tiqr*.
 If you do not use one of them, hide it with the site parameter
@@ -2761,6 +2894,25 @@ If you do not use one of them, hide it with the site parameter
 
 For users of other sites the TOTP, passkey and tiqr cards need trust
 entries, see *Users of Other Sites* below.
+
+When a user deletes a token on the settings page, it goes to the trash.
+You can restore it with `otpme-trash`, and it works again: the key, phone
+or app still holds what it needs. There is one parameter per type, on the
+site, a unit or a user. All are on by default:
+
+| Parameter | Token type |
+|-----------|------------|
+| `add_fido2_token_to_trash` | security keys |
+| `add_passkey_to_trash` | passkeys |
+| `add_totp_token_to_trash` | authenticator apps |
+| `add_tiqr_token_to_trash` | tiqr phones |
+| `add_device_token_to_trash` | device tokens |
+
+To delete device tokens right away:
+
+```bash
+otpme-site config <site> add_device_token_to_trash False
+```
 
 ### What Users May Do in the Portal
 
@@ -2782,6 +2934,45 @@ parameters, see above. To leave TOTP tokens to the administrator:
 
 ```bash
 otpme-site config <site> sso_allow_totp_deploy False
+```
+
+### Asking for a New Authentication
+
+Before a user adds a new way to sign in, the portal asks them to
+authenticate again. So an unlocked browser is not enough to take over the
+account. Each case has its own config parameter on the site, a unit or a
+user. All of them are on by default:
+
+| Parameter | The portal asks before the user |
+|-----------|---------------------------------|
+| `deploy_login_token_reauth` | deploys the SSO token again |
+| `deploy_fido2_token_reauth` | adds a security key |
+| `deploy_passkey_reauth` | adds a passkey |
+| `deploy_tiqr_token_reauth` | adds a tiqr phone |
+| `deploy_totp_token_reauth` | adds an authenticator app |
+| `deploy_device_token_reauth` | adds a device token |
+| `sso_profile_edit_reauth` | changes an attribute or the photo on the profile page |
+
+The portal does not ask in two cases:
+
+- The user signs in with a password token that has `enable_sso_deploy`,
+  and replaces it with a new token. Asking again would only ask for the
+  same password.
+- The user sets up a new SSO token with the link in the recovery mail.
+  They cannot sign in at that point, so the link is the proof.
+
+To stop asking before a device token is added:
+
+```bash
+otpme-site config <site> deploy_device_token_reauth False
+```
+
+`sso_reauth_timeout` says how long the new authentication holds. It also
+counts for changing the recovery mail. The default is 120 seconds and the
+lowest value is 60. Time units like `5m` work:
+
+```bash
+otpme-site config <site> sso_reauth_timeout 5m
 ```
 
 ### Users of Other Sites
@@ -3005,3 +3196,454 @@ for encrypted shares:
 ```bash
 otpme-share add --restore testshare --restore-token joe/login testshare-restore
 ```
+
+## 35. Configuration Jobs
+
+With `otpme-deploy` you send jobs to your hosts, for example to install a
+package or restart a service. Every job is signed by the user who makes it.
+Here that is the admin with the YubiKey (see *Site Admin with a YubiKey* in
+chapter 4). A job only runs if both of these say yes:
+
+- The nodes: this user may send jobs to this host (config parameter
+  `allow_confd_jobs`).
+- The host: it trusts this user or role for this type of job. Such a user
+  or role is called a *signer*.
+
+Most job types give full control over the host. Only allow users you would
+also give root.
+
+### Setup
+
+Add a role for the admins who send jobs, put the admin in it, and allow the
+role to send jobs to the hosts of the unit `hosts`:
+
+```bash
+otpme-role add host-admins
+otpme-role add_token host-admins dave/login
+otpme-unit config hosts allow_confd_jobs 'role|otpme.org/munich/host-admins'
+```
+
+On each host, as root, get the new role and trust it for the job type
+`signer_mgmt`. This is the only step you must do on the host. All other
+signers can then be added with a job:
+
+```bash
+otpme-tool sync
+otpme-tool add_signer --signer-type signer_mgmt 'role|otpme.org/munich/host-admins'
+```
+
+Log in as the admin and tell the hosts to trust the role for package jobs:
+
+```bash
+otpme-tool login dave
+otpme-deploy add --unit hosts --arg type=sw_mgmt --arg 'signer=role|otpme.org/munich/host-admins' signer_mgmt add_signer
+```
+
+### Sending a Job
+
+Install a package. Hosts look for new jobs once a minute, `--on-demand`
+tells them to look now. Copy the job UUID from the list and watch the
+result come in:
+
+```bash
+otpme-deploy add --on-demand --host <yourhostname> --arg packages=htop sw_mgmt install
+otpme-deploy list
+otpme-deploy results --watch <job_uuid>
+```
+
+A job that failed, was refused or still waits for a host is kept until you
+say you have seen it:
+
+```bash
+otpme-deploy list --failed
+otpme-deploy list --pending
+otpme-deploy ack <job_uuid>
+```
+
+To take a job back, cancel it. Hosts that did not run it yet will not run
+it:
+
+```bash
+otpme-deploy cancel <job_uuid>
+```
+
+If a host has no signer for a job type, it refuses the job. The job is not
+lost: add the signer and the host runs it.
+
+### Job Types
+
+Each job type needs its own signer:
+
+| Job type | What it does |
+|----------|--------------|
+| `sw_mgmt` | install, remove and upgrade packages |
+| `repo_mgmt` | add and remove apt repositories |
+| `service_mgmt` | start, stop, restart, enable and disable services |
+| `file_mgmt` | write and remove files |
+| `host_mgmt` | reboot and shut down the host |
+| `signer_mgmt` | change which signers the host trusts |
+| `remote_access` | a shell on the host, see chapter 37 |
+
+For example, to restart a service:
+
+```bash
+otpme-deploy add --unit hosts --arg type=service_mgmt --arg 'signer=role|otpme.org/munich/host-admins' signer_mgmt add_signer
+otpme-deploy add --host <yourhostname> --arg unit=cups.service service_mgmt restart
+```
+
+### Hosts of Another Site
+
+For a host of another site, give the site with `-s`, for the job and for
+every command about it:
+
+```bash
+otpme-deploy add -s berlin --host <hostname> --arg packages=htop sw_mgmt install
+otpme-deploy list -s berlin
+otpme-tool logout
+```
+
+All job types and their arguments are in `otpme-deploy(1)`.
+
+## 36. Password Manager
+
+`otpme-pass` keeps passwords in OTPme, for example the iDRAC and root
+passwords of a server. A password object holds one or more entries. So the
+object `server1` can hold the entries `idrac` and `root`.
+
+The entries are encrypted on your host. The nodes store them, but cannot
+read them. So the commands that read or change entries only work on a host,
+not on a node.
+
+To read a password a user needs two things:
+
+- The ACL to read it.
+- A key for this password. Only users with their own keys can get one (see
+  `gen_keys` in chapter 25).
+
+### Setup
+
+Add a role for the users of the passwords and put joe in it. Let the role
+work with the passwords in the unit `passwords`. The members of the role get
+the keys of the passwords in this unit:
+
+```bash
+otpme-role add pass-users
+otpme-role add_token pass-users joe/login
+otpme-unit add_acl passwords role pass-users "@PASSUSER,+@PASSUSER"
+otpme-unit config passwords password_store_members 'role|otpme.org/munich/pass-users'
+```
+
+The members must be signed, so that nobody who controls a node can add
+themselves. Until then nobody gets a key. The user who signs needs a sign
+key and the ACL `set:config:password_store_members` on the unit. Here the
+admin signs (see chapter 4), and each host trusts the signatures of the
+admin:
+
+```bash
+otpme-tool login dave
+otpme-unit sign_password_members passwords
+otpme-tool logout
+# On each host, as root.
+otpme-tool add_signer --signer-type password 'user|otpme.org/dave'
+```
+
+### Pinning the Keys of the Users
+
+The host gets the public keys of the members from the nodes. Whoever
+controls a node could hand in a key of their own for a member, and read
+every password that is written after that. To stop this, set this in
+`/etc/otpme/otpme.conf` on each host and reload:
+
+```
+PIN_USER_KEYS="True"
+```
+
+```bash
+otpme-controld reload
+```
+
+The host now writes down the key of each user at the first sync. If the key
+of a member changes later, that member gets no new password keys from this
+host until you accept the new key. As root on the host, show the changed
+keys and accept one:
+
+```bash
+otpme-tool update_user_keys --list
+otpme-tool update_user_keys joe
+```
+
+The host must know the members to write down their keys. A sync role brings
+the users of a role to the host, without allowing them to log in. For a role
+of another site use `<site>/<role>`:
+
+```bash
+otpme-host add_sync_role <yourhostname> pass-users
+otpme-host list_sync_roles <yourhostname>
+```
+
+### Working with Passwords
+
+Log in as joe on a host and add a password. You are asked for the password
+twice. A second `add` with another entry name adds to the same object:
+
+```bash
+otpme-tool login joe
+otpme-pass add --username root --url https://server1-idrac.example.org server1 idrac
+otpme-pass add --username root server1 root
+```
+
+Show the entries without the passwords, then one entry with its password:
+
+```bash
+otpme-pass list_entries server1
+otpme-pass show_password server1 idrac
+```
+
+Set a new password for an entry, or delete an entry:
+
+```bash
+otpme-pass change_entry --password server1 idrac
+otpme-pass del_entry server1 root
+```
+
+A password can belong to a node, host, device or client. Then you find it
+there:
+
+```bash
+otpme-pass add --node node1 --username root node1 idrac
+otpme-node show_password node1
+otpme-tool logout
+```
+
+### When Members Change
+
+When a user joins the role, the signature is out of date. The admin signs
+the members again, then a member gives out the keys. This is also needed
+when a user leaves: the user loses the key, and the entries get a new one.
+What they read before, they may still know, so change those passwords.
+
+```bash
+otpme-tool login dave
+otpme-unit sign_password_members passwords
+otpme-tool logout
+otpme-tool login joe
+otpme-pass update_keys --all --unit passwords
+```
+
+### Offline Use
+
+A host can keep the passwords, to read them when no node can be reached.
+They stay encrypted:
+
+```bash
+otpme-unit config passwords password_offline_cache 'host|otpme.org/<yourhostname>'
+otpme-pass show_password --offline server1
+otpme-tool logout
+```
+
+See `otpme-pass(1)` for all commands.
+
+## 37. Remote Shell
+
+`otpme-shell` gives you a shell on a host you cannot reach otherwise, for
+example a machine behind NAT or with a broken sshd. The host needs no open
+SSH port. The host and your terminal both connect out to the master node of
+the site, and speak SSH to each other through it. The node cannot read the
+session.
+
+You need three things:
+
+- You may send jobs to the host (`allow_confd_jobs`, see chapter 35).
+- The host trusts you for the job type `remote_access`.
+- An SSH key in your SSH agent, from an SSH token that may log in to the
+  host as the user you want to be. A key in `~/.ssh/authorized_keys` does
+  not count.
+
+Both sides must reach the master node on port 2031.
+
+### Getting a Shell
+
+Log in as the admin, tell the hosts to trust the role `host-admins` for
+shells, and let the admin log in to the host. The key on the YubiKey then
+opens the shell:
+
+```bash
+otpme-tool login dave
+otpme-deploy add --unit hosts --arg type=remote_access --arg 'signer=role|otpme.org/munich/host-admins' signer_mgmt add_signer
+otpme-host add_token <yourhostname> dave/login
+```
+
+Get a shell as the admin. Without `--user` you get a root shell, which needs
+an SSH token that may log in as root:
+
+```bash
+otpme-shell --user dave <yourhostname>
+otpme-shell <yourhostname>
+```
+
+Run one command instead of a shell, or go to a host of another site:
+
+```bash
+otpme-shell --user dave --command 'systemctl status otpme' <yourhostname>
+otpme-shell -s berlin --user dave <hostname>
+```
+
+Each shell is a job. Its result says who got in and how the session ended:
+
+```bash
+otpme-deploy list
+otpme-deploy results <job_uuid>
+otpme-tool logout
+```
+
+### A Key for One Session
+
+Without an SSH agent, a new key can be made for one session. This is
+weaker: the signature of the job is then all that is needed, and it gets any
+shell, also root. So the host must allow it for each signer. Only give this
+to users you would also give root.
+
+```bash
+# As root on the host.
+otpme-tool add_signer --signer-type remote_access --allow-throwaway-key 'user|otpme.org/dave'
+# As the admin.
+otpme-tool login dave
+otpme-shell --throwaway-key --expiry 30s <yourhostname>
+otpme-tool logout
+```
+
+A shell that stays open keeps the master role on its node, a master failover
+waits for it. See `otpme-shell(1)` for details.
+
+## 38. Inventory
+
+Every host and node reports its system, its packages and its hardware to
+the nodes of its site. It checks once a minute and only sends what changed.
+You do not have to set anything up. Package lists and the reboot check work
+on Debian and Ubuntu. Other systems report the rest.
+
+### Who May Read It
+
+Admins may read every host. For a node, only the realm admin may. To let
+others read the inventory, name a token or role. Here the role `host-admins`
+may read the hosts of the unit `hosts`:
+
+```bash
+otpme-unit config hosts allow_inventory 'role|otpme.org/munich/host-admins'
+```
+
+### Looking at One Host
+
+Log in as the admin (see *Site Admin with a YubiKey* in chapter 4) and look
+at one host:
+
+```bash
+otpme-tool login dave
+otpme-inventory show <yourhostname>
+otpme-inventory hardware <yourhostname>
+otpme-inventory packages --filter 'python3-*' <yourhostname>
+```
+
+### Searching All Hosts
+
+Each line of the result says the host and what matched. You can search by
+package, with or without a version:
+
+```bash
+otpme-inventory search openssl
+otpme-inventory search 'openssl=3.0.*'
+```
+
+Or by system, kernel or OTPme version. With `'*'` you see which versions are
+running:
+
+```bash
+otpme-inventory search --os-version debian-12
+otpme-inventory search --kernel '*'
+otpme-inventory search --otpme-version '*'
+```
+
+Find the hosts that have to be rebooted. Debian only reports this for a new
+kernel:
+
+```bash
+otpme-inventory search --reboot-required
+```
+
+Search by hardware. Put the search in quotes, because the shell reads `<`
+and `>` itself. The last line finds the host with a MAC address:
+
+```bash
+otpme-inventory search --hardware service_tag=ABC1234
+otpme-inventory search --hardware 'memory<7G'
+otpme-inventory search --hardware 'disk_size>=500G'
+otpme-inventory search --hardware nic=ec:f4:bb:11:22:33
+```
+
+If you give more than one, all of them must match:
+
+```bash
+otpme-inventory search --os-version debian-12 --hardware virtual=no openssl
+```
+
+### From a Search to a Job
+
+The result can go straight into a job (see chapter 35). This upgrades openssl
+on all hosts that still have the old version:
+
+```bash
+hosts=$(otpme-inventory search 'openssl=3.0.9*' | cut -d' ' -f1 | sort -u | paste -sd,)
+otpme-deploy add --host "$hosts" --arg packages=openssl sw_mgmt upgrade
+```
+
+Reboot a host that needs it. With `--expiry` it does not reboot hours later
+if it was offline:
+
+```bash
+otpme-deploy add --host <yourhostname> --expiry 1h host_mgmt reboot
+```
+
+### Reference Hosts
+
+A reference host also reports which packages its system offers. Then OTPme
+knows what can be updated. You need one host for each OS version and
+architecture. A second one is a stand-in:
+
+```bash
+otpme-site config <site> reference_hosts refhost12,refhost13
+```
+
+A host learns this within an hour. The list is as new as the last apt update
+on that host.
+
+```bash
+# Show the systems and their reference hosts.
+otpme-inventory systems
+# What can be installed on this host, and which version it has now.
+otpme-inventory available --host <yourhostname> openssl
+# Hosts with an older openssl than their system offers.
+otpme-inventory search --upgradable openssl
+# Everything that can be updated on one host.
+otpme-inventory search --upgradable --host <yourhostname>
+otpme-tool logout
+```
+
+### One Inventory for Several Sites
+
+With more than one site you can keep all inventories in one place. Here
+`berlin` reports to `munich`. Both sides must agree: `berlin` says where it
+reports, `munich` says whose inventories it keeps:
+
+```bash
+otpme-site config berlin inventory_site munich
+otpme-site config munich inventory_trusts berlin
+```
+
+Set who may read them there. Without this the `allow_inventory` of each host
+decides:
+
+```bash
+otpme-site config munich allow_foreign_inventory 'role|otpme.org/munich/host-admins'
+```
+
+See `otpme-inventory(1)` for all commands and hardware fields.

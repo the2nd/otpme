@@ -292,7 +292,19 @@ def end_transaction(write=True):
 
     try:
         # Make sure cached objects are written to this transaction.
-        _transaction.write_cached_objects()
+        try:
+            _transaction.write_cached_objects()
+        except Exception:
+            # Refused or failed before anything of it is on disk, e.g.
+            # a site that went into maintenance meanwhile. It is over:
+            # left in its slot, the next object of this process joined
+            # it, with the object locks still held and the changes of
+            # this one in its session.
+            remove_transaction()
+            _transaction.rollback()
+            _transaction.remove()
+            _transaction.release_object_locks()
+            raise
         # Mark transaction as not active anymore.
         _transaction.active = False
         # Spool transaction.
@@ -528,7 +540,6 @@ class BaseTransaction(object):
         self.cluster_journal_entries = {}
         self.cluster_journal_counter = 1000
         self.journal_file_extension = "action"
-        self.cluster_journal_dir = os.path.join(self.spool_dir, "cluster_journal")
         # If no disk writes is enabled we will not do any changes on
         # disk but add/del objects to/from index DB (without commit).
         self.no_disk_writes = no_disk_writes
@@ -540,6 +551,24 @@ class BaseTransaction(object):
         else:
             self.log_name = f"{self.transaction_type}: {self.id}"
         self.compression = "lz4"
+
+    @property
+    def cluster_journal_dir(self):
+        """ The cluster journal, in the spool directory of this transaction.
+
+        Asked of the spool directory each time. It was set once, in
+        __init__(), from the one a file transaction has, and
+        ObjectTransaction puts its own somewhere else only afterwards: the
+        cluster journal of every object transaction was written to
+        files/<id>/cluster_journal. That is a file transaction without a
+        status file to every replay, which removed it as incomplete --
+        holding the lock of a file transaction, which nobody held -- while
+        the object transaction was still writing into it: "No such file or
+        directory: .../files/<id>/cluster_journal/1006-cluster_write.action"
+        on a mass add (2026-11-21). And what an object transaction
+        left there after its commit lay there until a replay took it.
+        """
+        return os.path.join(self.spool_dir, "cluster_journal")
 
     def index_add(self, object_id, **kwargs):
         """ Add OID to index. """
@@ -1534,6 +1563,9 @@ class ObjectTransaction(BaseTransaction):
         self.sign_cache = {}
         # File transactions.
         self.file_transactions = []
+        # Whether a change in memory has asked for the maintenance mode
+        # yet, see OTPmeBaseObject.check_maintenance_once().
+        self.maintenance_checked = False
         # Get DB session.
         _index = config.get_index_module()
         self.session = _index.get_db_connection()

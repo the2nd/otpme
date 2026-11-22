@@ -853,9 +853,9 @@ added to the unit, it gets the template the policy has for its type.
 From its template, a user or host gets the policies, extensions, object
 classes and attributes, and whether ACL inheritance is on. A user also
 gets the group of the template, if none is given; its key, agent, login
-and auth script and whether they are enabled; and autosign. Templates
-get no template, nor do admins and base or internal users. A template
-given with **otpme-user add --template** or **otpme-host add
+and auth script and whether they are enabled; and **sign_changes**.
+Templates get no template, nor do admins and base or internal users. A
+template given with **otpme-user add --template** or **otpme-host add
 --template** wins over the policy. **otpme-user add --no-template** and
 **otpme-host add --no-template** add one without any template.
 

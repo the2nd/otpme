@@ -719,24 +719,33 @@ class IdrangePolicy(Policy):
 
         return new_id
 
+    def _get_used_ids(self, object_type, attribute, first=None, last=None):
+        """ The numbers of <attribute> in use, by objects and templates,
+        all of them or those from <first> to <last>.
+
+        One search: without template=True the index does not filter on
+        it, so templates are in the result already. A second search for
+        them, as there used to be, found nothing new.
+        """
+        search_attrs = {'greater_than': -1}
+        if first is not None:
+            search_attrs = {
+                            'greater_than'  : first - 1,
+                            'less_than'     : last + 1,
+                        }
+        result = backend.search(object_type=object_type,
+                                attribute=attribute,
+                                return_attributes=[attribute],
+                                **search_attrs)
+        return set(int(x) for x in result)
+
     def find_free_number(self, attribute, object_type, range_start=1,
         range_end=999999, start_id=None, restart_on_end=False, random=False):
         """ Find free number (e.g. uid/gid) for the given attribute. """
-        # Get all used numbers.
-        used_ids = backend.search(object_type=object_type,
-                                    attribute=attribute,
-                                    greater_than=-1,
-                                    return_attributes=[attribute])
-        used_ids += backend.search(object_type=object_type,
-                                    attribute=attribute,
-                                    greater_than=-1,
-                                    return_attributes=[attribute],
-                                    template=True)
-        used_ids = [int(x) for x in used_ids]
-
         free_number = None
         if random:
-            random_range = sorted(set(range(range_start, range_end+1)) - set(used_ids))
+            used_ids = self._get_used_ids(object_type, attribute)
+            random_range = sorted(set(range(range_start, range_end+1)) - used_ids)
             if len(random_range) > 0:
                 free_number = secrets.choice(random_range)
         else:
@@ -745,24 +754,28 @@ class IdrangePolicy(Policy):
                 number = range_start
             else:
                 number = start_id
-            while True:
-                end_reached = False
+            # The numbers in use are asked for a window at a time. All of
+            # them took 0.35 seconds of a user add of 2.3, with 14,000
+            # users; a window takes 0.07 (measured 2026-11-21). Not the
+            # query, that was 19 ms in postgres, but the rows of every
+            # user through the index search. Usually the first number of
+            # the window is free.
+            window = 1000
+            while free_number is None:
                 # If we reached the range end check if we have to restart the search.
                 if number > range_end:
-                    if restart_on_end:
-                        restart_on_end = False
-                        number = range_start
-                    else:
-                        end_reached = True
-
-                if end_reached:
-                    break
-
-                if number not in used_ids:
-                    free_number = number
-                    break
-
-                number += 1
+                    if not restart_on_end:
+                        break
+                    restart_on_end = False
+                    number = range_start
+                last = min(number + window - 1, range_end)
+                used_ids = self._get_used_ids(object_type, attribute,
+                                            first=number, last=last)
+                for x in range(number, last + 1):
+                    if x not in used_ids:
+                        free_number = x
+                        break
+                number = last + 1
 
         if free_number is None:
             msg = _("No free number in range: {attribute}: {range_start}-{range_end}")

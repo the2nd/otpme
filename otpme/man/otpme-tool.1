@@ -659,9 +659,10 @@ The object is written as it is in the file, with its UUID; ACLs and policies are
 If it exists, import asks before it writes over it.
 Only objects of this realm and site, and the realm and its sites themselves.
 .TP
-\fBmass_object_add\fR [\fB\-\-verify\-only\fR] [\fB\-\-procs\fR \fIn\fR] \fIcsv_file\fR
+\fBmass_object_add\fR [\fB\-\-verify\-only\fR] [\fB\-\-procs\fR \fIn\fR] [\fB\-\-wait\-for\-cluster\-writes\fR] \fIcsv_file\fR
 Add users, groups and roles from a CSV file: one object per line, \fB;\fR between the columns, no header line.
 A column that holds a list separates its items with commas.
+Empty columns at the end of a line are left out.
 .RS
 .PP
 .nf
@@ -677,6 +678,13 @@ An empty unit is the default unit.
 First every line is checked: that it has its columns, that the name is free and not in the file twice, that the unit exists and has an IDRange policy where one is needed.
 \fB\-\-verify\-only\fR stops there.
 Then the objects are added, by \fIn\fR processes (default: half the CPUs), one type after the other in the order of the file.
+Users of different groups take turns, so that the processes do not wait for the same group.
+The users of one group stay in the order of the file.
+.PP
+The command does not wait for the other nodes.
+They get the objects from the cluster journal, and can still be catching up when it ends.
+With \fB\-\-wait\-for\-cluster\-writes\fR it waits after each object until they have it, for up to 30 seconds.
+This is slower.
 .PP
 A line that fails is said at once, and the others are added all the same; nothing is rolled back.
 At the end it says how many objects were added and lists every line that was not, with why.

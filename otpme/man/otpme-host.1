@@ -164,7 +164,7 @@ How signing works, and what a signer makes of the tags, is in
 A token that cannot be signed with \fB\-\-sign\fR is an error.
 .TP
 .B \-\-no\-auto\-sign
-Do not sign, whatever the \fBauto_sign\fR of the host or the \fBautosign\fR setting of your own user says.
+Do not sign, whatever the \fBauto_sign\fR of the host or the \fBsign_changes\fR of your login token or user says.
 .TP
 .B \-\-auto\-remove \fItime\fR
 Take the token away again at \fItime\fR: \fB+1D\fR from now, or a date like \fB\(dq31.12.2026 14:00\(dq\fR.
@@ -354,6 +354,12 @@ Needs the ACL \fBview:sync_users\fR.
 \fBlist_sync_groups\fR [\fB\-\-return\-type\fR \fITYPE\fR] \fIhost\fR
 The sync groups of the host.
 .TP
+\fBlist_sync_roles\fR [\fB\-\-return\-type\fR \fITYPE\fR] \fIhost\fR
+The sync roles of the host.
+A role of another site is printed as \f(BIsite\fB/\f(BIname\fR.
+.br
+Needs the ACL \fBview:sync_roles\fR.
+.TP
 .B list_dynamic_groups \fIhost\fR
 The dynamic groups of the host, with those of the roles it is in.
 .SS Where this host is used
@@ -432,6 +438,8 @@ It picks the members of the groups named with \fBadd_sync_group\fR: the sync use
 Each of the two takes users and tokens out of the sync of whole object types, so a host gets every user and token of its site only while both are off.
 .PP
 The sync users of the host and of its roles always come along, and so do the default tokens of the users and the destinations of link tokens.
+.PP
+The users of the sync roles count with either switch, see \fBadd_sync_role\fR.
 .TP
 .B add_sync_user \fIhost\fR \fIuser\fR
 Sync this user to the host whether or not they ever log in there, so the machine can resolve them \(em where it holds their home directory, for one.
@@ -449,6 +457,25 @@ It is only read while sync groups are enabled.
 .TP
 .B remove_sync_group \fIhost\fR \fIgroup\fR
 Remove a sync group from the host.
+.TP
+.B add_sync_role \fIhost\fR [\fIsite\fB/\fR]\fIrole\fR
+Sync the users of this role to the host, without allowing them to log in.
+These are the sync users of the role and the owners of its tokens, also those of the roles in it.
+Of their tokens only the default token comes along.
+.br
+Use it for users the host has to know, for example the members of a password store, see
+.BR otpme\-pass (1).
+To let the users log in, use \fBadd_role\fR.
+.br
+The role can be of another site.
+.br
+Needs the ACL \fBadd:sync_role\fR.
+.TP
+.B remove_sync_role \fIhost\fR [\fIsite\fB/\fR]\fIrole\fR
+Remove a sync role from the host.
+A role that is gone can be given by its UUID.
+.br
+Needs the ACL \fBremove:sync_role\fR.
 .TP
 .B enable_sync_groups \fIhost\fR
 Start reading the sync groups.
@@ -917,6 +944,9 @@ See \fBotpme-vlan\fR(1).
 .B otpme-host add_sync_user notebook1 alice
 Sync her user object even if she never logs in here, so the machine can resolve her as the owner of a file.
 .TP
+.B otpme-host add_sync_role notebook1 berlin/pass\-users
+Sync the users of the role \fBpass\-users\fR of the site \fBberlin\fR. They cannot log in here by this.
+.TP
 .B otpme-host add_dynamic_group notebook1 plugdev
 Everybody who logs in here is put into that local group for the session.
 .TP
@@ -969,7 +999,7 @@ A host has the hooks every object type has, and these; a command of another name
 .PP
 .na
 .nh
-add_dynamic_group, add_role, add_sync_group, add_token, change_mac\ (mac), change_public_key\ (public_key), disable_jotp, disable_jotp_rejoin, disable_lotp, disable_sync_by_login_token, disable_sync_groups, enable_jotp, enable_jotp_rejoin, enable_lotp, enable_sync_by_login_token, enable_sync_groups, gen_jotp, join, leave, limit_logins, remove_dynamic_group, remove_role, remove_sync_group, remove_token, renew_cert, revoke_cert, set_config_parameter\ (config), unlimit_logins.
+add_dynamic_group, add_role, add_sync_group, add_sync_role, add_token, change_mac\ (mac), change_public_key\ (public_key), disable_jotp, disable_jotp_rejoin, disable_lotp, disable_sync_by_login_token, disable_sync_groups, enable_jotp, enable_jotp_rejoin, enable_lotp, enable_sync_by_login_token, enable_sync_groups, gen_jotp, join, leave, limit_logins, remove_dynamic_group, remove_role, remove_sync_group, remove_sync_role, remove_token, renew_cert, revoke_cert, set_config_parameter\ (config), unlimit_logins.
 .hy
 .ad
 .RE
