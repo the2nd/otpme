@@ -194,8 +194,15 @@ class OTPmeServer1(object):
         except Exception:
             self.check_token_disabled = False
 
+        # Check who may log in on the host the request comes from? Not
+        # where it does not count: join and leave are allowed by the ACLs
+        # of the JOIN access group (see OTPmeJoinP1).
+        try:
+            self.check_host_logins
+        except Exception:
+            self.check_host_logins = True
         # Authorize host?
-        self.authorize_host = True
+        self.authorize_host = self.check_host_logins
         # Share to auth for.
         self.auth_share = None
         # Share instance loaded on preauth for SOTP signature checking.
@@ -1268,10 +1275,11 @@ class OTPmeServer1(object):
         except Exception:
             need_token = False
         # Check if this is a pam login.
-        try:
-            self.authorize_host = preauth_args['authorize_host']
-        except Exception:
-            pass
+        if self.check_host_logins:
+            try:
+                self.authorize_host = preauth_args['authorize_host']
+            except Exception:
+                pass
         # Share to auth for.
         try:
             share = preauth_args.pop('share')
@@ -2210,11 +2218,14 @@ class OTPmeServer1(object):
         except KeyError:
             ssh_auth_key = None
 
-        # Authorize host?
+        # Authorize host? Popped either way, it is no argument of the command.
         try:
-            self.authorize_host = command_args.pop('authorize_host')
+            authorize_host = command_args.pop('authorize_host')
         except Exception:
             pass
+        else:
+            if self.check_host_logins:
+                self.authorize_host = authorize_host
 
         # Share to auth for.
         try:
@@ -2553,6 +2564,11 @@ class OTPmeServer1(object):
         if auth_status:
             auth_response['login_token_uuid'] = auth_token.uuid
 
+        # The key for the used OTPs and counters of the offline tokens.
+        # It goes with them, sealed, or not at all: it is of use only to
+        # whoever stores them, and that is root on the host.
+        offline_data_key = auth_response.pop('offline_data_key', None)
+
         # For realm logins we return RSP, offline tokens etc.
         if auth_status and realm_login:
             offline_tokens = []
@@ -2579,6 +2595,26 @@ class OTPmeServer1(object):
                     object_config['OID'] = second_factor_token.oid.full_oid
                     offline_tokens.append(object_config)
 
+            # Sealed for the host the login comes from, see offline_seal.
+            # The process that logged in may be the user's (a screen
+            # unlock, otpme-tool login), and only root on the host may
+            # have them. A peer without a public key gets none.
+            sealed_offline_tokens = None
+            if offline_tokens:
+                peer_public_key = None
+                if self.peer:
+                    peer_public_key = getattr(self.peer, "public_key", None)
+                if peer_public_key:
+                    from otpme.lib import offline_seal
+                    sealed_offline_tokens = offline_seal.seal({
+                                    'offline_tokens'    : offline_tokens,
+                                    'offline_data_key'  : offline_data_key,
+                                    }, peer_public_key)
+                else:
+                    log_msg = _("Not sending offline tokens: no public key of the login host: {host}", log=True)[1]
+                    log_msg = log_msg.format(host=login_host)
+                    self.logger.warning(log_msg)
+
             keep_session = False
             if auth_token.keep_session and verify_token.keep_session:
                 keep_session = True
@@ -2587,7 +2623,7 @@ class OTPmeServer1(object):
             auth_response['login_token'] = auth_token.rel_path
             auth_response['login_token_type'] = verify_token.token_type
             auth_response['login_pass_type'] = verify_token.pass_type
-            auth_response['offline_tokens'] = offline_tokens
+            auth_response['offline_tokens'] = sealed_offline_tokens
             auth_response['keep_session'] = keep_session
 
         # Print authentication timings.

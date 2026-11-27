@@ -266,6 +266,7 @@ class OTPmeClusterP1(OTPmeServer1):
                     # well (see clusterd.disable_node()).
                     with maintenance.override():
                         node.disable(force=True, offline=True,
+                                    self_switch=True,
                                     verify_acls=False, no_audit_log=True)
                         node._write(cluster=False)
                 finally:

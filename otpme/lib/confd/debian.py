@@ -348,10 +348,20 @@ class DebianHandler(ConfJobHandler):
             upgrade_code, upgrade_output = self.run_command(command, log_file,
                                                         env=apt_env)
             return upgrade_code, f"{update_output}{upgrade_output}"
-        packages = self.get_list_arg(args, "packages", PACKAGE_NAME_RE)
         if action == "install":
+            # With versions and systems, see get_install_packages().
+            packages = self.get_install_packages(args)
+            if not packages:
+                from otpme.lib.confd import get_os_info
+                msg = _("Nothing to install for {system}.")
+                msg = msg.format(system=get_os_info()[1])
+                self.log_output(log_file, f"{msg}\n")
+                return 0, f"{msg}\n"
             command = ["install", "--"] + packages
-        elif action == "remove":
+            command, apt_env = self.apt_command(command)
+            return self.run_command(command, log_file, env=apt_env)
+        packages = self.get_list_arg(args, "packages", PACKAGE_NAME_RE)
+        if action == "remove":
             command = ["remove"]
             if self.get_bool_arg(args, "autoremove"):
                 command.append("--auto-remove")

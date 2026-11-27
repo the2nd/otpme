@@ -459,14 +459,15 @@ cmd_help = {
                 },
 
     'add_host'   : {
-                    '_cmd_usage_help' : _('Usage: otpme-share add_host [--share-notify] [--no-share-notify] [--persist-mount] [--no-persist-mount] {share} {host}'),
-                    'cmd'   :   '--share-notify :share_notifications=True: --no-share-notify :share_notifications=False: --persist-mount :persist_mount=True: --no-persist-mount :persist_mount=False: <|object|> <"host_name">',
+                    '_cmd_usage_help' : _('Usage: otpme-share add_host [--share-notify] [--no-share-notify] [--persist-mount] [--no-persist-mount] [--auto-remove <time>] {share} {host}'),
+                    'cmd'   :   '--share-notify :share_notifications=True: --no-share-notify :share_notifications=False: --persist-mount :persist_mount=True: --no-persist-mount :persist_mount=False: --auto-remove :"auto_remove": <|object|> <"host_name">',
                     '_help' :   {
                                     'cmd'                   : _('Add host to share.'),
                                     '--share-notify'        : _('Send notification to all online hosts on new share permissions.'),
                                     '--no-share-notify'     : _('Dont send notification to all online hosts on new share permissions.'),
                                     '--persist-mount'       : _('Persist new share mount on hosts.'),
                                     '--no-persist-mount'    : _('Do not persist new share mount on hosts.'),
+                                    '--auto-remove <time>'  : _('Remove the host again at <time>, e.g. +1D; 0 keeps it.'),
                                 },
                 },
 

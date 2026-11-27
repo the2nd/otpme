@@ -56,11 +56,26 @@ class AuthHandler(object):
         # Log method that is used for failed requests (e.g. AUTH_FAILED)
         self.error_log_method = self.logger.warning
 
+    def link_counts_fails(self, token):
+        """ Does a link token count failed logins? When the token it
+        points to does, of our site or another one: the link itself has
+        no secret (count_fails False). """
+        try:
+            dst_token = token.dst_token
+        except Exception as e:
+            log_msg = _("Failed to get destination token: {token}: {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
+            return False
+        if not dst_token:
+            return False
+        return bool(dst_token.count_fails)
+
     def get_one_iter_hash(self, password, quiet=False):
         """ Get (insecure) one iteration password hash. """
-        x_hash = otpme_pass.gen_one_iter_hash(self.user.name,
-                                                password,
-                                                quiet=quiet)
+        x_hash = stuff.get_one_iter_hash(self.user.name,
+                                        password,
+                                        quiet=quiet)
         return x_hash
 
     def gen_pass_hash(self, hash_type=None, hash_params=None):
@@ -1085,26 +1100,34 @@ class AuthHandler(object):
             self.count_fails = False
             return
 
-        # Use user blocked cache.
+        # Use user blocked cache. Only "blocked" is kept, never "not
+        # blocked": a worker that remembered the user as not blocked
+        # took the right password a few seconds after the block, and
+        # the success then cleared the failed logins, so the block was
+        # gone. Remembering a block keeps it at most 5 s longer. Per
+        # user and access group: a block is for one access group.
         now = time.time()
+        cache_key = (self.user.name, self.access_group)
+        user_is_blocked = None
         try:
-            blocked_data = user_blocked_cache[self.user.name]
+            blocked_data = user_blocked_cache[cache_key]
         except KeyError:
-            user_is_blocked = None
+            pass
         else:
-            cache_time = blocked_data['time']
-            cache_age = now - cache_time
-            if cache_age > 5:
-                user_is_blocked = None
-            else:
-                user_is_blocked = blocked_data['blocked']
+            cache_age = now - blocked_data['time']
+            if cache_age <= 5 and blocked_data['blocked']:
+                user_is_blocked = True
         if user_is_blocked is None:
             user_is_blocked = self.user.is_blocked(self.access_group,
                                                 realm=config.realm,
                                                 site=config.site)
-            user_blocked_cache[self.user.name] = {}
-            user_blocked_cache[self.user.name]['time'] = now
-            user_blocked_cache[self.user.name]['blocked'] = user_is_blocked
+            if user_is_blocked:
+                user_blocked_cache[cache_key] = {
+                                                'time'      : now,
+                                                'blocked'   : True,
+                                                }
+            else:
+                user_blocked_cache.pop(cache_key, None)
 
         if user_is_blocked:
             log_msg = _("User '{user_name}' is blocked for accessgroup '{access_group}'", log=True)[1]
@@ -1277,6 +1300,16 @@ class AuthHandler(object):
                     if token.pass_type not in select_tokens:
                         continue
                     if token.count_fails:
+                        self.count_fails_tokens.append(token)
+                    elif token.pass_type == "tiqr" \
+                    and getattr(self, "tiqr_pin", None):
+                        # The PIN is what can be guessed, see
+                        # self.tiqr_pin.
+                        self.count_fails_tokens.append(token)
+                    elif token.pass_type == "link" \
+                    and self.link_counts_fails(token):
+                        # What is guessed is the secret of the token
+                        # the link points to.
                         self.count_fails_tokens.append(token)
                     if token.pass_type == "static" or token.pass_type == "script_static":
                         self.valid_user_tokens_static.append(token)
@@ -2515,6 +2548,14 @@ class AuthHandler(object):
                                 client=client_uuid,
                                 client_ip=self.client_ip,
                                 authorize_host=self.authorize_host)
+                # The PIN of a tiqr token was checked with the response
+                # (TiqrToken.verify()): two factors the node saw.
+                extra_amr = list(self.extra_amr)
+                if self.tiqr_pin and self.verify_token.pass_type == "tiqr":
+                    for x in ("pin", "mfa"):
+                        if x not in extra_amr:
+                            extra_amr.append(x)
+                session.extra_amr = extra_amr
                 # Invoke method to create child sessions which also creates
                 # parent session so we need no session.add() here. Child
                 # sessions are always created regardless if sessions are
@@ -2618,7 +2659,7 @@ class AuthHandler(object):
         auth_group=None, auth_client=None, oidc_context=False, oidc_scope="",
         oidc_nonce=None, oidc_redirect_uri=None, oidc_code_challenge=None,
         oidc_code_challenge_method=None, oidc_skip_backchannel_client=None,
-        oidc_skip_backchannel=False):
+        oidc_skip_backchannel=False, extra_amr=None):
         """
         Try to authenticate user:
             auth_type can be clear-text, mschap or ssh:
@@ -2712,6 +2753,18 @@ class AuthHandler(object):
         self.verify_jwt_ag = verify_jwt_ag
         self.smartcard_data = smartcard_data
         self.token_auth_data = token_auth_data
+        # The PIN of a tiqr token, asked after the phone answered. With
+        # it a wrong one counts as a failed login like a wrong password:
+        # whoever tries it got through the phone first, so it is no lever
+        # to lock anybody out.
+        self.tiqr_pin = None
+        if isinstance(token_auth_data, dict):
+            self.tiqr_pin = token_auth_data.get('pin')
+        # amr values the caller vouches for, for the session this makes:
+        # a factor the site of a token of another site checked (the PIN
+        # of a tiqr token), see Session.extra_amr. A PIN checked here is
+        # added in create_user_sessions().
+        self.extra_amr = list(extra_amr or [])
         self.vlan = None
         self.share = share
         self.authorize_host = authorize_host
@@ -3054,6 +3107,9 @@ class AuthHandler(object):
             # SOTP.
             if self.password and not self.one_iter_hash:
                 self.one_iter_hash = self.get_one_iter_hash(self.password)
+            # Each wrong tiqr PIN counted once, as a wrong password.
+            if self.tiqr_pin and not self.one_iter_hash:
+                self.one_iter_hash = self.get_one_iter_hash(f"tiqr-pin:{self.tiqr_pin}")
 
             # Check if the request contains an already used SOTP.
             if not self.auth_failed and not self.auth_status:
@@ -3754,6 +3810,11 @@ class AuthHandler(object):
             elif self.auth_type == "ssh":
                 # For SSH logins there may be an OTP from the second factor
                 # token which could be used to count failed logins.
+                self.user.count_fail(self.one_iter_hash,
+                                    access_group=self.access_group)
+            elif self.auth_type == "tiqr" and self.tiqr_pin:
+                # The PIN asked after the phone answered, see
+                # self.tiqr_pin.
                 self.user.count_fail(self.one_iter_hash,
                                     access_group=self.access_group)
         # Log final failed message.

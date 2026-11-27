@@ -419,7 +419,7 @@ cmd_help = {
                     'cmd'   :   '--jotp :"jotp": --hostname :"host_name": --host-type :"host_type": --unit :"unit": --trust-site-cert :trust_site_cert=True: --check-site-cert :"site_cert_fingerprint": --host-key-len :host_key_len: --node-key-len :host_key_len: --ca-key-len :ca_key_len: --ca-valid :ca_valid: --site-key-len :site_key_len: --site-valid :site_valid: --joind-uri :"joind_uri": --no-daemon-start :no_daemon_start=True: [|object|]',
                     '_help' :   {
                                     'cmd'                       : _('Join OTPme realm'),
-                                    '--jotp <jotp>'             : _('Join using the given JOTP.'),
+                                    '--jotp <jotp>'             : _('Join using the given JOTP. "-" asks for it, or reads it from stdin with --stdin-pass.'),
                                     '--hostname <hostname>'     : _('Join with this name instead of the hostname of the system.'),
                                     '--host-type <host_type>'   : _('Join host as type <host_type>.'),
                                     '--unit <unit>'             : _('Join host to the given unit.'),
@@ -441,7 +441,7 @@ cmd_help = {
                     'cmd'   :   '--lotp :"lotp": --offline :offline=True: --keep-host :keep_host=True: --no-keep-host :keep_host=False: --keep-data :keep_data=True: --keep-cache :keep_cache=True: --keep-cert :keep_cert=True:',
                     '_help' :   {
                                     'cmd'                   : _('Leave OTPme realm'),
-                                    '--lotp <lotp>'         : _('Leave using the given LOTP.'),
+                                    '--lotp <lotp>'         : _('Leave using the given LOTP. "-" asks for it, or reads it from stdin with --stdin-pass.'),
                                     '--offline'             : _('Leave realm without talking to OTPme servers.'),
                                     '--keep-host'           : _('Do not delete node/host object on server side.'),
                                     '--no-keep-host'        : _('Delete node/host object on server side.'),

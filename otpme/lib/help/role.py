@@ -449,10 +449,11 @@ cmd_help = {
                 },
 
     'add_host'   : {
-                    '_cmd_usage_help' : _('Usage: otpme-role add_host {role} {host}'),
-                    'cmd'   :   '<|object|> <"host_name">',
+                    '_cmd_usage_help' : _('Usage: otpme-role add_host [--auto-remove <time>] {role} {host}'),
+                    'cmd'   :   '--auto-remove :"auto_remove": <|object|> <"host_name">',
                     '_help' :   {
                                     'cmd'                   : _('Add host to role'),
+                                    '--auto-remove <time>'  : _('Remove the host again at <time>, e.g. +1D; 0 keeps it.'),
                                 },
                 },
 
@@ -465,10 +466,11 @@ cmd_help = {
                 },
 
     'add_device'   : {
-                    '_cmd_usage_help' : _('Usage: otpme-role add_device {role} {device}'),
-                    'cmd'   :   '<|object|> <"device_name">',
+                    '_cmd_usage_help' : _('Usage: otpme-role add_device [--auto-remove <time>] {role} {device}'),
+                    'cmd'   :   '--auto-remove :"auto_remove": <|object|> <"device_name">',
                     '_help' :   {
                                     'cmd'                   : _('Add device to role'),
+                                    '--auto-remove <time>'  : _('Remove the device again at <time>, e.g. +1D; 0 keeps it.'),
                                 },
                 },
 

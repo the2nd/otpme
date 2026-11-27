@@ -233,8 +233,9 @@ those types, for example **hotp,totp**.
 Disabled tokens are listed as well.
 
 **list_auto_remove *role***  
-The tokens and roles that leave the role at a set time, and when. Only
-the lists you may see are shown (**view:tokens**, **view:roles**).
+The tokens, roles, hosts and devices that leave the role at a set time,
+and when. Only the lists you may see are shown (**view:tokens**,
+**view:roles**, **view:hosts**, **view:devices**).
 
 **list_users** \[**--return-type** *type*\] *role*  
 The users those tokens belong to. One user with three tokens in the role
@@ -379,9 +380,11 @@ A device is a machine that cannot authenticate itself, a printer or an
 IP phone, and is let onto the network by its MAC address. See
 **otpme-device**(1).
 
-**add_host *role* *host***  
+**add_host** \[**--auto-remove** *time*\] *role* *host*  
 Put a host into the role. Host names are unique in the realm, so the
-host is given by its name alone, whatever site it is in.
+host is given by its name alone, whatever site it is in.  
+**--auto-remove** *time* takes the host out again at *time*, as with
+**add_token**.
 
 **remove_host *role* *host***  
 Take it out again.
@@ -389,8 +392,10 @@ Take it out again.
 **list_hosts *role***  
 The hosts in this role.
 
-**add_device *role* *device***  
-Put a device into the role.
+**add_device** \[**--auto-remove** *time*\] *role* *device*  
+Put a device into the role.  
+**--auto-remove** *time* takes the device out again at *time*, as with
+**add_token**.
 
 **remove_device *role* *device***  
 Take it out again.
@@ -803,7 +808,8 @@ nobody has to hand out a password for it.
 **otpme-role config wlan-users device_token_suffix wlan**  
 This is the switch: without a suffix the role is not offered in the
 portal at all. A token of the device **iphone** is then called
-**iphone-wlan**.
+**device-example.org-berlin-iphone-wlan**, with the realm and the site
+of the portal in front.
 
 **otpme-role config wlan-users device_token_mschap True**  
 WLAN with PEAP/MSCHAPv2 needs it. It keeps the NT hash of the password

@@ -938,8 +938,10 @@ class IdrangePolicy(Policy):
             # Get range start.
             r = idrange.split(":")[1]
             range_start = int(r.split("-")[0])
-            # By default we start with the first ID.
-            last_id = range_start
+            # Nothing handed out yet: the one before the start, so the
+            # first ID of the range is the next one. With the start
+            # itself the first ID was never handed out.
+            last_id = range_start - 1
         return last_id
 
     @object_lock(full_lock=True)

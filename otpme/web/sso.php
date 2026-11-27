@@ -150,7 +150,8 @@ $app_label = $app_name !== '' ? $app_name : 'Anwendung';
             window.close();
         }
 
-        async function openAndCheckWindow() {
+        // Returns false when the browser did not open the window.
+        function openAndCheckWindow() {
             const redirectURL = <?php echo json_encode($redirect_url); ?>;
             const newTab = window.open(redirectURL, '_blank');
             if (newTab) {
@@ -164,9 +165,25 @@ $app_label = $app_name !== '' ? $app_name : 'Anwendung';
                         console.error(e);
                     }
                 }, 1000);
-            } else {
-                console.error('Cannot open new tab. Popup-Blocker?.');
+                return true;
             }
+            console.error('Cannot open new tab. Popup-Blocker?.');
+            return false;
+        }
+
+        // sso_popup opens the window while the page loads, without a
+        // click, and a popup blocker stops that. Then the button is
+        // shown: a click opens it. Allowing the popup in the blocker
+        // does not help this time: the browser opens the window
+        // itself, we never get hold of it and cannot log in there.
+        function openOrOfferButton() {
+            if (openAndCheckWindow()) {
+                return;
+            }
+            document.getElementById('sso-auto').hidden = true;
+            document.getElementById('sso-manual').hidden = false;
+            document.getElementById('sso-blocked').hidden = false;
+            startAutoClose(30);
         }
 
         // Auto-close countdown for the non-popup launcher tab.
@@ -197,20 +214,27 @@ $app_label = $app_name !== '' ? $app_name : 'Anwendung';
 </head>
 <body>
     <div class="sso-card">
-        <?php if ($sso_popup): ?>
+        <div id="sso-auto" <?php echo $sso_popup ? '' : 'hidden'; ?>>
             <h1>Anmeldung wird gestartet&hellip;</h1>
             <p class="sso-app"><strong><?php echo htmlspecialchars($app_label, ENT_QUOTES, 'UTF-8'); ?></strong></p>
             <div class="spinner" aria-hidden="true"></div>
-            <script>openAndCheckWindow();</script>
-        <?php else: ?>
+        </div>
+        <div id="sso-manual" <?php echo $sso_popup ? 'hidden' : ''; ?>>
             <h1>Anwendung öffnen</h1>
             <p class="sso-app"><strong><?php echo htmlspecialchars($app_label, ENT_QUOTES, 'UTF-8'); ?></strong></p>
+            <p id="sso-blocked" class="sso-countdown" hidden>
+                Ihr Browser hat das Fenster blockiert. Bitte klicken Sie auf den Knopf.
+            </p>
             <button type="button" class="btn" onclick="openAndCheckWindow()">
                 <?php echo htmlspecialchars($app_label, ENT_QUOTES, 'UTF-8'); ?> öffnen
             </button>
             <p id="countdown" class="sso-countdown">
                 Dieses Fenster schließt sich automatisch in 30 Sekunden.
             </p>
+        </div>
+        <?php if ($sso_popup): ?>
+            <script>openOrOfferButton();</script>
+        <?php else: ?>
             <script>startAutoClose(30);</script>
         <?php endif; ?>
     </div>

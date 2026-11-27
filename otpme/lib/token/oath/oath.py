@@ -52,6 +52,34 @@ class OathToken(Token):
         # Default token mode should be mode2 which is more secure for offline
         # usage. This value must be initialized after super().
         self.mode = "mode2"
+        # In mode2 the PIN is kept as hash only, see set_pin_hash(). After
+        # super() as well: a list attribute needs what it sets up.
+        self.pin_hash = None
+        self.pin_hash_params = None
+
+    def _get_object_config(self, token_config: Union[dict,None]=None):
+        """ Merge the PIN hash of mode2 into the config of TOTP/HOTP. """
+        oath_config = {
+            'PIN_HASH'                  : {
+                                            'var_name'      : 'pin_hash',
+                                            'type'          : str,
+                                            'required'      : False,
+                                            'encryption'    : config.disk_encryption,
+                                        },
+
+            'PIN_HASH_PARAMS'           : {
+                                            'var_name'      : 'pin_hash_params',
+                                            'type'          : list,
+                                            'required'      : False,
+                                        },
+            }
+        if token_config:
+            oath_config.update(token_config)
+        return super()._get_object_config(token_config=oath_config)
+
+    # set_pin_hash(), clear_pin_hash() and verify_pin_hash() are in
+    # Token: in mode2 the OTP secret is derived from server_secret and
+    # the PIN, and the hash lets the node check the PIN after the OTP.
 
     def get_offline_config(self, second_factor_usage: bool=False):
         """ Get offline config of token. (e.g. without PIN). """
@@ -59,8 +87,11 @@ class OathToken(Token):
         self.update_object_config()
         # Get a copy of our object config.
         offline_config = self.object_config.copy()
-        # In offline mode we never need the PIN.
+        # In offline mode we never need the PIN. Nor its hash: a host
+        # that has it finds a short PIN by trying them all.
         offline_config['PIN'] = None
+        offline_config['PIN_HASH'] = None
+        offline_config['PIN_HASH_PARAMS'] = None
 
         need_encryption = True
         if self.mode == "mode1":
@@ -72,12 +103,20 @@ class OathToken(Token):
         if self.mode == "mode2":
             # In mode2 there should be no HOTP secret so make sure we empty it.
             offline_config['SECRET'] = ''
-            # In mode2 the token config includes only the server secret which is
-            # used in conjunction with the PIN to generate the HOTP secret. In
-            # offline mode the token config will include neither, not the PIN
-            # and not the HOTP secret. Thus its relatively save to store it
-            # unencrypted. Using the PIN to encrypt the token secret (like its
-            # done in mode1) is much more susceptible to brute force attacks.
+            # In mode2 the offline config carries the server secret, without
+            # the PIN and without the OTP secret, and is stored unencrypted:
+            # encrypting it with a key from the PIN (as in mode1) would only
+            # give a short PIN to try against.
+            #
+            # With the server secret any PIN gives an OTP secret, but only a
+            # host takes such an OTP: it has no PIN hash. The nodes check the
+            # PIN against its hash (OathToken.set_pin_hash()), so the server
+            # secret alone logs nobody in there. It is the whole token only
+            # with the real PIN as well, e.g. read off a login on a
+            # compromised host. The offline tokens are therefore for root
+            # and the OTPme user only (OfflineToken.set_user()), and a host
+            # where root was taken over needs a new PIN, and with it a new
+            # secret, for every user that logged in there offline.
             need_encryption = False
 
         # FIXME: how to decided if encryption is needed in second factor usage??
@@ -187,10 +226,16 @@ class OathToken(Token):
                 self.secret = self.get_secret(pin=pin,
                                             encoding=self.secret_encoding)
                 self.pin = pin
+            # Mode1 keeps the PIN itself.
+            self.clear_pin_hash()
             self.pin_mandatory = False
             return_message = _("Token switched to mode1.")
 
         if new_mode == "mode2":
+            # The PIN mode2 is checked with, see set_pin_hash(). Switched
+            # with force nobody gave one: the token logs in nobody until
+            # change_pin sets one.
+            self.clear_pin_hash()
             # If we have a server secret we can try to switch back to mode2
             # without re-deploying token.
             if self.server_secret:
@@ -230,6 +275,7 @@ class OathToken(Token):
                         msg = _("Error adding OTP to list of used OTPs: {error}")
                         msg = msg.format(error=e)
                         return callback.error(msg)
+                    self.set_pin_hash(pin)
 
                 return_message = _("Token switched to mode2.")
             else:
@@ -261,6 +307,7 @@ class OathToken(Token):
                                                 mode="mode2",
                                                 encoding=self.secret_encoding,
                                                 callback=callback)
+                    self.set_pin_hash(new_pin)
                     msg = _("New token secret: {secret}")
                     return_message = msg.format(secret=token_secret)
                     msg = _("Please re-sync token after deploying secret to token!")
@@ -335,7 +382,11 @@ class OathToken(Token):
         if not result:
             return result
         if self.mode == "mode2":
+            # Kept as hash only, see set_pin_hash().
+            self.set_pin_hash(self.pin)
             self.pin = None
+        else:
+            self.clear_pin_hash()
         return self._cache(callback=callback)
 
     def _change_pin(
@@ -522,6 +573,10 @@ class OathToken(Token):
             token_secret = self.get_secret(pin=pin,
                                         encoding=self.secret_encoding,
                                         callback=callback)
+            # Kept as hash only, see set_pin_hash(). The PIN is shown
+            # below the one time it is known.
+            self.set_pin_hash(pin)
+            self.pin = None
         # Generate salt for used OTP hashes.
         self.used_otp_salt = stuff.gen_secret(32)
         return_message = None

@@ -34,6 +34,7 @@ asked for.
 """
 import contextlib
 import io
+import logging
 import os
 import socket
 import sys
@@ -553,7 +554,16 @@ def offer_keys(transport, session_keys):
         except paramiko.AuthenticationException:
             refused.append(f"{fingerprint} is not allowed there")
         except paramiko.SSHException as e:
-            refused.append(f"{fingerprint} could not be used: {e}")
+            # What paramiko says when the agent answers a sign request
+            # with a failure. It reads like the key were wrong, but the
+            # agent said no: most often a key added with ssh-add -c,
+            # whose confirmation needs a graphical session.
+            if isinstance(session_key, paramiko.AgentKey) \
+            and str(e) == "key cannot be used for signing":
+                x_msg = _("{fingerprint}: the SSH agent refused to sign with it. A key added with ssh-add -c waits for a confirmation, which needs a graphical session (see --no-confirm of agent_script.sh).")
+                refused.append(x_msg.format(fingerprint=fingerprint))
+            else:
+                refused.append(f"{fingerprint} could not be used: {e}")
         else:
             if transport.is_authenticated():
                 return session_key
@@ -587,6 +597,13 @@ def run_session(sock, host_key_blob, session_keys=None, command=None,
     ended, and what was said about it where it did not end cleanly.
     """
     import paramiko
+    # paramiko logs a failed sign request as "Exception (client): ..."
+    # with the exception, and without a handler of ours that went to
+    # stderr in the middle of the session. What went wrong is raised
+    # anyway, see offer_keys().
+    ssh_log = logging.getLogger("paramiko")
+    if not ssh_log.handlers:
+        ssh_log.addHandler(logging.NullHandler())
     # Everything up to the session itself can wait on a host that says
     # nothing, so Ctrl+C has to get somebody out of it. Not the session:
     # there Ctrl+C is the shell's.

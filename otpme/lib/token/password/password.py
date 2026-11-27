@@ -784,6 +784,7 @@ class PasswordToken(Token):
         force: bool=False,
         weak_password: bool=False,
         verify_acls: bool=False,
+        no_token_infos: bool=False,
         _caller: str="API",
         callback: JobCallback=default_callback,
         **kwargs,
@@ -812,22 +813,31 @@ class PasswordToken(Token):
         if _caller == "API":
             return new_pass
 
+        # Like the other token types (oath.py): nothing about the token
+        # with no_token_infos.
+        if no_token_infos:
+            return callback.ok()
+
         return_message = ""
         if not enable_mschap:
             return_message = _("NOTE: You may want to add a second factor token (e.g. OTP token) to improve security.")
 
-        token_pass_msg = _("Token password: {password}")
-        token_pass_msg = token_pass_msg.format(password=new_pass)
         # A password we made up is shown to who may see it now, when the
         # token is made. Nobody can see it later, only its hash is kept.
-        # A given password the creator knows already.
+        # A given password the creator knows already: it is not printed
+        # back to the screen.
+        token_pass_msg = None
         if password is None:
-            if not self.verify_acl("view_all:initial_secret"):
+            if self.verify_acl("view_all:initial_secret"):
+                token_pass_msg = _("Token password: {password}")
+                token_pass_msg = token_pass_msg.format(password=new_pass)
+            else:
                 token_pass_msg = _("Token password not shown. This needs the ACL view:initial_secret.")
-        if return_message:
-            return_message = f"{return_message}\n{token_pass_msg}"
-        else:
-            return_message = token_pass_msg
+        if token_pass_msg:
+            if return_message:
+                return_message = f"{return_message}\n{token_pass_msg}"
+            else:
+                return_message = token_pass_msg
 
         return callback.ok(return_message)
 

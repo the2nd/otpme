@@ -70,6 +70,7 @@ PARAMETER_OBJECT_TYPES = {
                     'aclgroup_name'         : "aclgroup",
                     'agent_script'          : "script",
                     'auth_script'           : "script",
+                    'bundle_name'           : "swbundle",
                     'client'                : "client",
                     'client_name'           : "client",
                     'default_role'          : "role",

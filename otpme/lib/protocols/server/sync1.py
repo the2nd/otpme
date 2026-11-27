@@ -397,6 +397,12 @@ class OTPmeSyncP1(OTPmeServer1):
         object_configs = {}
         for x in sync_sites:
             if not x.enabled:
+                # A disabled sub site of ours is still named, with no
+                # objects: the realm master node removes a sub site
+                # that its parent site does not name any more, and it
+                # must not take a disabled one for a deleted one.
+                if x.sub and x.sub == config.site_uuid:
+                    object_configs[x.oid.full_oid] = []
                 continue
             # Get site and its master node to be synced.
             site_objects = self.get_site_objects(realm=x.realm, site=x.name)
@@ -1499,6 +1505,12 @@ class OTPmeSyncP1(OTPmeServer1):
             # Skip missing objects.
             if not x_config:
                 continue
+            # Encrypted anew from the plain values, with the key of the
+            # offline session. encrypt() of the config as read hands back
+            # what is on disk, encrypted with the key of this node, which
+            # the host cannot decrypt: every offline login of the token
+            # then failed until the used OTPs ran out.
+            x_config = ObjectConfig(x_oid, x_config.copy(), encrypted=False)
             x_config = x_config.encrypt(key=offline_data_key)
             remote_new_objects[x_oid.full_oid] = x_config.copy()
 

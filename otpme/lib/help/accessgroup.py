@@ -408,10 +408,11 @@ cmd_help = {
                 },
 
     'add_host'   : {
-                    '_cmd_usage_help' : _('Usage: otpme-accessgroup add_host {accessgroup} {host}'),
-                    'cmd'   :   '<|object|> <"host_name">',
+                    '_cmd_usage_help' : _('Usage: otpme-accessgroup add_host [--auto-remove <time>] {accessgroup} {host}'),
+                    'cmd'   :   '--auto-remove :"auto_remove": <|object|> <"host_name">',
                     '_help' :   {
                                     'cmd'                   : _('Add host to accessgroup'),
+                                    '--auto-remove <time>'  : _('Remove the host again at <time>, e.g. +1D; 0 keeps it.'),
                                 },
                 },
 
@@ -424,10 +425,11 @@ cmd_help = {
                 },
 
     'add_device'   : {
-                    '_cmd_usage_help' : _('Usage: otpme-accessgroup add_device {accessgroup} {device}'),
-                    'cmd'   :   '<|object|> <"device_name">',
+                    '_cmd_usage_help' : _('Usage: otpme-accessgroup add_device [--auto-remove <time>] {accessgroup} {device}'),
+                    'cmd'   :   '--auto-remove :"auto_remove": <|object|> <"device_name">',
                     '_help' :   {
                                     'cmd'                   : _('Add device to accessgroup'),
+                                    '--auto-remove <time>'  : _('Remove the device again at <time>, e.g. +1D; 0 keeps it.'),
                                 },
                 },
 
@@ -619,6 +621,14 @@ cmd_help = {
                     'cmd'   :   '<|object|> ["reset_time"]',
                     '_help' :   {
                                     'cmd'                   : _('Set max fail reset time.'),
+                                },
+                },
+
+     'unblock'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-accessgroup unblock {accessgroup} {user}'),
+                    'cmd'   :   '<|object|> <username>',
+                    '_help' :   {
+                                    'cmd'                   : _('Remove the failed logins of a user in this accessgroup, also of a user of another site.'),
                                 },
                 },
 

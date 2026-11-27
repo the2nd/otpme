@@ -1638,14 +1638,19 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
                         cache_key += value
                     sub_count += 1
 
+            # The value as it is: it is not always a number (a time,
+            # see get_ordering_bound()), and one that is wrong fails
+            # in the search, with its message.
             elif isinstance(filterObject, pureldap.LDAPFilter_greaterOrEqual):
                 cache_key += "+greaterOrEqual="
                 cache_key += filterObject.attributeDesc.value.decode()
-                cache_key += str(int(filterObject.assertionValue.value) - 1)
+                cache_key += "="
+                cache_key += filterObject.assertionValue.value.decode()
             elif isinstance(filterObject, pureldap.LDAPFilter_lessOrEqual):
                 cache_key += "+lessOrEqual="
                 cache_key += filterObject.attributeDesc.value.decode()
-                cache_key += str(int(filterObject.assertionValue.value) + 1)
+                cache_key += "="
+                cache_key += filterObject.assertionValue.value.decode()
             elif isinstance(filterObject, pureldap.LDAPFilter_not):
                 if isinstance(filterObject.value, pureldap.LDAPFilter_present):
                     msg = _("Invalid search filter: not filter with '*'")
@@ -1801,6 +1806,39 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
                 or_values.append(value)
         return search_attributes
 
+    def get_ordering_bound(self, attribute, value, greater):
+        """ The bound of a >= (<greater>) or <= filter, without the value
+        itself: the index compares with > and <.
+
+        A number for a number. For a GeneralizedTime attribute (e.g.
+        createTimestamp) a GeneralizedTime in UTC to whole seconds, as
+        the index holds it, one second before or after the value: it
+        compares as text there, see get_bound_column(). """
+        import math
+        from ldaptor.protocols.ldap import ldapsyntax
+        from otpme.lib.extensions.base.base import generalized_time
+        if isinstance(value, bytes):
+            value = value.decode()
+        if schema.is_generalized_time(attribute):
+            try:
+                timestamp = schema.parse_generalized_time(value)
+            except ValueError as e:
+                msg = _("Invalid time in search filter: {attribute}: {value}")
+                msg = msg.format(attribute=attribute, value=value)
+                raise ldapsyntax.MatchNotImplemented(msg) from e
+            if greater:
+                return generalized_time(math.ceil(timestamp) - 1)
+            return generalized_time(math.floor(timestamp) + 1)
+        try:
+            number = int(value)
+        except ValueError as e:
+            msg = _("Search filter needs a number: {attribute}: {value}")
+            msg = msg.format(attribute=attribute, value=value)
+            raise ldapsyntax.MatchNotImplemented(msg) from e
+        if greater:
+            return number - 1
+        return number + 1
+
     def decode_ldap_filter(self, filterObject):
         """ Decode ldap filter object. """
         from ldaptor.protocols.ldap import ldapsyntax
@@ -1850,10 +1888,14 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
                 sub_count += 1
         elif isinstance(filterObject, pureldap.LDAPFilter_greaterOrEqual):
             attribute = filterObject.attributeDesc.value.decode()
-            greater_than = int(filterObject.assertionValue.value) - 1
+            greater_than = self.get_ordering_bound(attribute,
+                                        filterObject.assertionValue.value,
+                                        greater=True)
         elif isinstance(filterObject, pureldap.LDAPFilter_lessOrEqual):
             attribute = filterObject.attributeDesc.value.decode()
-            less_than = int(filterObject.assertionValue.value) + 1
+            less_than = self.get_ordering_bound(attribute,
+                                        filterObject.assertionValue.value,
+                                        greater=False)
         elif isinstance(filterObject, pureldap.LDAPFilter_not):
             if isinstance(filterObject.value, pureldap.LDAPFilter_present):
                 msg = _("Invalid search filter: not filter with '*'")
@@ -2717,9 +2759,11 @@ class OTPmeLDAPServer(ldapserver.LDAPServer):
             d = entry.bind(auth)
             def _cb(entry):
                 self.boundUser = entry
+                # No matchedDN: RFC 4511 4.1.9 has it for name errors
+                # only, and ldapsearch shows one that is there with a
+                # "ldap_bind: Success (0)" before every result.
                 msg = pureldap.LDAPBindResponse(
-                    resultCode=ldaperrors.Success.resultCode,
-                    matchedDN=entry.dn.getText())
+                    resultCode=ldaperrors.Success.resultCode)
                 return msg
             d.addCallback(_cb)
             return d

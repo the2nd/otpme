@@ -1296,7 +1296,6 @@ def register_hooks():
     config.register_auth_on_action_hook("user", "verify")
     config.register_auth_on_action_hook("user", "encrypt")
     config.register_auth_on_action_hook("user", "decrypt")
-    config.register_auth_on_action_hook("user", "add_token")
     config.register_auth_on_action_hook("user", "del_token")
     config.register_auth_on_action_hook("user", "pre_add_token")
     config.register_auth_on_action_hook("user", "deploy_token")
@@ -1744,10 +1743,17 @@ def register_ldap_object():
                                 default_scope="one",
                                 scopes=['one'])
 
-def user_failcount(user_uuid, access_group):
+def user_failcount(user_uuid, access_group, realm=None, site=None):
+    """ Failed logins of a user in an accessgroup of <site> (ours by
+    default): they are counted where the login ran, and only the nodes
+    of that site have them. """
+    if realm is None:
+        realm = config.realm
+    if site is None:
+        site = config.site
     group_oid = oid.get(object_type="accessgroup",
-                        realm=config.realm,
-                        site=config.site,
+                        realm=realm,
+                        site=site,
                         name=access_group)
     group_uuid = backend.get_uuid(group_oid)
     if not group_uuid:
@@ -1773,7 +1779,8 @@ def user_is_blocked(user_uuid, access_group, realm, site):
         raise Exception("Need realm and site and access_group.")
 
     # Re-read failcount.
-    user_fail_count = user_failcount(user_uuid, access_group)
+    user_fail_count = user_failcount(user_uuid, access_group,
+                                    realm=realm, site=site)
 
     # Get max fail from group.
     result = backend.search(object_type="accessgroup",
@@ -1799,11 +1806,26 @@ def user_is_blocked(user_uuid, access_group, realm, site):
 
     # Check if max fail reset is reached.
     if is_blocked and max_fail_reset > 0:
-        # Get all failed pass object UUIDs to get last login try time.
-        result = backend.search(object_type="failed_pass",
+        # The failed logins of this access group only, as the fail count
+        # above: the time of the last try and what the reset removes.
+        # With all of them a try in another group made this block last
+        # longer, and a reset here cleared the counts of the others.
+        group_uuid = backend.get_uuid(oid.get(object_type="accessgroup",
+                                            realm=realm,
+                                            site=site,
+                                            name=access_group))
+        failed = backend.search(object_type="failed_pass",
                                 attribute="user_uuid",
                                 value=user_uuid,
-                                return_type="uuid")
+                                return_attributes=['uuid', 'accessgroup_uuid'])
+        result = []
+        for uuid in failed:
+            ag_uuids = failed[uuid].get('accessgroup_uuid') or []
+            if not isinstance(ag_uuids, list):
+                ag_uuids = [ag_uuids]
+            if group_uuid not in ag_uuids:
+                continue
+            result.append(uuid)
         # Get last used timestamps.
         last_used_list = []
         for uuid in result:
@@ -1876,6 +1898,11 @@ class User(OTPmeObject):
             msg = _("Unknown group: {user_group_uuid}")
             msg = msg.format(user_group_uuid=user_group_uuid)
             return callback.error(msg)
+        # A restore over a user that is still there finds it in its
+        # group already. Asked anyway, that came back as an error, in
+        # red, after a restore that worked.
+        if object_uuid in user_group.default_group_users:
+            return
         user_group.add_default_group_user(user_uuid=object_uuid,
                                         callback=callback,
                                         changelog=False,
@@ -2030,6 +2057,10 @@ class User(OTPmeObject):
                             "CONFIG_PARAMS:deploy_passkey_reauth",
                             "CONFIG_PARAMS:deploy_tiqr_token_reauth",
                             "CONFIG_PARAMS:deploy_totp_token_reauth",
+                            # Whether a tiqr login asks for the PIN of
+                            # the token: the portal of another site asks
+                            # it of its copy (TiqrToken.pin_required()).
+                            "CONFIG_PARAMS:tiqr_require_pin",
                             "CONFIG_PARAMS:sso_allow_passkey_mgmt",
                             "CONFIG_PARAMS:sso_allow_tiqr_mgmt",
                             "CONFIG_PARAMS:sso_allow_totp_mgmt",
@@ -3133,7 +3164,7 @@ class User(OTPmeObject):
         if self.key_mode != "client":
             msg = _("Key caching needs key mode 'client'.")
             return callback.error(msg)
-        msg = _("Enable key caching for user '{user_name}'? The private keys are sent to every host the user logs in on.: ")
+        msg = _("The private keys are then sent to every host the user logs in on. Enable key caching for user '{user_name}'?: ")
         msg = msg.format(user_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -5761,7 +5792,24 @@ class User(OTPmeObject):
                 return callback.ok()
             msg = "Trying to preserve token ACLs..."
             callback.send(msg)
-            new_token.add_acl(raw_acls=list(cur_token.acls),
+            # An ACL of the old token type the new one does not have
+            # (e.g. generate:otp of a HOTP token for a password token)
+            # would grant nothing there. Say so, it is not an error.
+            keep_acls = []
+            for x in cur_token.acls:
+                try:
+                    x_acl = otpme_acl.decode(x)
+                except Exception:
+                    # As before: add_acl() decides.
+                    keep_acls.append(x)
+                    continue
+                if new_token.check_supported_acl(acl=x_acl):
+                    keep_acls.append(x)
+                    continue
+                msg = _("ACL not kept, the new token does not support it: {acl_id}")
+                msg = msg.format(acl_id=x_acl.id)
+                callback.send(msg)
+            new_token.add_acl(raw_acls=keep_acls,
                             force=True,
                             verify_acls=False,
                             ignore_unknown_owner=True,
@@ -5888,6 +5936,21 @@ class User(OTPmeObject):
                     msg = denied_msg(self, "delete:token",
                                     others=[(token, "delete:object")])
                     return callback.error(msg, exception=PermissionDenied)
+
+        # The hook "del_token" was registered for authonaction policies
+        # but never run. Before anything changes, e.g. the default token.
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies("del_token",
+                                callback=callback,
+                                _caller=_caller)
+            except Exception as e:
+                msg = _("Error running policies: {e}")
+                msg = msg.format(e=e)
+                return callback.error(msg)
 
         # Check for default token
         if self.default_token is not None:
@@ -6150,7 +6213,7 @@ class User(OTPmeObject):
             msg = _("Admin access already enabled for this user.")
             return callback.error(msg)
 
-        msg = _("Enable admin access for user '{user_name}'? The admin access role may then set temporary passwords for this user.: ")
+        msg = _("The admin access role may then set temporary passwords for the user. Enable admin access for user '{user_name}'?: ")
         msg = msg.format(user_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -6240,7 +6303,7 @@ class User(OTPmeObject):
             msg = _("Admin access is not enabled for this user.")
             return callback.error(msg)
 
-        msg = _("Disable admin access for user '{user_name}'? This also removes any active temporary password.: ")
+        msg = _("This also removes any active temporary password. Disable admin access for user '{user_name}'?: ")
         msg = msg.format(user_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -6319,7 +6382,7 @@ class User(OTPmeObject):
             msg = _("Disabled login already enabled for this user.")
             return callback.error(msg)
 
-        msg = _("Enable disabled login for user '{user_name}'? The user can then log in even if the account, its unit, the access group, the client, the site or the realm is disabled.: ")
+        msg = _("The user can then log in even if the account, its unit, the access group, the client, the site or the realm is disabled. Enable disabled login for user '{user_name}'?: ")
         msg = msg.format(user_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -6927,6 +6990,9 @@ class User(OTPmeObject):
                                     callback=callback,
                                     _caller=_caller,
                                     **kwargs)
+        if rename_result:
+            # The new name may be that of a user of the system, see add().
+            self.warn_system_user(name=new_name, callback=callback)
         # Update user tokens.
         for token_uuid in self.tokens:
             token = backend.get_object(object_type="token", uuid=token_uuid)
@@ -6937,6 +7003,34 @@ class User(OTPmeObject):
             token._write(callback=callback)
 
         return rename_result
+
+    def warn_system_user(self, name: Union[str,None]=None,
+        callback: JobCallback=default_callback):
+        """ Say so when a user of the system has the name of this user.
+
+        On a host the nsscache export leaves the OTPme user out then (see
+        nsscache.update()): the user of the system wins, with its own
+        uid, home and shell. This node is the one asked, a host with
+        other system users can differ. Not for the admin user: it is
+        root on purpose, and every system has a root. """
+        from otpme.lib import nsswitch
+        if name is None:
+            name = self.name
+        if name == config.admin_user_name:
+            return False
+        try:
+            nss_source = nsswitch.user_exists(name, skip_sources=['cache'])
+        except Exception as e:
+            log_msg = _("Cannot check system users: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            logger.debug(log_msg)
+            return False
+        if not nss_source:
+            return False
+        msg = _("WARNING: A system user '{name}' exists (NSS source '{source}'): hosts that have it keep their own, and this user is not exported there.")
+        msg = msg.format(name=name, source=nss_source)
+        callback.send(msg)
+        return True
 
     @object_lock(full_lock=True)
     @backend.transaction
@@ -7243,6 +7337,12 @@ class User(OTPmeObject):
                     change_verify_acls = verify_acls
                     if group_from_template:
                         change_verify_acls = False
+                    # No group was given, so this is the default group
+                    # of the installation. It takes the place of the
+                    # defaultgroups policy, which sets its group
+                    # without ACL check too.
+                    if run_group_policies:
+                        change_verify_acls = False
                     self._change_group(default_group.uuid,
                                         new_user=True,
                                         verify_acls=change_verify_acls,
@@ -7500,6 +7600,10 @@ class User(OTPmeObject):
                                                 verify_acls=False,
                                                 callback=callback)
             else:
+                # With the caller of the user add: a password token gives
+                # the password it made back to an API caller, and shows it
+                # to a client. Called as from the API the password was
+                # made and shown to nobody.
                 self.add_token(token_name=default_token_name,
                                 token_type=default_token_type,
                                 no_token_infos=no_token_infos,
@@ -7508,7 +7612,8 @@ class User(OTPmeObject):
                                 verify_acls=False,
                                 force=True,
                                 weak_password=weak_password,
-                                callback=callback)
+                                callback=callback,
+                                _caller=_caller)
                 _default_token = self.token(default_token_name)
             # Add default token to default roles.
             for role in _default_roles:
@@ -7571,6 +7676,15 @@ class User(OTPmeObject):
                     config.raise_exception()
                     msg = str(e)
                     return callback.error(msg)
+
+        # The software bundles of new users (user_sw_bundles of the unit or
+        # the site). A template is no user that gets software.
+        if not self.template_object:
+            from otpme.lib.classes.swbundle import add_to_default_bundles
+            add_to_default_bundles(self, "user", callback=callback)
+            # A user of the system (e.g. "www-data") wins on a host. Said
+            # here, where the name is chosen.
+            self.warn_system_user(callback=callback)
 
         # Run post policies ALSO BEFORE adding token (e.g. tokenacls).
         if run_policies:
@@ -7690,6 +7804,10 @@ class User(OTPmeObject):
                                                 verify_acls=False,
                                                 ignore_missing=True,
                                                 callback=callback)
+
+        # Remove user from its software bundles.
+        from otpme.lib.classes.swbundle import remove_from_bundles
+        remove_from_bundles(self, "user", callback=callback)
 
         # Delete user sessions.
         session_list = backend.get_sessions(user=self.uuid,
@@ -7852,6 +7970,14 @@ class User(OTPmeObject):
             lines.append(f"\tgroup:\t\t\t{self.group}\n")
         else:
             lines.append("\tgroup:\t\t\t\n")
+
+        # The software bundles that name the user, see swbundle.py.
+        if view_acl or edit_acl:
+            from otpme.lib.classes.swbundle import get_member_bundle_names
+            sw_bundles = ", ".join(get_member_bundle_names("user", self.uuid))
+            lines.append(f"\tsw-bundles:\t\t{sw_bundles}\n")
+        else:
+            lines.append("\tsw-bundles:\t\t-\n")
 
         if self.verify_acl("view:auto_mount") or edit_acl:
             auto_mount = "Disabled"

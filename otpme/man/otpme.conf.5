@@ -396,6 +396,15 @@ How the key that encrypts the offline login data of a user on a host is made fro
 It counts for offline logins saved from then on.
 A user can set it in \fI~/.otpme/otpme.conf\fR as well.
 .TP
+.B OFFLINE_MAX_FAIL
+How many offline logins or screen unlocks of a user may fail in a row before offline logins are locked (default: \fB5\fR).
+.TP
+.B OFFLINE_FAIL_LOCK_TIME
+How many seconds the lock lasts (default: \fB300\fR).
+Until then no offline login of that user works, also with the right password.
+See \fBOFFLINE AUTHENTICATION\fR in
+.BR otpme (7).
+.TP
 .B OBJECT_EXPORT_HASH_TYPE
 How \fBexport \-\-password\fR makes its key from the password (default: \fBArgon2_i\fR).
 The export keeps the salt but not the hash type: \fBotpme\-tool import\fR has to run with the same one.
@@ -989,6 +998,12 @@ A comma separated list of paths to leave out, relative to \fI/\fR and without th
 .TP
 .B BACKUP_INCLUDES
 A comma separated list of paths, like \fBBACKUP_EXCLUDES\fR, that are backed up even when an exclude covers them (default: not set).
+.TP
+.B BACKUP_HOST_FP
+The SHA256 fingerprint of the certificate of the backup server in \fBBACKUP_REPOSITORY\fR (default: not set).
+Without it no backup of this host runs, and with a wrong one it fails.
+Get it with \fBotpme\-backup get_server_fp localhost\fR, see
+.BR otpme\-backup (1).
 .TP
 .B BACKUP_CLIENT_CERT
 The client certificate of a system that is not part of the realm (default: not set).

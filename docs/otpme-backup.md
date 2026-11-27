@@ -19,9 +19,20 @@ and only once: a block that is in the repository already is not stored
 again. So every snapshot is a whole backup, and the space it takes is
 what changed.
 
-The backup server is a node or a host with **BACKUP_SERVER**, see
-**otpme.conf**(5). It keeps a repository per object in **BACKUP_DIR**,
-and asks for its password, **backup_repo_password**.
+The backup server is a host of the realm with **BACKUP_SERVER**, see
+**otpme.conf**(5). Make it a host of its own: a node can be one as well,
+but should not. It keeps a repository per object in **BACKUP_DIR**, and
+asks for its password, **backup_repo_password**.
+
+The backup server has to show the certificate you named: its SHA256
+fingerprint is **backup_host_fp** for a node or share, and
+**BACKUP_HOST_FP** in *otpme.conf* for a host. Without it no command
+talks to the backup server, and with a wrong one the command fails
+before the password is sent. **get_server_fp** shows it. The site CA
+signs every host certificate, so without this any host of the realm
+could pose as the backup server. On top of that the backup server has to
+prove its host key, as a node or host of the realm; a machine outside of
+OTPme (**BACKUP_CLIENT_CERT**) has the fingerprint alone.
 
 The backup daemon starts the backups of nodes and shares by itself,
 within **backup_time** and no sooner than **backup_interval** after the
@@ -105,8 +116,10 @@ backup does not wait for it.
 Restore a snapshot into *directory* on this machine. Without
 **--snapshot** it is the newest one. **--path** restores only that file
 or directory, as a path below what was backed up; **/etc/otpme** and
-**etc/otpme** are the same. **--dry-run** shows what would be restored
-and writes nothing.
+**etc/otpme** are the same. What is in a directory ends up directly in
+*directory*. A file goes into *directory* by its name; if *directory*
+does not exist, it is the new name of the file. **--dry-run** shows what
+would be restored and writes nothing.
 
 **list *backup_object***  
 List the snapshots of the object: their name, the number of files, the
@@ -117,6 +130,15 @@ they are complete.
 List what a snapshot holds below *path*, or below what was backed up;
 **/etc** and **etc** are the same. Without **--recursive** only what is
 directly in it. **--full-path** shows each entry with its whole path.
+
+**get_server_fp *backup_object***  
+Show the SHA256 fingerprint of the certificate of the backup server of
+the object, as 64 hex characters. Set it as **backup_host_fp**, or as
+**BACKUP_HOST_FP** for **localhost**. The backup server proves its host
+key first, so the fingerprint is that of the node or host the realm
+knows by that name. Compare it with the one on the backup server,
+**openssl x509 -in /etc/otpme/ssl/cert.pem -noout -fingerprint
+-sha256**, before you set it.
 
 **status**  
 List the backups running on this machine, with the time each one
@@ -146,6 +168,12 @@ and no backup is scheduled.
 
 **backup_server (str)**  
 The node or host that keeps the backups, set by name.
+
+**backup_host_fp (str)**  
+The SHA256 fingerprint of the certificate of **backup_server**, from
+**get_server_fp**; with colons and in upper case as openssl prints it is
+taken as well. Without it no backup, restore or listing of the object
+runs, a wrong one fails. A restore share needs it as well.
 
 **backup_key (str)**  
 The AES key the backups are encrypted with, 64 hex characters. Set it
@@ -205,16 +233,22 @@ not say otherwise.
 
 ## Backing up a share every night
 
-**otpme-share config data backup_server node2**  
-The node **node2** keeps the backups of the share **data**.
+**otpme-share config data backup_server backuphost1**  
+The host **backuphost1** keeps the backups of the share **data**.
 
 **otpme-share config data backup_repo_password 'a long secret'**  
-The password **node2** asks for. The first backup creates the repository
-there with it, where **node2** allows new repositories
+The password **backuphost1** asks for. The first backup creates the
+repository there with it, where **backuphost1** allows new repositories
 (**ALLOW_NEW_BACKUP_REPOS**, see **otpme.conf**(5)).
 
 **otpme-share config data backup_key**  
 Let OTPme make the key the backups of the share are encrypted with.
+
+**otpme-backup get_server_fp share:data**  
+The fingerprint of the certificate of **backuphost1**.
+
+**otpme-share config data backup_host_fp *fingerprint***  
+Only **backuphost1** with that certificate gets the backups.
 
 **otpme-share config data backup_time 02:00-03:00**  
 A backup may start between 2 and 3 at night.

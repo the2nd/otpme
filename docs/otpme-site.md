@@ -64,7 +64,8 @@ the trusts need not be added one by one afterwards (see **add_trust**).
 A name that belongs to no site is refused before anything is created.  
 The other options are under **ADD OPTIONS**.  
 Needs the ACL **add:site** on the realm, not on the site — there is none
-yet.
+yet. A sub site needs it on its parent site instead, the site you are
+on: it belongs to that site, and the realm is kept by the master site.
 
 **del** \[**--no-trash**\] *site*  
 Delete a site and every object in it. All of it goes to the trash, from
@@ -72,6 +73,16 @@ where **otpme-trash**(1) can bring it back; **--no-trash** deletes it
 right away, the objects as well.  
 A site is deleted on the master site of the realm, and a sub site also
 on the site it belongs to. Your own site cannot be deleted.  
+A site is deleted with its sub sites. A sub site deleted on the site it
+belongs to goes from the master site with the next sync of the sites,
+once its nodes are gone: as long as they still answer, the master site
+keeps it.  
+The hosts and nodes keep the certificate of a deleted site in
+*/etc/otpme/ssl/*. A site added again under the same name has a new one,
+and the old one stays in its place: logins and syncs to the new site
+fail ("Failed to decrypt preauth key"). Run **otpme-tool sync
+--request-site-cert sites** on the hosts and nodes then, see
+**otpme-tool**(1).  
 Asks first; the global option **-f** skips the question.  
 Needs the ACL **delete:object**.
 
@@ -192,7 +203,12 @@ Needs the ACL **edit:auth_fqdn**.
 **mgmt_fqdn *site* *fqdn***  
 Change the name the management commands connect to. A new management
 certificate is made for that name, signed by the CA of the site; it is
-the one the LDAP server of the site shows.  
+the one the LDAP server of the site shows. The LDAP server takes it when
+it is reloaded, on each node:
+
+> **otpme-controld reload ldapd**
+
+Connections that are open keep the old one.  
 Needs the ACL **edit:mgmt_fqdn**.
 
 Both names start out as the *site_fqdn* of **add**. A host looks the
@@ -297,6 +313,19 @@ pending. The upgrades so far:
 > Writes the terms of use OTPme brings into the English info of the
 > site, see **info** below, when that text has no **Version:** line or
 > is empty. A text with that line is kept.
+>
+> **11 (0.3.0a293)**  
+> LDAP gives **createTimestamp** and **modifyTimestamp** in the LDAP
+> time format now, e.g. **20261123181701Z** (UTC). Before they were
+> seconds since 1970. This writes every user, group, role and unit of
+> the site with an old value again, and the site. The realm is written
+> on its master site. The objects keep the time of their last change.
+>
+> **12 (0.3.0a293)**  
+> Puts **modifyTimestamp** into the index, so an LDAP search filter on
+> it finds objects. Before it found none. This writes every user, group,
+> role and unit of the site again, and the site. The realm is written on
+> its master site. The objects keep the time of their last change.
 
 It stores the objects of the site in the format of the new version. A
 new version may store an object in another way. The command writes every
@@ -395,6 +424,10 @@ While the site is in maintenance:
 
 -   No object of the site is added, changed, renamed or deleted. A
     command that would do it fails and says so.
+
+-   Nodes can still be enabled and disabled, also with **--offline**,
+    see **otpme-node**(1). A disabled node does not hold up the upgrade
+    or the quorum.
 
 -   Logins go on. Sessions and the other data of a login are written as
     usual.
@@ -633,7 +666,11 @@ Needs the ACL **edit:sso_fqdn**.
 **sso_cert** \[**--key** *key_file*\] *site* \[*cert_file*\]  
 Set the certificate the portal shows, from a file in PEM format. The one
 the site makes itself is from a CA no browser knows, so this is where a
-public one goes.  
+public one goes. To test without one, let the browser trust the site CA
+instead: it is at **http://***sso_fqdn***/certs**, over plain HTTP (see
+**httpd_socket_uri** in **otpme**(7)). Compare its fingerprint with
+**otpme-ca dump_cert SITE_CA \| openssl x509 -noout -fingerprint
+-sha256** before you trust it.  
 **--key** sets the key that belongs to it in the same call. A
 certificate and a key that do not fit each other are stored, and the
 command says so: the portal keeps the pair it has when it is reloaded,

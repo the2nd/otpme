@@ -117,12 +117,13 @@ kill_pid () {
 	local COUNT="0"
 	local KILL_COUNT="3"
 	while kill -0 "$PID" > /dev/null 2>&1 ; do
+		# The process may be gone since kill -0: no error then (set -e).
 		if [ "$COUNT" -lt "$KILL_COUNT" ] ; then
-			kill -SIGTERM "$PID"
+			kill -SIGTERM "$PID" > /dev/null 2>&1 || true
 		else
 			echo "Warning: Process $PID did not terminate after sending SIGTERM $COUNT times."
 			echo "Warning: Sending SIGKILL to PID $PID."
-			kill -SIGKILL "$PID"
+			kill -SIGKILL "$PID" > /dev/null 2>&1 || true
 		fi
 		COUNT="$[$COUNT+1]"
 		sleep 1
@@ -161,8 +162,11 @@ case $COMMAND in
 				echo "Please set PIN variable." > /dev/stderr
 				exit 1
 			fi
-			PIN_SCRIPT="/tmp/pin-$RANDOM.sh"
-			touch "$PIN_SCRIPT"
+			# mktemp: a name nobody can guess and put a file under
+			# first. The trap removes it on every way out: with set -e
+			# a failed ssh-add left it behind before.
+			PIN_SCRIPT="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/pin-XXXXXXXXXX")"
+			trap 'rm -f "$PIN_SCRIPT"' EXIT
 			chmod 700 "$PIN_SCRIPT"
 			echo 'echo "$PIN"' > "$PIN_SCRIPT"
 			KEY_CONFIRM_OPT="-c"
@@ -170,12 +174,13 @@ case $COMMAND in
 				KEY_CONFIRM_OPT=""
 			fi
 			SSH_ASKPASS=$PIN_SCRIPT SSH_ASKPASS_REQUIRE=force ssh-add $KEY_CONFIRM_OPT -s /usr/lib/x86_64-linux-gnu/opensc-pkcs11.so
-			rm $PIN_SCRIPT
 		fi
 	;;
 
 	stop)
-		AGENT_PIDS="$(pgrep -u "$USER" -f "$SSH_AGENT_NAME")"
+		# No agent running is nothing to stop, not an error: pgrep then
+		# exits 1, which set -e took for one (after every failed login).
+		AGENT_PIDS="$(pgrep -u "$USER" -f "$SSH_AGENT_NAME" || true)"
 		# Kill agent PIDs.
 		for AGENT_PID in $AGENT_PIDS ; do
 			kill_pid $AGENT_PID

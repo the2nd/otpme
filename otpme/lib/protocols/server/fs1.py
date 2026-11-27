@@ -307,7 +307,19 @@ class OTPmeFsP1(OTPmeFsServer1):
         finally:
             fd.close()
 
-    def get_backupd_conn(self, host, home_dir=None, backup_key=None):
+    def get_backupd_conn(self, host, home_dir=None, backup_key=None,
+        server_fp=None):
+        """ Connection to the backupd of <host>, whose certificate has to
+        be the one <server_fp> (backup_host_fp) names, as for
+        otpme-backup. fsd is a daemon, so the server proves its host key
+        as well (OTPmeClient1.require_host_auth). """
+        from otpme.lib.classes.backup import verify_server_fp
+        if not server_fp:
+            msg, log_msg = _("No backup host fingerprint configured for share: {share}", log=True)
+            msg = msg.format(share=self.share)
+            log_msg = log_msg.format(share=self.share)
+            self.logger.warning(log_msg)
+            raise OTPmeException(msg)
         try:
             backupd_conn = connections.get("backupd",
                                         node=host,
@@ -325,6 +337,14 @@ class OTPmeFsP1(OTPmeFsServer1):
             log_msg = log_msg.format(host_name=host, e=e)
             self.logger.warning(log_msg)
             raise OTPmeException(msg) from e
+        try:
+            verify_server_fp(backupd_conn, server_fp, host)
+        except Exception as e:
+            backupd_conn.close()
+            log_msg = _("Backup server refused: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            self.logger.warning(log_msg)
+            raise
         return backupd_conn
 
     def _process(self, command, command_args, binary_data):
@@ -566,9 +586,11 @@ class OTPmeFsP1(OTPmeFsServer1):
                         home_dir_val = config.auth_user.uuid
                 repo_id = f"share/{restore_share.site}/{restore_share.name}"
                 try:
+                    server_fp = restore_share.get_config_parameter("backup_host_fp")
                     self.backupd_conn = self.get_backupd_conn(host=host,
                                                             home_dir=home_dir_val,
-                                                            backup_key=backup_key)
+                                                            backup_key=backup_key,
+                                                            server_fp=server_fp)
                 except Exception:
                     status = status_codes.BACKUP_CONNECTION_BROKEN
                     response = {'try_other_node':True, 'message':'Backupd connection failed.'}

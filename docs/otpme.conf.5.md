@@ -444,6 +444,15 @@ made from their password (default: **Argon2_i**). It counts for offline
 logins saved from then on. A user can set it in *\~/.otpme/otpme.conf*
 as well.
 
+**OFFLINE_MAX_FAIL**  
+How many offline logins or screen unlocks of a user may fail in a row
+before offline logins are locked (default: **5**).
+
+**OFFLINE_FAIL_LOCK_TIME**  
+How many seconds the lock lasts (default: **300**). Until then no
+offline login of that user works, also with the right password. See
+**OFFLINE AUTHENTICATION** in **otpme**(7).
+
 **OBJECT_EXPORT_HASH_TYPE**  
 How **export --password** makes its key from the password (default:
 **Argon2_i**). The export keeps the salt but not the hash type:
@@ -1055,6 +1064,12 @@ not set).
 **BACKUP_INCLUDES**  
 A comma separated list of paths, like **BACKUP_EXCLUDES**, that are
 backed up even when an exclude covers them (default: not set).
+
+**BACKUP_HOST_FP**  
+The SHA256 fingerprint of the certificate of the backup server in
+**BACKUP_REPOSITORY** (default: not set). Without it no backup of this
+host runs, and with a wrong one it fails. Get it with **otpme-backup
+get_server_fp localhost**, see **otpme-backup**(1).
 
 **BACKUP_CLIENT_CERT**  
 The client certificate of a system that is not part of the realm

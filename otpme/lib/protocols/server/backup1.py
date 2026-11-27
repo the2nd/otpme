@@ -32,6 +32,7 @@ from otpme.lib.protocols import status_codes
 from otpme.lib.classes import backup_job
 from otpme.lib.classes.backup import BackupServer
 from otpme.lib.classes.backup import BACKUP_MODES
+from otpme.lib.classes.backup import REPO_DIR_MODE
 from otpme.lib.multiprocessing import drop_privileges
 from otpme.lib.protocols.server.fs import ACL_XATTRS
 from otpme.lib.protocols.server.fs import OTPmeFsServer1
@@ -43,6 +44,8 @@ getattr_cache = {}
 readdir_cache = {}
 
 PASS_FILE = ".password"
+# The password of a repository is for the backup server alone.
+PASS_FILE_MODE = 0o600
 
 REGISTER_BEFORE = []
 REGISTER_AFTER = ['otpme.lib.protocols.otpme_server']
@@ -204,6 +207,21 @@ class OTPmeBackupP1(OTPmeFsServer1):
                                             repository=repository,
                                             action=action)
         setproctitle.setproctitle(new_proctitle)
+
+    def _set_repo_modes(self, repo_root):
+        """ The modes a restore mount needs on the way from BACKUP_DIR to
+        the repository (<site>/ and <site>/<type>/), and the password
+        file for us alone. Not left to the umask, see REPO_DIR_MODE.
+        The repository itself does BackupServer.set_mount_modes(). """
+        backup_dir = os.path.realpath(config.backup_dir)
+        x_dir = os.path.dirname(repo_root)
+        while x_dir.startswith(backup_dir + os.sep):
+            if os.path.isdir(x_dir):
+                os.chmod(x_dir, REPO_DIR_MODE)
+            x_dir = os.path.dirname(x_dir)
+        pass_file = os.path.join(repo_root, PASS_FILE)
+        if os.path.exists(pass_file):
+            os.chmod(pass_file, PASS_FILE_MODE)
 
     def _resolve_repo_root(self, repository):
         """ Validate the client-supplied repository id and resolve it to
@@ -623,6 +641,10 @@ class OTPmeBackupP1(OTPmeFsServer1):
                 message = message.format(repository=self.repository, root_dir=self.backup_root)
                 return self.build_response(status, message)
             self.backup_handler = BackupServer(self.backup_root)
+            # A repository made before, with the modes of the umask.
+            if os.path.isdir(self.backup_root):
+                self.backup_handler.set_mount_modes()
+                self._set_repo_modes(self.backup_root)
             # Retention, gc and repack walk every block of a repository
             # and can take hours. They say so while they work, so the
             # client does not have to sit out the whole thing on one
@@ -661,7 +683,10 @@ class OTPmeBackupP1(OTPmeFsServer1):
             else:
                 self.backup_handler.init_repository(mode=mode)
                 try:
-                    fd = open(self.pass_file, "w")
+                    # For us alone from the start, not by the umask.
+                    fd = os.fdopen(os.open(self.pass_file,
+                                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                                    PASS_FILE_MODE), "w")
                 except Exception as e:
                     status = status_codes.PERMISSION_DENIED
                     message = _("Failed to open password file {pass_file}")
@@ -674,6 +699,10 @@ class OTPmeBackupP1(OTPmeFsServer1):
                     message = _("Failed to write password file {pass_file}")
                     message = message.format(pass_file=self.pass_file)
                     return self.build_response(status, message)
+                finally:
+                    fd.close()
+                # init_repository() made <site>/<type>/ by the umask.
+                self._set_repo_modes(self.backup_root)
                 # The client just set the repo password -> authorized.
                 self.repo_pass_verified = True
                 status = True
@@ -795,6 +824,10 @@ class OTPmeBackupP1(OTPmeFsServer1):
             try:
                 self.backup_handler.get_mode()
                 self.backup_handler._open_snap_db(readonly=True)
+                # After the drop the mount user has to get through to
+                # snapshots/ and tree/, see REPO_DIR_MODE.
+                self.backup_handler.set_mount_modes()
+                self._set_repo_modes(self.root)
             except Exception as e:
                 status = status_codes.UNKNOWN_OBJECT
                 message, log_msg = _("Failed to open snap-index: {error}", log=True)

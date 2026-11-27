@@ -610,6 +610,55 @@ def get_inherited(attribute_type, attribute):
         attribute_type = get_attribute_type(sup_name)
     return None
 
+GENERALIZED_TIME_SYNTAX = "1.3.6.1.4.1.1466.115.121.1.24"
+# RFC 4517 3.3.13: YYYYMMDDHH, minutes and seconds may be left out, a
+# fraction may follow the last one, then Z or an offset.
+GENERALIZED_TIME_RE = re.compile(r"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})?(\d{2})?([.,]\d+)?(Z|[+-]\d{2}(\d{2})?)$")
+
+def is_generalized_time(name):
+    """ Whether the attribute type <name> has the syntax GeneralizedTime. """
+    attribute_type = get_attribute_type(name)
+    syntax = get_inherited(attribute_type, "syntax")
+    if not syntax:
+        return False
+    return syntax.split("{")[0] == GENERALIZED_TIME_SYNTAX
+
+def parse_generalized_time(value):
+    """ A GeneralizedTime as unix time (float, a fraction counts for the
+    last unit given). Raises ValueError. """
+    import datetime
+    msg = _("Not a GeneralizedTime: {value}")
+    msg = msg.format(value=value)
+    match = GENERALIZED_TIME_RE.match(value)
+    if not match:
+        raise ValueError(msg)
+    year, month, day, hour, minute, second, fraction, zone = match.groups()[:8]
+    # The fraction is of the last unit there is.
+    if second is not None:
+        unit = 1
+    elif minute is not None:
+        unit = 60
+    else:
+        unit = 3600
+    # datetime refuses what does not exist (2026-02-30, minute 75).
+    try:
+        x_time = datetime.datetime(int(year), int(month), int(day),
+                                int(hour), int(minute or 0),
+                                int(second or 0),
+                                tzinfo=datetime.timezone.utc)
+    except ValueError as e:
+        raise ValueError(msg) from e
+    timestamp = x_time.timestamp()
+    if fraction:
+        timestamp += float("0." + fraction[1:]) * unit
+    if zone != "Z":
+        offset = int(zone[1:3]) * 3600 + int(zone[3:5] or 0) * 60
+        if zone[0] == "+":
+            timestamp -= offset
+        else:
+            timestamp += offset
+    return timestamp
+
 def get_loaded_elements():
     """ Get the loaded object classes and attribute types, each one once.
 

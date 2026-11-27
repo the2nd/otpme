@@ -1299,8 +1299,14 @@ class InterProcessQueue(object):
             sender_messages = recipient_queue[sender]
         except Exception:
             return
+        # The oldest first. pop() took the newest, and that starved the
+        # rest: controld put a reload back while it waited 15 seconds
+        # for a daemon that did not come up, then a keepalive, and took
+        # the keepalive. That started the daemon over and waited again,
+        # the next keepalive came in on top, and the reload was never
+        # read for as long as the daemon kept failing.
         try:
-            sender, command, data = sender_messages.pop()
+            sender, command, data = sender_messages.pop(0)
         except Exception:
             return
         # An empty list is taken out instead of being put back: it was

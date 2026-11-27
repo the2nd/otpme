@@ -1,0 +1,371 @@
+.TH OTPME-SWBUNDLE 1 "2026-11-25" "OTPme 0.3.0a293" "OTPme Manual"
+.SH NAME
+otpme-swbundle \- manage OTPme software bundles
+.SH SYNOPSIS
+.B otpme-swbundle
+.I command
+[\fIoptions\fR] [\fIswbundle\fR]
+.SH DESCRIPTION
+.na
+.nh
+.B otpme-swbundle
+manages software bundles.
+A bundle is a list of packages that a user or a host needs.
+You say once what a user works with, and install it on every new host of that user with one job.
+.PP
+A bundle holds:
+.IP \(bu 2
+Packages, each one for every system, for one OS (\fB\-\-os debian\fR) or for one OS version (\fB\-\-os\-version debian\-12\fR).
+A package may have a version, which is then installed exactly as given.
+.IP \(bu 2
+Other bundles of its site.
+It takes in their packages, and those of the bundles they take in, and so on.
+.IP \(bu 2
+The users and the hosts it is for, of its own site.
+.PP
+.BR otpme\-deploy (1)
+installs the bundles:
+.RS
+.TP
+.B otpme-deploy add \-\-host host1 \-\-arg users=alice sw_mgmt install
+The packages of the bundles of \fBalice\fR.
+.TP
+.B otpme-deploy add \-\-host host1 \-\-arg host_bundles=yes sw_mgmt install
+The packages of the bundles of \fBhost1\fR.
+.RE
+.PP
+The node puts the bundles together into one list of packages when the job is made, and the job is signed with that list.
+So a host installs what the signature says, and never sees a bundle.
+Every host takes the packages for its own system out of the list and leaves the rest.
+.PP
+New users and hosts can be put into bundles by themselves, with the config parameters \fBuser_sw_bundles\fR and \fBhost_sw_bundles\fR of the site or a unit, see \fBNew Users and Hosts\fR.
+.PP
+\fBotpme\-user show\fR \fIuser\fR and \fBotpme\-host show\fR \fIhost\fR show the bundles of a user or host.
+.SS Packages
+A package is written as \fIname\fR or \fIname\fB=\fIversion\fR.
+The version goes to the package manager as it is (\fBapt\-get install\fR \fIname\fB=\fIversion\fR), so it has to be the exact version, for example \fB2.2.5\-3+b1\fR, not \fB2.2\fR.
+.PP
+Stored and shown, a package carries its system after an \fB@\fR: \fBsl@debian\fR, \fBfiglet=2.2.5\-3+b1@debian\-12\fR.
+The system is the OS (the \fBID\fR in \fI/etc/os\-release\fR) or the OS version as the inventory names it, see
+.BR otpme\-inventory (1).
+A job can carry entries of that form as well: \fB\-\-arg packages=htop@debian\-12\fR.
+.PP
+When a host gets more than one entry of a package, the one for the closest system counts: the OS version before the OS, the OS before every system.
+.PP
+When a package is added, the package lists of the reference hosts are asked whether the package (and the version) is there, see \fBreference_hosts\fR in
+.BR otpme (7).
+It is added anyway, and the command only says what it found: a package may come from a repository no reference host has.
+.SS New Users and Hosts
+\fBuser_sw_bundles\fR and \fBhost_sw_bundles\fR name bundles of the site.
+Every user (host) that is added below the site or unit is put into them.
+That needs no ACL then: whoever sets the parameter needs \fBadd:user\fR (\fBadd:host\fR) on every bundle named.
+.PP
+A user or host that is deleted is taken out of its bundles.
+.hy
+.ad
+.SH COMMANDS
+.SS Software Bundle Management
+.na
+.nh
+.TP
+.B add \fIswbundle\fR
+Create a bundle.
+With a path, e.g. \fBswbundles/office/tools\fR, it goes into that unit; else into the unit a \fBdefaultunits\fR policy names, see
+.BR otpme\-policy (1),
+or into \fBswbundles\fR.
+The name is in lower case, unique in the site, and may be \fBmax_swbundle_name_len\fR long (64 by default).
+.br
+Needs \fBadd:swbundle\fR on the unit.
+.TP
+\fBdel\fR [\fB\-\-no\-trash\fR] \fIswbundle\fR
+Delete the bundle.
+It goes to the trash, see
+.BR otpme\-trash (1);
+\fB\-\-no\-trash\fR deletes it right away.
+.br
+The bundles that take it in lose its packages, and the question says how many there are.
+It is taken out of them.
+.br
+Needs \fBdelete:object\fR on the bundle or \fBdelete:swbundle\fR on the unit.
+.TP
+\fBshow\fR [\fB\-a\fR] [\fB\-z\fR \fIN\fR] [\fB\-\-fields\fR \fIF1,F2\fR] [\fB\-\-limit\fR \fIN\fR] [\fB\-\-policy\-limit\fR \fIN\fR] [\fB\-\-sort\-by\fR \fIfield\fR] [\fB\-\-reverse\fR] [\fB\-\-raw\fR] [\fB\-\-csv\fR] [\fB\-\-csv\-sep\fR \fIsep\fR] [\fIswbundle\fR]
+Without a bundle: a table of all of them, with their unit, status, packages, bundles, users, hosts, policies, ACL inheritance and description.
+A disabled member is marked \fB(D)\fR.
+The options are those of
+.BR otpme\-vlan (1).
+A column you may not see says \fB\-\fR.
+.br
+With a bundle named, this prints the bundle itself, one value per line: \fBPACKAGES\fR, \fBBUNDLES\fR, \fBUSERS\fR and \fBHOSTS\fR; one you may not see is empty.
+That needs \fBview_public:object\fR.
+.TP
+\fBshow_oid\fR [\fB\-\-full\fR] \fIswbundle\fR
+Show the OID of the bundle: \fB\%swbundle|<realm>/<site>/<name>\fR.
+With \fB\-\-full\fR the full OID, which names the unit as well.
+.br
+Needs the ACL \fBview_public:object\fR.
+.TP
+.B show_uuid \fIswbundle\fR
+Show the UUID of the bundle.
+.br
+Needs the ACL \fBview_public:object\fR.
+.TP
+\fBlist\fR [\fB\-a\fR] [\fB\-\-attribute\fR \fIattribute\fR] [\fIpattern\fR]
+List the bundle names, and with a pattern only those that match it, see
+.B SELECTING OBJECTS
+in
+.BR otpme (1).
+You get the bundles you may change; \fB\-a\fR adds those you may only look at.
+.TP
+.B enable \fIswbundle\fR
+.TQ
+.B disable \fIswbundle\fR
+A disabled bundle gives no packages to a job, also not through a bundle that takes it in.
+.br
+Needs \fBenable:object\fR or \fBdisable:object\fR.
+.TP
+.B rename \fIswbundle\fR \fInew_name\fR
+Rename the bundle.
+Members, the bundles that take it in and the config parameters keep it: they name it by its UUID.
+.br
+Needs \fBrename:object\fR.
+.TP
+\fBmove\fR [\fB\-\-keep\-acls\fR] \fIswbundle\fR \fIunit\fR
+Move the bundle into another unit, as with
+.BR otpme\-vlan (1).
+.br
+Needs \fBmove\fR on the bundle and \fBadd:swbundle\fR on the unit.
+.TP
+.B touch \fIswbundle\fR
+Write the index entries of the bundle again.
+.br
+Needs \fBtouch\fR.
+.TP
+.B auto_disable \fIswbundle\fR \fItime\fR
+Set auto\-disable time, e.g. \fB+30D\fR or \fB"09:53 13.06.2023"\fR; \fB0\fR removes it.
+.br
+Needs \fBedit:auto_disable\fR.
+.hy
+.ad
+.SS Packages
+Adding and removing ask first; the global option \fB\-f\fR skips the question.
+.na
+.nh
+.TP
+\fBadd_package\fR [\fB\-\-os\fR \fIos\fR] [\fB\-\-os\-version\fR \fIos_version\fR] \fIswbundle\fR \fIpackage\fR[\fB=\fIversion\fR]
+Add a package, for every system, for \fB\-\-os\fR, or for \fB\-\-os\-version\fR.
+With both, the OS version has to be one of the OS (\fBdebian\-12\fR of \fBdebian\fR), and the package is for that OS version.
+.br
+A bundle has one entry per package and system.
+A second one with another version is refused: remove the first one.
+.br
+The command says when the package lists of the reference hosts do not have the package or the version, or when there are no lists for the system, see \fBPackages\fR.
+.br
+Needs \fBadd:package\fR.
+.TP
+\fBremove_package\fR [\fB\-\-os\fR \fIos\fR] [\fB\-\-os\-version\fR \fIos_version\fR] \fIswbundle\fR \fIpackage\fR[\fB=\fIversion\fR]
+Remove a package, with the same options it was added with.
+Without a version the entry of the package for that system goes, whatever its version.
+.br
+Needs \fBremove:package\fR.
+.TP
+\fBlist_packages\fR [\fB\-r\fR] \fIswbundle\fR
+The packages of the bundle, one per line, with their system after an \fB@\fR.
+\fB\-r\fR adds those of the bundles it takes in: what a job for a member of the bundle gets.
+.br
+Needs \fBview:packages\fR, with \fB\-r\fR on every bundle taken in.
+.hy
+.ad
+.SS Bundles
+.na
+.nh
+.TP
+.B add_bundle \fIswbundle\fR \fImember_swbundle\fR
+Let the bundle take in the packages of another bundle of the site.
+A loop is refused: a bundle cannot take in itself, also not through others.
+.br
+Needs \fBadd:bundle\fR.
+.TP
+.B remove_bundle \fIswbundle\fR \fImember_swbundle\fR
+Stop taking in the other bundle.
+A UUID is taken as well, for a bundle that is gone.
+.br
+Needs \fBremove:bundle\fR.
+.TP
+\fBlist_bundles\fR [\fB\-r\fR] \fIswbundle\fR
+The bundles it takes in; \fB\-r\fR also those they take in, and so on.
+.br
+Needs \fBview:bundles\fR.
+.hy
+.ad
+.SS Users and Hosts
+.na
+.nh
+.TP
+.B add_user \fIswbundle\fR \fIuser\fR
+.TQ
+\fBadd_host\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIswbundle\fR \fIhost\fR
+Put a user or host of the site into the bundle.
+.br
+\fB\-\-auto\-remove\fR \fItime\fR takes the host out again at \fItime\fR: \fB+1D\fR from now, or a date like \fB\(dq31.12.2026 14:00\(dq\fR.
+\fB0\fR keeps a host that is in already, see \fBMembers That Leave on Their Own\fR in
+.BR otpme (7).
+Packages that are installed stay.
+\fBlist_auto_remove\fR \fIswbundle\fR shows the hosts that leave, and when (needs \fBview:hosts\fR).
+.br
+Needs \fBadd:user\fR or \fBadd:host\fR.
+.TP
+.B remove_user \fIswbundle\fR \fIuser\fR
+.TQ
+.B remove_host \fIswbundle\fR \fIhost\fR
+Take a user or host out of the bundle.
+A UUID is taken as well, for one that is gone.
+.br
+Needs \fBremove:user\fR or \fBremove:host\fR.
+.TP
+.B list_users \fIswbundle\fR
+.TQ
+.B list_hosts \fIswbundle\fR
+The users or hosts of the bundle.
+.br
+Needs \fBview:users\fR or \fBview:hosts\fR.
+.hy
+.ad
+.SS Object Changelog
+Every change to the bundle writes an entry into its changelog, as described in
+.BR otpme\-vlan (1):
+.BR changelog ,
+.BR edit_changelog ,
+.B del_changelog
+and
+.BR clear_changelog .
+A change can carry a comment of its own, through the global option \fB\-\-changelog\fR.
+.SS Policy, ACL and Configuration
+.BR add_policy ,
+.BR remove_policy ,
+.BR list_policies ,
+.BR add_acl ,
+.BR del_acl ,
+.BR list_acls ,
+.BR enable_acl_inheritance ,
+.BR disable_acl_inheritance ,
+.BR config ,
+.BR show_config ,
+.BR get_config ,
+.BR description ,
+.BR info ,
+.BR dump_info ,
+.BR show_info ,
+.B export
+and
+.B remove_orphans
+work as for a VLAN, see
+.BR otpme\-vlan (1).
+\fBremove_orphans\fR takes out users, hosts and bundles that were deleted.
+.PP
+Besides the ACLs every object has, these matter for a bundle:
+\fBadd:package\fR, \fBadd:bundle\fR, \fBadd:user\fR and \fBadd:host\fR add, \fBremove:\fR with the same values takes out again, and \fBview:packages\fR, \fBview:bundles\fR, \fBview:users\fR and \fBview:hosts\fR list.
+.SH OPTIONS
+Every option belongs to one command and is described with that command above.
+.PP
+Global options work with every command, see
+.BR otpme (1).
+.SH CONFIG PARAMETERS
+Set on the site or a unit, not on the bundle:
+.TP
+.B max_swbundle_name_len \fR(int, default: 64)
+The longest name a bundle may get.
+.TP
+.B user_sw_bundles \fR(list)
+.TQ
+.B host_sw_bundles \fR(list)
+The bundles every new user or host below the site or unit is put into, see \fBNew Users and Hosts\fR.
+Setting one needs \fBadd:user\fR or \fBadd:host\fR on every bundle named; removing one needs no ACL on the bundle.
+A bundle that is gone stays as its UUID until \fBremove_orphans\fR of the site or unit takes it out.
+.PP
+\fBchangelog\fR and \fBallow_changelog_clearing\fR count for a bundle as for every object, see
+.BR otpme (7).
+.SH EXAMPLES
+.na
+.nh
+.TP
+.B otpme-swbundle add office
+Add the bundle \fBoffice\fR.
+.TP
+.B otpme-swbundle add_package office libreoffice
+A package for every system.
+.TP
+.B otpme-swbundle add_package \-\-os debian office hunspell\-de\-de
+Only for Debian hosts.
+.TP
+.B otpme-swbundle add_package \-\-os\-version debian\-12 office openssl=3.0.15\-1~deb12u1
+Only for Debian 12, in exactly that version.
+.TP
+.B otpme-swbundle add base
+.TQ
+.B otpme-swbundle add_bundle office base
+\fBoffice\fR takes in the packages of \fBbase\fR as well.
+.TP
+.B otpme-swbundle add_user office alice
+\fBalice\fR needs what \fBoffice\fR holds.
+.TP
+.B otpme-swbundle list_packages \-r office
+What a job for \fBalice\fR installs.
+.TP
+.B otpme-deploy add \-\-on\-demand \-\-host host1 \-\-arg users=alice sw_mgmt install
+Install it on \fBhost1\fR.
+.TP
+.B otpme-unit config users user_sw_bundles base
+Every new user in the unit \fBusers\fR is put into \fBbase\fR.
+.hy
+.ad
+.\" BEGIN AUTH ON ACTION HOOKS
+.\" Generated by update_hooks_man.py. Do not edit, the next run
+.\" overwrites it.
+.SH AUTH ON ACTION HOOKS
+An auth on action policy can ask for a login again before these actions.
+See
+.B Auth On Action Policy
+in
+.BR otpme\-policy (1).
+A swbundle has the hooks every object type has, and these:
+.RS
+.PP
+.na
+.nh
+add_bundle, add_host, add_package, add_user, remove_bundle, remove_host, remove_package, remove_user.
+.hy
+.ad
+.RE
+.\" END AUTH ON ACTION HOOKS
+.SH FILES
+.na
+.nh
+.TP
+\fI/var/lib/otpme/tree/\fR
+The objects of the realm.
+A bundle is the directory \fI<name>.swbundle\fR in the directory of its unit, e.g. \fI<realm>.realm/<site>.site/swbundles.unit/office.swbundle/\fR, on the nodes of every site, never on a host.
+Change them with the commands above, not in the files.
+.hy
+.ad
+.SH SEE ALSO
+.na
+.nh
+.BR otpme (1),
+.BR otpme (7),
+.BR otpme\-deploy (1),
+.BR otpme\-inventory (1),
+.BR otpme\-user (1),
+.BR otpme\-host (1),
+.BR otpme\-unit (1),
+.BR otpme\-site (1),
+.BR otpme\-policy (1),
+.BR otpme\-trash (1)
+.hy
+.ad
+
+.SH AUTHOR
+the2nd <the2nd@otpme.org>
+.SH NOTE
+This manual page was created with AI assistance.
+.SH COPYRIGHT
+Copyright \(co 2014-2025 the2nd. License: GPLv3

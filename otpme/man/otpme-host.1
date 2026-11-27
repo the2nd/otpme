@@ -71,6 +71,10 @@ Which column to sort by, and the other way round.
 .B \-\-raw\fR, \fB\-\-csv\fR, \fB\-\-csv\-sep\fR \fIsep\fR
 For reading with something other than your eyes: \fB\-\-raw\fR leaves the header and the borders out, \fB\-\-csv\fR prints one row per line with \fB;\fR between the columns, and \fB\-\-csv\-sep\fR uses another separator.
 .RE
+.IP
+With a host named, this prints the host itself, one value per line.
+\fBSW_BUNDLES\fR names the software bundles of the host, see
+.BR otpme\-swbundle (1).
 .na
 .nh
 .TP
@@ -190,7 +194,8 @@ Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR).
 \fBadd_role\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIhost\fR \fIrole\fR
 Add a role to the host.
 Its tokens may then log in here, with the interfaces and options they were given in the role, and the users the role syncs are synced to this host.
-The dynamic groups of the role, and of the roles in it, are added to everybody who logs in here.
+The tokens in the role get its dynamic groups, and those of the roles in it, when they log in here.
+Other users who log in here do not get them.
 .br
 \fB\-\-auto\-remove\fR \fItime\fR takes the role away again at \fItime\fR, as with \fBadd_token\fR.
 .br
@@ -509,6 +514,8 @@ Leaving the realm revokes the certificate of the host, drops its public key and 
 .B enable_jotp \fIhost\fR
 Allow joining with the JOTP, and print it.
 It is allowed by default.
+A host that has joined and is enabled gets no JOTP here and nothing is printed, because a join with \-f and a JOTP takes the place of the machine.
+It gets a new one when it leaves, or from \fBgen_jotp\fR after you disable it.
 .TP
 .B disable_jotp \fIhost\fR
 Refuse the JOTP.
@@ -526,6 +533,7 @@ Leaving then needs an admin login.
 Print the new JOTP to the machine that is leaving.
 Whoever leaves the realm can then join again without an admin login.
 It is off by default.
+A host that has joined and is enabled gets no JOTP from this command, leaving makes it.
 .TP
 .B disable_jotp_rejoin \fIhost\fR
 Keep the new JOTP to yourself.

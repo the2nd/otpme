@@ -45,6 +45,14 @@ cmd_help = {
                                 },
                 },
 
+    'get_server_fp'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-backup get_server_fp {backup_object}'),
+                    'cmd'   :   '<"backup_object">',
+                    '_help' :   {
+                                    'cmd'                           : _('Show the fingerprint of the backup server certificate, for BACKUP_HOST_FP or backup_host_fp.'),
+                                },
+                },
+
     'status'    : {
                     '_cmd_usage_help' : _('Usage: otpme-backup status'),
                     'cmd'   :   '',

@@ -769,7 +769,9 @@ def revoke_certificate(ca_cert, ca_key, cert=None, sn=None,
         except AttributeError:
             sn = Cert.serial
         # Get certs expire date
-        not_after = Cert.not_valid_after
+        # The _utc variant: not_valid_after is deprecated and warned on
+        # every realm init. Same UTC time, aware instead of naive.
+        not_after = Cert.not_valid_after_utc
         not_after = not_after.strftime('%Y%m%d%H%M%SZ')
 
         # Calculate unix timestamp for certs "not_after" + 30 days.

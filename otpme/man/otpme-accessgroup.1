@@ -204,8 +204,8 @@ The tokens of the roles are not in this list, see
 Needs the ACL \fBview:tokens\fR.
 .TP
 .B list_auto_remove \fIaccessgroup\fR
-The tokens and roles that leave the group at a set time, and when.
-Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR).
+The tokens, roles, hosts and devices that leave the group at a set time, and when.
+Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR, \fBview:hosts\fR, \fBview:devices\fR).
 .TP
 \fBadd_role\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIaccessgroup\fR \fIrole\fR
 Add a role to the group.
@@ -245,9 +245,12 @@ and
 .BR devices_accessgroup .
 Setting those needs \fBadd:host\fR on the named group, because what follows are hosts added to it without anybody being asked again (see \fBotpme\fR(7)).
 .TP
-.B add_host \fIaccessgroup\fR \fIhost\fR
+\fBadd_host\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIaccessgroup\fR \fIhost\fR
 Add a host to the group.
 Host names are unique in the realm, so the host is given by its name alone, whatever site it is in.
+.br
+\fB\-\-auto\-remove\fR \fItime\fR takes the host out again at \fItime\fR, as with \fBadd_token\fR.
+.br
 Needs the ACL \fBadd:host\fR.
 .TP
 .B remove_host \fIaccessgroup\fR \fIhost\fR
@@ -258,8 +261,11 @@ Needs the ACL \fBremove:host\fR.
 List the hosts in the group.
 Needs the ACL \fBview:hosts\fR.
 .TP
-.B add_device \fIaccessgroup\fR \fIdevice\fR
+\fBadd_device\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIaccessgroup\fR \fIdevice\fR
 Add a device to the group.
+.br
+\fB\-\-auto\-remove\fR \fItime\fR takes the device out again at \fItime\fR, as with \fBadd_token\fR.
+.br
 Needs the ACL \fBadd:device\fR.
 .TP
 .B remove_device \fIaccessgroup\fR \fIdevice\fR
@@ -360,6 +366,12 @@ After how long without another failed login the lock is lifted and the counter t
 Default \fB0\fR, which never.
 .br
 Needs the ACL \fBedit:max_fail_reset\fR.
+.TP
+.B unblock \fIaccessgroup\fR \fIuser\fR
+Lift the lock of a user in this group now, and throw the counter away.
+It works for users of other sites as well: their failed logins are counted on the site of this group.
+.br
+Needs the ACL \fBunblock:user\fR.
 .SS Child Groups
 .TP
 .B add_child_group \fIaccessgroup\fR \fIchild_group\fR
@@ -709,6 +721,13 @@ With
 .B max_fail_reset
 at \fB0\fR only the second one does.
 .PP
+Failed logins are counted on the site of the group, where the login ran.
+For a user of another site, that is not the user's own site, but
+.B otpme\-user unblock
+runs on the user's site and does not reach them.
+So such a user is unblocked on the site of the group, with
+.BR "otpme\-accessgroup unblock \fIaccessgroup\fB \fIuser\fR" .
+.PP
 A user whose
 .B failed_pass_history
 is smaller than the \fBmax_fail\fR of a group keeps as many as that group needs, and says so in the log: a counter that is thrown away too early would be a lock that never comes.
@@ -937,7 +956,7 @@ An accessgroup has the hooks every object type has, and these; a command of anot
 .PP
 .na
 .nh
-add_child_group, add_child_session, add_token, change_max_fail\ (max_fail), change_max_fail_reset\ (max_fail_reset), change_max_sessions\ (max_sessions), change_relogin_timeout\ (relogin_timeout), change_session_timeout\ (timeout), change_unused_session_timeout\ (unused_timeout), disable_force_sotp_signing, disable_sessions, disable_sotp_signing, disable_timeout_pass_on, enable_force_sotp_signing, enable_sessions, enable_sotp_signing, enable_timeout_pass_on, remove_child_group, remove_child_session, remove_token, set_config_parameter\ (config), update_sign_public_keys.
+add_child_group, add_child_session, add_token, change_max_fail\ (max_fail), change_max_fail_reset\ (max_fail_reset), change_max_sessions\ (max_sessions), change_relogin_timeout\ (relogin_timeout), change_session_timeout\ (timeout), change_unused_session_timeout\ (unused_timeout), disable_force_sotp_signing, disable_sessions, disable_sotp_signing, disable_timeout_pass_on, enable_force_sotp_signing, enable_sessions, enable_sotp_signing, enable_timeout_pass_on, remove_child_group, remove_child_session, remove_token, set_config_parameter\ (config), unblock_user\ (unblock), update_sign_public_keys.
 .hy
 .ad
 .RE

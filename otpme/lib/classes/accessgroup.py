@@ -103,6 +103,11 @@ write_value_acls = {
                 "set"       : [
                             "config",
                             ],
+                # Failed logins are counted on the site of the group,
+                # for users of other sites as well: unblocked here.
+                "unblock"   : [
+                            "user",
+                            ],
                 "edit"      : [
                             "sign_public_keys",
                             "max_fail",
@@ -437,6 +442,15 @@ commands = {
                     },
                 },
             },
+    'unblock'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'unblock_user',
+                    'args'              : ['username'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
     'max_sessions'   : {
             'default'    : {
                 'exists'    : {
@@ -525,6 +539,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_host',
                     'args'              : ['host_name'],
+                    'oargs'             : ['auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -543,6 +558,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_device',
                     'args'              : ['device_name'],
+                    'oargs'             : ['auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -996,6 +1012,7 @@ def register_hooks():
     config.register_auth_on_action_hook("accessgroup", "change_unused_session_timeout")
     config.register_auth_on_action_hook("accessgroup", "change_max_fail")
     config.register_auth_on_action_hook("accessgroup", "change_max_fail_reset")
+    config.register_auth_on_action_hook("accessgroup", "unblock_user")
     config.register_auth_on_action_hook("accessgroup", "enable_sessions")
     config.register_auth_on_action_hook("accessgroup", "disable_sessions")
     config.register_auth_on_action_hook("accessgroup", "enable_sotp_signing")
@@ -1568,7 +1585,7 @@ class AccessGroup(OTPmeObject):
             msg = msg.format(group_name=group_name)
             return callback.error(msg)
 
-        msg = _("Add child group '{child_group}' to accessgroup '{group_name}'? The tokens of this group gain access to the child group.: ")
+        msg = _("The tokens of an accessgroup gain access to its child groups. Add child group '{child_group}' to accessgroup '{group_name}'?: ")
         msg = msg.format(child_group=group.name, group_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -1947,6 +1964,59 @@ class AccessGroup(OTPmeObject):
         self.update_index("max_fail_reset", self.max_fail_reset)
         return self._cache(callback=callback)
 
+    @check_acls(['unblock:user'])
+    @backend.transaction
+    @audit_log()
+    @object_changelog("unblock user {username}")
+    def unblock_user(
+        self,
+        username: str,
+        force: bool=False,
+        run_policies: bool=True,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ Remove the failed logins of a user in this group.
+
+        They are counted where the login ran, so on the site of this
+        group, for a user of another site too: otpme-user unblock runs
+        on the user's site and does not reach them. """
+        user = backend.get_object(object_type="user",
+                                realm=config.realm,
+                                name=username)
+        if not user:
+            msg = _("Unknown user: {username}")
+            msg = msg.format(username=username)
+            return callback.error(msg)
+
+        msg = _("Unblock user '{user_name}' for accessgroup '{group_name}'?: ")
+        msg = msg.format(user_name=user.name, group_name=self.name)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies("unblock_user",
+                                callback=callback,
+                                _caller=_caller)
+            except Exception as e:
+                return callback.error()
+
+        failed_list = backend.search(object_type="failed_pass",
+                                    attribute="user_uuid",
+                                    value=user.uuid,
+                                    return_type="instance")
+        for failed_pass in failed_list:
+            if failed_pass.accessgroup_uuid != self.uuid:
+                continue
+            failed_pass.delete()
+
+        return callback.ok()
+
     @check_acls(['edit:session_timeout'])
     @object_lock()
     @audit_log()
@@ -2281,7 +2351,7 @@ class AccessGroup(OTPmeObject):
             msg = msg.format(user_names=",".join(sorted(missing_keys)))
             callback.send(msg)
 
-        msg = _("Enable SOTP signing for accessgroup '{group_name}'? Clients of users with a sign key stored in the accessgroup have to sign.: ")
+        msg = _("Clients of users with a sign key stored in the accessgroup then have to sign. Enable SOTP signing for accessgroup '{group_name}'?: ")
         msg = msg.format(group_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -2402,7 +2472,7 @@ class AccessGroup(OTPmeObject):
             msg = msg.format(user_names=",".join(sorted(missing_keys)))
             return callback.error(msg)
 
-        msg = _("Force SOTP signing for accessgroup '{group_name}'? Clients without a sign key cannot authenticate anymore.: ")
+        msg = _("Clients without a sign key then cannot authenticate anymore. Force SOTP signing for accessgroup '{group_name}'?: ")
         msg = msg.format(group_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()

@@ -902,7 +902,7 @@ class Resolver(OTPmeObject):
             msg = _("Sync of deletions already enabled.")
             return callback.error(msg)
 
-        msg = _("Enable deletions for resolver '{resolver_name}'? Objects missing on the resolver site get deleted on the next run.: ")
+        msg = _("Objects missing on the resolver site then get deleted on the next run. Enable deletions for resolver '{resolver_name}'?: ")
         msg = msg.format(resolver_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -1069,7 +1069,7 @@ class Resolver(OTPmeObject):
         """ Run the resolver. """
         if not self._check_object_types(object_types, callback=callback):
             return callback.error()
-        msg = _("Run resolver '{resolver_name}'? This adds, changes and (if enabled) deletes objects.: ")
+        msg = _("A run adds, changes and (if enabled) deletes objects. Run resolver '{resolver_name}'?: ")
         msg = msg.format(resolver_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()

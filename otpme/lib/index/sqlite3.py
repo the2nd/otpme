@@ -153,6 +153,13 @@ def init(init_file_dir_perms=False):
     # processes hangs sometimes.
     config.dogpile_caching = False
 
+def exists():
+    """ Check if index exists, see postgres.exists(). The DB file is made
+    when it is first opened, the dir is all init() makes. """
+    if not os.path.exists(INDEX_DIR):
+        return False
+    return True
+
 def is_available(write=True):
     """ Check if index is available. """
     if write:

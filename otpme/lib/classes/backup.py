@@ -108,6 +108,43 @@ except NameError:
     class ObjectLocked(OTPmeException):
         pass
 
+
+def normalize_server_fp(fingerprint):
+    """ A backup server fingerprint as we keep it: the SHA256 of its
+    certificate, 64 hex digits in lower case. Colons and upper case, as
+    openssl prints it, are taken as well. Raises OTPmeException for
+    anything else. """
+    fp = str(fingerprint).strip().replace(":", "").lower()
+    if len(fp) != 64 or any(x not in "0123456789abcdef" for x in fp):
+        msg = _("Invalid backup host fingerprint: {fingerprint}")
+        msg = msg.format(fingerprint=fingerprint)
+        raise OTPmeException(msg)
+    return fp
+
+
+def get_server_fp(backupd_conn):
+    """ The fingerprint of the certificate the backup server showed on
+    this connection. """
+    peer_cert = backupd_conn.peer_cert
+    if not peer_cert:
+        msg = _("Backup server sent no certificate.")
+        raise OTPmeException(msg)
+    return hashlib.sha256(peer_cert).hexdigest()
+
+
+def verify_server_fp(backupd_conn, expected_fp, backup_server):
+    """ Refuse a backup server whose certificate is not the one we were
+    told to trust (backup_host_fp, BACKUP_HOST_FP). The site CA signs
+    every host cert, so TLS alone would take any host of the realm for
+    the backup server; it would get the repository password and the
+    blocks, and could hand back data of its own on a restore. """
+    server_fp = get_server_fp(backupd_conn)
+    if server_fp != normalize_server_fp(expected_fp):
+        msg = _("Wrong backup host fingerprint: {server}: {fingerprint}")
+        msg = msg.format(server=backup_server, fingerprint=server_fp)
+        raise OTPmeException(msg)
+    return True
+
 """
 OTPMe Backup - Deduplicated, encrypted backup with filesystem-native metadata.
 
@@ -206,6 +243,24 @@ KEY_SIZE       = 32                 # AES-256
 # The modes a repository can have, see init_repository().
 BACKUP_MODES   = ("pack", "tree")
 NONCE_SIZE     = 12                 # AES-GCM
+# The directories a restore mount goes through after backupd dropped to
+# the mount user (OTPmeBackupP1, command "mount"). Set, not left to the
+# umask: a daemon gets 0o027 from daemonize, and then no mount user gets
+# into the repository at all. The way in can be passed (the repository
+# and each snapshot), the snapshots are listed: "/" of a mount is
+# snapshots/. What is in the directories keeps its own mode.
+REPO_DIR_MODE = 0o711
+SNAPSHOTS_DIR_MODE = 0o755
+SNAPSHOT_DIR_MODE = 0o711
+# The complete marker of a snapshot: the listing of a mount reads its
+# numbers (files, sizes, times), which say nothing secret.
+COMPLETE_MARKER_MODE = 0o644
+# A mount reads the data of a file from the packs (retrieve_block()).
+# They hold only what the client encrypted with the key of the
+# repository, so who gets to them gets nothing but ciphertext.
+PACKS_DIR_MODE = 0o711
+PACK_FILE_MODE = 0o644
+
 KDF_ITERATIONS = 600_000
 COMPRESS_LEVEL = 6                  # zlib 1-9 (6 = good balance)
 FLAG_RAW       = b'\x00'           # stored uncompressed
@@ -764,6 +819,41 @@ class BackupServer:
         if self.mode != "pack":
             self.tree_dir.mkdir(exist_ok=True)
         self.snapshots_dir.mkdir(exist_ok=True)
+        self.set_mount_modes()
+
+    def set_mount_modes(self):
+        """ Give the repository, its snapshots and its packs the modes a
+        restore mount needs, see REPO_DIR_MODE and PACKS_DIR_MODE. Also
+        for a repository made before, with the modes of the umask. Runs
+        whenever a repository is opened, so it only changes what is not
+        right yet. """
+        def set_mode(path, mode):
+            if path.is_symlink():
+                return
+            if stat.S_IMODE(path.stat().st_mode) != mode:
+                os.chmod(path, mode)
+        if self.root.is_dir():
+            set_mode(self.root, REPO_DIR_MODE)
+        if self.packs_dir.is_dir():
+            set_mode(self.packs_dir, PACKS_DIR_MODE)
+            for bucket_dir in self.packs_dir.iterdir():
+                if not bucket_dir.is_dir() or bucket_dir.is_symlink():
+                    continue
+                set_mode(bucket_dir, PACKS_DIR_MODE)
+                for pack_file in bucket_dir.iterdir():
+                    if pack_file.name.startswith("pack-") \
+                    and pack_file.name.endswith(".dat") \
+                    and pack_file.is_file():
+                        set_mode(pack_file, PACK_FILE_MODE)
+        if not self.snapshots_dir.is_dir():
+            return
+        set_mode(self.snapshots_dir, SNAPSHOTS_DIR_MODE)
+        for x_dir in self.snapshots_dir.iterdir():
+            if x_dir.is_dir() and not x_dir.is_symlink():
+                set_mode(x_dir, SNAPSHOT_DIR_MODE)
+                marker = x_dir / "complete"
+                if marker.is_file():
+                    set_mode(marker, COMPLETE_MARKER_MODE)
 
     # -- salt management --
 
@@ -832,6 +922,9 @@ class BackupServer:
             self._active_pack_id = self._next_pack_id()
         p = self._pack_path(self._active_pack_id)
         p.parent.mkdir(parents=True, exist_ok=True)
+        # A restore mount reads from here, see PACKS_DIR_MODE.
+        os.chmod(self.packs_dir, PACKS_DIR_MODE)
+        os.chmod(p.parent, PACKS_DIR_MODE)
         # Resume existing pack if it was left from a previous session
         if p.exists():
             self._active_pack_size = p.stat().st_size
@@ -839,6 +932,7 @@ class BackupServer:
             self._active_pack_size = 0
             self.inode_count += 1
         self._active_pack_fd = open(p, 'ab')
+        os.chmod(p, PACK_FILE_MODE)
 
     def _rotate_pack(self) -> None:
         """Close the active pack and open a new one."""
@@ -1801,6 +1895,7 @@ class BackupServer:
         self.ref_count = 0
         self.start_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.snap_dir(name).mkdir(parents=True, exist_ok=True)
+        os.chmod(self.snap_dir(name), SNAPSHOT_DIR_MODE)
         # Open snap-index session for this snapshot
         self._open_snap_session(name)
 
@@ -1887,6 +1982,7 @@ class BackupServer:
         }
         lines = [f"{k}={v}" for k, v in stats.items()]
         marker.write_text("\n".join(lines) + "\n")
+        os.chmod(marker, COMPLETE_MARKER_MODE)
 
     def read_complete_stats(self, name: str) -> dict:
         """Read stats from the complete marker file.
@@ -3406,7 +3502,7 @@ class BackupClient:
         """
         return self._KEY_CHECK_MAGIC + b"\n" + self.server.get_salt()
 
-    def verify_key(self) -> None:
+    def verify_key(self, dry_run: bool=False) -> None:
         """Make sure we hold the key this repository was written with.
 
         A wrong key does not fail on its own: every path is encrypted with
@@ -3419,9 +3515,26 @@ class BackupClient:
 
         A repository that has none yet gets one, which is the case for a
         fresh one.  Raises OTPmeException on a mismatch.
+
+        <dry_run> writes nothing: a repository without a key check gets
+        none. And a repository that is not there yet, before the first
+        backup, has nothing to check: the server takes no command but
+        the ones that make it ("Open repository first."). A dry run with
+        the wrong key on a repository that is there is refused as any
+        other run.
         """
+        if dry_run:
+            try:
+                blob = self.server.get_key_check()
+            except Exception:
+                return
+            if not blob:
+                return
+        else:
+            blob = self.server.get_key_check()
+        # After the key check: it asks the server for the salt, which a
+        # repository that is not there yet refuses as well.
         wanted = self._key_check_plaintext()
-        blob = self.server.get_key_check()
         if not blob:
             self.server.set_key_check(self.encrypt_block(wanted))
             return
@@ -3547,7 +3660,8 @@ class BackupClient:
 
     def _close_prev_index(self) -> None:
         """Close prev-index access. Cache is kept for next run."""
-        if self._prev_db is not None:
+        # A dry run never opened it (_open_prev_index() makes _prev_db).
+        if getattr(self, "_prev_db", None) is not None:
             self._prev_db.close()
             self._prev_db = None
         self._prev_snap = None
@@ -3579,8 +3693,11 @@ class BackupClient:
         try:
             # Before anything is written: a wrong key would not fail on its
             # own, it would quietly fill the repository with data that does
-            # not go with what is already there.
-            self.verify_key()
+            # not go with what is already there. A dry run writes nothing
+            # and checks only where there is something to check, see
+            # verify_key(). It skipped the check altogether before, and a
+            # dry run with the wrong key listed as if all was well.
+            self.verify_key(dry_run=dry_run)
             return self._backup_locked(source, snap_name, special_files,
                                         excludes, includes, dry_run)
         finally:
@@ -3603,8 +3720,13 @@ class BackupClient:
 
             self.server.create_snapshot(snap_name)
             self.server.set_running(snap_name)
-
-        repo_mode = self.server.get_mode()
+            repo_mode = self.server.get_mode()
+        else:
+            # A dry run only lists what it would back up and asks the
+            # server nothing: before the first backup there is no
+            # repository yet, and the server takes no command but the
+            # ones that make it ("Open repository first.").
+            repo_mode = None
 
         total_bytes = 0
         stored_bytes = 0
@@ -4084,7 +4206,14 @@ class BackupClient:
                         entry["link_target"] = os.path.relpath(entry["link_target"], filter_path)
 
                 if single_file:
+                    # Into a directory that is there, as with every other
+                    # restore; else <dest> is the new name of the file.
+                    # It went over the directory and failed with "Is a
+                    # directory".
                     dst_entry = dest
+                    if os.path.isdir(dest) and filter_path:
+                        dst_entry = os.path.join(dest,
+                                        os.path.basename(filter_path.rstrip("/")))
                 else:
                     rel = entry["rel_path"]
                     dst_entry = os.path.join(dest, rel) if rel != "." else dest

@@ -299,7 +299,38 @@ def register():
     # Auto disable times for hostd.
     multiprocessing.register_shared_dict("auto_disable_times")
 
+def controld_running():
+    """ Whether otpme-controld runs, asked without changing anything.
+
+    Not pidfile.is_running(): a daemon in the foreground writes its
+    pidfile without the lock (UnixDaemon.start(), no daemonize), so it
+    counted as gone, and is_running() removes such a file as left over.
+    Senders in clusterd took controld for down and deleted its pidfile
+    (2026-11-27). A pidfile nobody holds counts when its PID lives and
+    is an otpme-controld.
+    """
+    from otpme.lib import pidfile
+    pid, working = pidfile.read_pidfile(config.controld_pidfile)
+    if working:
+        return True
+    if not pid:
+        # No pidfile: gone, or removed under a running controld (see
+        # above). Its process says which.
+        return bool(stuff.get_pid_by_name("otpme-controld"))
+    if not stuff.check_pid(pid):
+        return False
+    proc_name = stuff.get_pid_name(pid)
+    if not proc_name:
+        return False
+    return proc_name.startswith("otpme-controld")
+
 def send_daemon_command(daemon, command):
+    # Nobody reads the queue while controld is down. It filled up, and
+    # the next send waited for ever: a join hung on the FreeRADIUS
+    # reload after it added the objects of its site (2026-11-27).
+    if not controld_running():
+        msg = _("otpme-controld is not running.")
+        raise NotRunning(msg)
     comm_queue = multiprocessing.InterProcessQueue(CONTROLD_QUEUE_NAME)
     comm_handler = comm_queue.get_handler("cli")
     comm_handler.send(recipient="controld",
@@ -393,21 +424,33 @@ class ControlDaemon(UnixDaemon):
                     log_msg = log_msg.format(error=e)
                     self.logger.critical(log_msg)
             cleanup_done = False
+            handler_gone = False
             deadline = time.time() + DAEMON_HANDLER_CLEANUP_WAIT
             while time.time() < deadline:
                 if self._cleanup_done.value:
                     cleanup_done = True
                     break
+                # A handler that is gone says nothing any more. It was
+                # killed by the OOM killer, and we waited the whole 300
+                # seconds for it (2026-11-27).
+                if self.daemon_handler_proc:
+                    if not self.daemon_handler_proc.is_alive():
+                        handler_gone = True
+                        break
                 time.sleep(0.01)
             if cleanup_done:
                 os._exit(0)
+            if handler_gone:
+                log_msg = _("Daemon handler process is gone. Cleaning up what we can.", log=True)[1]
+                self.logger.critical(log_msg)
             # It did not get there. We cannot stop the child daemons in
             # its place, but the floating IP, the cache and the index
             # are ours as much as they are its, so we do what we can
             # instead of leaving all of it behind.
-            log_msg = _("Daemon handler process did not finish its shutdown within {timeout} seconds. Cleaning up what we can.", log=True)[1]
-            log_msg = log_msg.format(timeout=DAEMON_HANDLER_CLEANUP_WAIT)
-            self.logger.critical(log_msg)
+            if not handler_gone:
+                log_msg = _("Daemon handler process did not finish its shutdown within {timeout} seconds. Cleaning up what we can.", log=True)[1]
+                log_msg = log_msg.format(timeout=DAEMON_HANDLER_CLEANUP_WAIT)
+                self.logger.critical(log_msg)
             # The child daemons are its children, so taking the tree
             # down is the only thing that keeps them from outliving us.
             # kill_pid() goes over the children before the process
@@ -422,6 +465,9 @@ class ControlDaemon(UnixDaemon):
                     log_msg = _("Failed to kill daemon handler process: {error}", log=True)[1]
                     log_msg = log_msg.format(error=e)
                     self.logger.critical(log_msg)
+            # A handler that died first left its child daemons to init,
+            # out of the reach of the kill above.
+            self.stop_orphan_childs()
 
         # Stop all child daemons.
         self.stop_all_childs()
@@ -434,15 +480,9 @@ class ControlDaemon(UnixDaemon):
         self.comm_handler.close()
         self.comm_handler.unlink()
 
-        keep_floating_ip = False
-        if config.site_address == "127.0.0.1":
-            keep_floating_ip = True
-        if config.keep_floating_ip:
-            keep_floating_ip = True
-
         # Deconfigure floating IP. This must be done at this stage to prevent an
         # orphan floating IP.
-        if not keep_floating_ip:
+        if not self.keep_floating_ip():
             self.deconfigure_floating_ip()
 
         # Stop cache.
@@ -688,6 +728,59 @@ class ControlDaemon(UnixDaemon):
             log_msg = log_msg.format(error=e)
             self.logger.warning(log_msg)
 
+    def keep_floating_ip(self):
+        """ Whether the site address is never taken down here: a one
+        node setup on 127.0.0.1, or KEEP_FLOATING_IP. And on a host: only
+        a node ever holds the floating IP, and a host need not have what
+        it takes to look (pyroute2). The stop of a host failed with
+        "Unable to deconfigure floating IP ...: No module named
+        'pyroute2'" (2026-11-27). """
+        try:
+            host_type = config.host_data['type']
+        except Exception:
+            host_type = None
+        if host_type != "node":
+            return True
+        if config.site_address == "127.0.0.1":
+            return True
+        if config.keep_floating_ip:
+            return True
+        return False
+
+    def remove_stale_floating_ip(self):
+        """ Take down a floating IP an earlier run left on this node.
+
+        On start we are not the master node: clusterd sets the address
+        when we are elected. One left from a shutdown that did not get
+        through (a daemon handler that died, see signal_handler()) made
+        this node answer for the master: it asked itself for the sync
+        list and got "Permission denied" (2026-11-27), and another
+        master had the same address.
+        """
+        if self.keep_floating_ip():
+            return
+        address = config.site_address
+        if not address:
+            return
+        try:
+            interface = net.get_address_info(address)[0]
+        except Exception as e:
+            log_msg = _("Failed to check for a floating IP left over: {address}: {error}", log=True)[1]
+            log_msg = log_msg.format(address=address, error=e)
+            self.logger.warning(log_msg)
+            return
+        if not interface:
+            return
+        log_msg = _("Removing floating IP left over from an earlier run: {address} ({interface})", log=True)[1]
+        log_msg = log_msg.format(address=address, interface=interface)
+        self.logger.warning(log_msg)
+        try:
+            net.deconfigure_floating_ip(address)
+        except Exception as e:
+            log_msg = _("Failed to remove floating IP: {address}: {error}", log=True)[1]
+            log_msg = log_msg.format(address=address, error=e)
+            self.logger.critical(log_msg)
+
     def deconfigure_floating_ip(self, address=None):
         """ Deconfigure floating IP. """
         # It listens on the address we are about to give up.
@@ -695,6 +788,14 @@ class ControlDaemon(UnixDaemon):
             self.stop_haproxy()
         if address is None and self.floating_address is not None:
             address = self.floating_address
+        # The address is set in the daemon handler process. Without it
+        # (the main process cleaning up after a handler that is gone, or
+        # an address an earlier run left) it is the site address, which
+        # is the only one we set. net.deconfigure_floating_ip() leaves it
+        # alone where it is not ours. Never the address we keep: that
+        # may be 127.0.0.1 of a one node setup.
+        if address is None and not self.keep_floating_ip():
+            address = config.site_address
         if not address:
             return
         try:
@@ -1002,6 +1103,9 @@ class ControlDaemon(UnixDaemon):
             log_msg = log_msg.format(error=e)
             self.logger.critical(log_msg)
             config.raise_exception()
+
+        # Before any daemon starts: we are no master yet.
+        self.remove_stale_floating_ip()
 
         # Interprocess communication queue.
         try:
@@ -1756,6 +1860,68 @@ class ControlDaemon(UnixDaemon):
         log_msg = _("Child daemon '{daemon}' shutdown succeeded.", log=True)[1]
         log_msg = log_msg.format(daemon=daemon_name)
         self.logger.info(log_msg)
+
+    def get_orphan_childs(self):
+        """ Child daemons that still run, found by their status files.
+
+        The daemon handler process started them, and only it holds them
+        in self.childs. Each daemon writes its PID into its status file.
+        The process name is checked too: a PID of a daemon that is gone
+        may have been handed out again.
+        """
+        orphans = []
+        for daemon in reversed(KNOWN_DAEMONS):
+            try:
+                status_data = config.read_daemon_status(daemon)
+            except Exception:
+                continue
+            try:
+                pid = int(status_data['pid'])
+            except Exception:
+                continue
+            if not stuff.check_pid(pid):
+                continue
+            proc_name = stuff.get_pid_name(pid)
+            if not proc_name:
+                continue
+            if not proc_name.startswith(f"otpme-{daemon}"):
+                continue
+            orphans.append((daemon, pid))
+        return orphans
+
+    def stop_orphan_childs(self):
+        """ Stop the child daemons a daemon handler process left. """
+        orphans = self.get_orphan_childs()
+        # All are asked at once and given DAEMON_TERMINATE_WAIT together:
+        # one after the other that could be 30 seconds each.
+        for daemon, pid in orphans:
+            log_msg = _("Stopping orphan child daemon: {daemon} ({pid})", log=True)[1]
+            log_msg = log_msg.format(daemon=daemon, pid=pid)
+            self.logger.warning(log_msg)
+            try:
+                stuff.kill_pid(pid, signal=15)
+            except Exception as e:
+                log_msg = _("Failed to stop orphan child daemon: {daemon}: {error}", log=True)[1]
+                log_msg = log_msg.format(daemon=daemon, error=e)
+                self.logger.critical(log_msg)
+        deadline = time.time() + DAEMON_TERMINATE_WAIT
+        while time.time() < deadline:
+            if not any(stuff.check_pid(pid) for _daemon, pid in orphans):
+                return
+            time.sleep(0.1)
+        for daemon, pid in orphans:
+            if not stuff.check_pid(pid):
+                continue
+            log_msg = _("Killing orphan child daemon: {daemon} ({pid})", log=True)[1]
+            log_msg = log_msg.format(daemon=daemon, pid=pid)
+            self.logger.critical(log_msg)
+            try:
+                stuff.kill_pid(pid, signal=9, recursive=True,
+                            timeout=DAEMON_KILL_WAIT)
+            except Exception as e:
+                log_msg = _("Failed to kill orphan child daemon: {daemon}: {error}", log=True)[1]
+                log_msg = log_msg.format(daemon=daemon, error=e)
+                self.logger.critical(log_msg)
 
     def stop_all_childs(self):
         """ Stop all child daemons. """

@@ -803,6 +803,13 @@ class OTPmeClient(OTPmeClientBase):
         if self.site_ident:
             self.ident_site()
 
+        # The peer proves its host key once there is a session: after the
+        # preauth, which makes the session key. authenticate() does it
+        # itself. Without either it is done by authenticate() when the
+        # caller calls it: asked here, the host auth went out before
+        # there was a key ("Cannot encrypt request without session
+        # key."), and a disabled node never learned it was enabled
+        # again (2026-11-27).
         if auto_auth:
             try:
                 self.authenticate()
@@ -812,6 +819,11 @@ class OTPmeClient(OTPmeClientBase):
         elif auto_preauth:
             try:
                 self.preauth_check()
+                # The agent protocol has no host auth of its own.
+                ensure_host_auth = getattr(self.proto_handler,
+                                        "ensure_host_auth", None)
+                if ensure_host_auth:
+                    ensure_host_auth()
             except Exception:
                 self.connection.close()
                 raise
@@ -1033,7 +1045,9 @@ class OTPmeClient(OTPmeClientBase):
         if command_args is None:
             command_args = {}
 
-        if config.impersonate_token:
+        # Only mgmtd knows it. The login a re-authentication does goes
+        # to authd, which logged it as an unknown argument.
+        if config.impersonate_token and self.daemon == "mgmtd":
             command_args['impersonate_token'] = config.impersonate_token
 
         enc_key = None
@@ -1477,8 +1491,11 @@ class OTPmeClient(OTPmeClientBase):
         private_key_pem = backup_key.export_private_key(encoding="PEM",
                                     key_format="openssl",
                                     password=password)
+        # For its owner only, see yubikey_piv._write_backup_file(): the
+        # default is in /dev/shm, a new file, no symlink, mode 0600.
         try:
-            fd = open(backup_file, "w")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            fd = os.fdopen(os.open(backup_file, flags, 0o600), "w")
         except Exception as e:
             msg = _("Failed to open backup file: {e}")
             msg = msg.format(e=e)
@@ -1867,10 +1884,18 @@ class OTPmeClient(OTPmeClientBase):
                 raise OTPmeException(msg)
             return fernet_key
 
+        # Before an entry is deleted, with its password; -f does not ask.
+        def confirm(msg):
+            if config.force:
+                return True
+            answer = cli.user_input(prompt=msg)
+            return str(answer).lower() == "y"
+
         response, output = pass_crypt.handle_request(pass_request,
                                     unwrap_key=unwrap_key,
                                     get_password=self.get_password,
-                                    check_keys=check_keys)
+                                    check_keys=check_keys,
+                                    confirm=confirm)
         # Shown here, never sent.
         if output:
             print(output)
@@ -2452,7 +2477,7 @@ class OTPmeClient1(OTPmeClientBase):
         do_preauth=True, check_connected_site=True, verify_preauth=None,
         follow_redirect=True, login_redirect=False, backup_key=None,
         backup_home_dir=None, sotp_sign_method=None, share=None,
-        disabled_peer=False, **kwargs):
+        disabled_peer=False, require_host_auth=None, **kwargs):
         # Init parent class.
         if offline_iterations_by_score is None:
             offline_iterations_by_score = {}
@@ -2643,6 +2668,24 @@ class OTPmeClient1(OTPmeClientBase):
         self.handle_user_auth = handle_user_auth
         # Indicates if we should handle host authentication.
         self.handle_host_auth = handle_host_auth
+        # Authenticate the peer by its host key even when it does not
+        # ask for it, see ensure_host_auth(). On by default in daemons
+        # that hold the host key: root and the OTPme user. otpme-agent
+        # is a daemon as well, but runs as the user, who has neither the
+        # host key nor the objects to authenticate with.
+        # The agent of root runs as root but reads no objects either
+        # (init_otpme(use_backend=False)): its logout failed with
+        # "Unknown object type: realm" on loading its host.
+        if require_host_auth is None:
+            require_host_auth = False
+            if config.daemon_mode and config.daemon_name != "agent":
+                if os.geteuid() == 0 or config.system_user() == config.user:
+                    require_host_auth = True
+        self.require_host_auth = require_host_auth
+        # Set by authenticate_host() and preauth_check() once the peer
+        # proved its host key or the site key.
+        self.host_authenticated = False
+        self.site_signature_verified = False
         # Will hold otpme-agent connection when doing login/logout.
         self.agent_conn = None
         # Indicates if we should try to login using a running ssh-agent.
@@ -3340,6 +3383,7 @@ class OTPmeClient1(OTPmeClientBase):
                 msg = _("Site signature verification failed: {site_cn}: {error}")
                 msg = msg.format(site_cn=self.site_cert.get_cn(), error=e)
                 raise AuthFailed(msg) from e
+            self.site_signature_verified = True
             if config.debug_level("client_crypto") > 0:
                 log_msg = _("Site signature verification successful: {site}", log=True)[1]
                 log_msg = log_msg.format(site=self.site)
@@ -3873,6 +3917,10 @@ class OTPmeClient1(OTPmeClientBase):
         # Try host auth if command needs authenticated host.
         if status_code == status_codes.NEED_HOST_AUTH and self.handle_host_auth:
             auth_message = self.authenticate_host()
+
+        # The peer proves its host key, also when it did not ask for it.
+        # Here and not on connect: only now is there a session key.
+        self.ensure_host_auth()
 
         return auth_message
 
@@ -4436,6 +4484,26 @@ class OTPmeClient1(OTPmeClientBase):
 
         return auth_message
 
+    def ensure_host_auth(self):
+        """ Make the peer prove its host key, when nothing else proved it.
+
+        A host authentication otherwise only runs when the server asks
+        for it (NEED_HOST_AUTH), so a peer that does not ask is never
+        checked: TLS only says the site CA signed its cert, and the CA
+        signs every host cert of the site. A peer that signed our
+        preauth challenge with the site key is a node already. Local
+        sockets have no peer to check.
+        """
+        if not self.require_host_auth:
+            return
+        if self.host_authenticated:
+            return
+        if self.site_signature_verified:
+            return
+        if not self.connection.use_ssl:
+            return
+        return self.authenticate_host()
+
     def authenticate_host(self):
         """ Authenticate host/node with daemon. """
         host_fqdn = config.host_data['fqdn']
@@ -4492,6 +4560,11 @@ class OTPmeClient1(OTPmeClientBase):
 
         # Try to get peer from cert.
         self.peer = self.get_peer_from_cert()
+        if not self.peer:
+            msg = _("Unknown node/host: {peer_cn}")
+            msg = msg.format(peer_cn=self.connection.peer_cn)
+            self.cleanup()
+            raise AuthFailed(msg)
 
         # Verify server response.
         try:
@@ -4536,6 +4609,7 @@ class OTPmeClient1(OTPmeClientBase):
             self.cleanup()
             raise AuthFailed(msg)
 
+        self.host_authenticated = True
         peer_type = (self.peer.type[0].upper() + self.peer.type[1:].lower())
         response, log_msg = _("{peer_type} response verification successful: {fqdn}", log=True)
         response = response.format(peer_type=peer_type, fqdn=self.peer.fqdn)
@@ -4655,9 +4729,14 @@ class OTPmeClient1(OTPmeClientBase):
         # Do not add offline token on temp pass authentication.
         temp_pass_auth = self.auth_response['temp_pass_auth']
 
-        # Check for offline tokens if requested.
+        # Check for offline tokens if requested. Only root writes them:
+        # they are out of reach of the user, see OfflineToken.set_user().
+        # A login with otpme-tool as the user caches nothing.
         cache_offline_tokens = False
-        if not temp_pass_auth:
+        if not temp_pass_auth and not self._offline_token.can_access_tokens():
+            log_msg = _("Not caching offline tokens: only root may write them.", log=True)[1]
+            self.logger.info(log_msg)
+        elif not temp_pass_auth:
             if self._offline_token.pinned:
                 if offline_tokens:
                     log_msg = _("Ignoring received offline tokens, keeping pinned tokens.", log=True)[1]
@@ -4700,6 +4779,25 @@ class OTPmeClient1(OTPmeClientBase):
                     log_msg = _("Error saving private key: {e}", log=True)[1]
                     log_msg = log_msg.format(e=e)
                     self.logger.warning(log_msg)
+
+        # The offline tokens come sealed for the host key, see
+        # offline_seal. Opened here, where they are stored, which is
+        # root: a process of the user cannot read the host key, and
+        # does not need them.
+        self.offline_data_key = None
+        if cache_offline_tokens:
+            from otpme.lib import offline_seal
+            try:
+                host_key = offline_seal.read_host_private_key()
+                opened = offline_seal.open_sealed(offline_tokens, host_key)
+                offline_tokens = opened['offline_tokens']
+                self.offline_data_key = opened['offline_data_key']
+            except Exception as e:
+                log_msg = _("Error opening offline tokens: {error}", log=True)[1]
+                log_msg = log_msg.format(error=e)
+                self.logger.critical(log_msg)
+                cache_offline_tokens = False
+                keep_offline_session = False
 
         # Decode offline tokens.
         if cache_offline_tokens:
@@ -4954,9 +5052,9 @@ class OTPmeClient1(OTPmeClientBase):
         enc_pass = None
         enc_challenge = None
 
-        # Set key to encrypt used OTPs/token counters.
-        offline_data_key = self.auth_response['offline_data_key']
-        self._offline_token.offline_data_key = offline_data_key
+        # Set key to encrypt used OTPs/token counters. It came sealed
+        # with the tokens (see offline_seal).
+        self._offline_token.offline_data_key = self.offline_data_key
 
         try:
             login_token = offline_tokens['login_token']
@@ -5075,6 +5173,12 @@ class OTPmeClient1(OTPmeClientBase):
                                 ssh_response = key.sign_ssh_data(ssh_challenge)
                                 sha256 = hashlib.sha512(ssh_response)
                                 enc_pass = sha256.hexdigest()
+                                # Derived from a signature, as from a
+                                # smartcard above: nobody typed it, so
+                                # the password policy says nothing about
+                                # it, and it has no business on the way
+                                # to hostd for a score.
+                                self.check_offline_pass_strength = False
                             except Exception as e:
                                 msg = _("Error signing challenge for offline token caching via ssh-agent: {error}")
                                 msg = msg.format(error=e)

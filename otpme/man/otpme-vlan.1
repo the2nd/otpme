@@ -224,12 +224,14 @@ It is named as for \fBadd_role\fR, or by its UUID, which is how a role that is g
 Needs \fBremove:role\fR.
 .TP
 .B list_auto_remove \fIvlan\fR
-The tokens and roles that leave the VLAN at a set time, and when.
-Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR).
+The tokens, roles, hosts and devices that leave the VLAN at a set time, and when.
+Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR, \fBview:hosts\fR, \fBview:devices\fR).
 .TP
-.B add_host \fIvlan\fR \fIhost\fR
+\fBadd_host\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIvlan\fR \fIhost\fR
 Put a host into the VLAN, for MAB: the switch asks with the MAC address of the host.
 Host names are unique in the realm, so the host is given by its name alone, whatever site it is in.
+.br
+\fB\-\-auto\-remove\fR \fItime\fR takes the host out again at \fItime\fR, as with \fBadd_token\fR.
 .br
 Needs \fBadd:host\fR.
 .TP
@@ -239,9 +241,11 @@ A UUID is taken as well, for a host that is gone.
 .br
 Needs \fBremove:host\fR.
 .TP
-.B add_device \fIvlan\fR \fIdevice\fR
+\fBadd_device\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIvlan\fR \fIdevice\fR
 Put a device into the VLAN, for MAB, as for a host.
 Device names are unique in the realm.
+.br
+\fB\-\-auto\-remove\fR \fItime\fR takes the device out again at \fItime\fR, as with \fBadd_token\fR.
 .br
 Needs \fBadd:device\fR.
 .TP

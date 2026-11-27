@@ -63,6 +63,7 @@ modules = [
             'otpme.lib.cli.scope',
             'otpme.lib.cli.vlan',
             'otpme.lib.cli.aclgroup',
+            'otpme.lib.cli.swbundle',
             'otpme.lib.cli.otpme_password',
             'otpme.lib.cli.job',
             'otpme.lib.classes',
@@ -630,7 +631,9 @@ def get_opts(command_syntax, command_line, command_args=None,
             found_end_of_opts = True
             command_line.pop(0)
             continue
-        if command_line[0].startswith('-'):
+        # A lone "-" is no option but stdin/stdout, e.g. the outfile of
+        # otpme-tool decrypt. It was refused as "Unknown option: -".
+        if command_line[0].startswith('-') and command_line[0] != "-":
             check_for_otpme_opts = True
         if found_end_of_opts:
             check_for_otpme_opts = False

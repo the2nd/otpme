@@ -396,7 +396,10 @@ class AutodisablePolicy(Policy):
                 try:
                     # We are called from a policy hook. So we must not do
                     # any network stuff (e.g. node service shutdown).
+                    # Written below: self_switch keeps Node.disable()
+                    # from writing it as well.
                     hook_object.disable(force=True, offline=True,
+                                    self_switch=True,
                                     verify_acls=False, callback=callback)
                     object_disabled = True
                     hook_object._write()

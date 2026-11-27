@@ -1566,12 +1566,38 @@ class ObjectTransaction(BaseTransaction):
         # Whether a change in memory has asked for the maintenance mode
         # yet, see OTPmeBaseObject.check_maintenance_once().
         self.maintenance_checked = False
+        # Run when everything is committed, see add_after_commit().
+        self.after_commit_actions = []
         # Get DB session.
         _index = config.get_index_module()
         self.session = _index.get_db_connection()
 
     def add_file_transaction(self, transaction):
         self.file_transactions.append(transaction)
+
+    def add_after_commit(self, action):
+        """ Run <action> once when this transaction is committed: the
+        files, the index and the cluster journal are written then.
+        Object._write() runs inside commit() before all that, so whoever
+        reads the backend from another process there (e.g. controld for
+        the FreeRADIUS clients) still got the old state. The same action
+        twice runs once. """
+        if action in self.after_commit_actions:
+            return
+        self.after_commit_actions.append(action)
+
+    def run_after_commit_actions(self):
+        """ Run the actions added with add_after_commit(). One that fails
+        is logged and does not stop the others: the commit is done. """
+        actions = self.after_commit_actions
+        self.after_commit_actions = []
+        for action in actions:
+            try:
+                action()
+            except Exception as e:
+                log_msg = _("Action after commit failed: {action}: {error}", log=True)[1]
+                log_msg = log_msg.format(action=getattr(action, "__name__", action), error=e)
+                logger.critical(log_msg)
 
     def index_add(self, *args, **kwargs):
         # Add action to journal.
@@ -2078,6 +2104,9 @@ class ObjectTransaction(BaseTransaction):
 
             # Remove status file to indicate finished transaction.
             self._remove_file(self.status_file)
+
+            # Everything is written now, locally and in the cluster.
+            self.run_after_commit_actions()
 
             if config.debug_level("transaction_files") > 0:
                 log_msg = _("Transaction commited successful: {log_name}", log=True)[1]

@@ -38,6 +38,11 @@ CONF_FILE_NAME = "postgresql.conf"
 CONF_FILE = os.path.join(INDEX_DIR, CONF_FILE_NAME)
 LOGFILE = os.path.join(config.log_dir, "postgresql.log")
 ETC_CONF_FILE = os.path.join(config.config_dir, CONF_FILE_NAME)
+# Where the postgres tools run as config.user. They kept our cwd, e.g.
+# /root on a join, and said 'could not change directory to "/root":
+# Permission denied'. "/" is there for every user; INDEX_DIR is not
+# there yet before the init.
+COMMAND_CWD = "/"
 
 AUTOVACUUM = "on"
 AUTOVACUUM_WORK_MEM = -1
@@ -268,6 +273,7 @@ def status():
     return_code = system_command.run(command=status_cmd,
                                     user=config.user,
                                     group=config.group,
+                                    cwd=COMMAND_CWD,
                                     stdout=None,
                                     stderr=None,
                                     call=True)
@@ -308,6 +314,7 @@ def start():
     return_code = system_command.run(command=start_cmd,
                                     user=config.user,
                                     group=config.group,
+                                    cwd=COMMAND_CWD,
                                     close_fds=True,
                                     stdout=None,
                                     shell=False,
@@ -328,6 +335,7 @@ def _reload():
     return_code = system_command.run(command=reload_cmd,
                                     user=config.user,
                                     group=config.group,
+                                    cwd=COMMAND_CWD,
                                     call=True)
     if return_code == 0:
         return True
@@ -349,6 +357,7 @@ def stop():
     return_code = system_command.run(command=stop_cmd,
                                     user=config.user,
                                     group=config.group,
+                                    cwd=COMMAND_CWD,
                                     stdout=None,
                                     call=True)
     if return_code == 0:
@@ -362,6 +371,7 @@ def create_db_user(username):
     return_code = system_command.run(command=create_user_cmd,
                                     user=config.user,
                                     group=config.group,
+                                    cwd=COMMAND_CWD,
                                     call=True)
     if return_code == 0:
         return True
@@ -374,6 +384,7 @@ def create_db(dbname):
     return_code = system_command.run(command=create_db_cmd,
                                     user=config.user,
                                     group=config.group,
+                                    cwd=COMMAND_CWD,
                                     call=True)
     if return_code == 0:
         return True
@@ -395,6 +406,7 @@ def init_db():
     return_code = system_command.run(command=init_cmd,
                                     user=config.user,
                                     group=config.group,
+                                    cwd=COMMAND_CWD,
                                     call=True)
     print_message(footer)
     if return_code != 0:
@@ -411,12 +423,16 @@ def init_db():
     print_message(msg)
     start()
     wait_for_start()
-    msg = _("Creating postgres user (root)...")
-    print_message(msg)
-    create_db_user("root")
-    msg = _("Creating postgres user (otpme)...")
-    print_message(msg)
-    create_db_user("otpme")
+    # initdb ran as config.user and made that role itself, as superuser.
+    # createuser for it again failed on every realm init: role "otpme"
+    # already exists.
+    for db_user in ("root", "otpme"):
+        if db_user == config.user:
+            continue
+        msg = _("Creating postgres user ({db_user})...")
+        msg = msg.format(db_user=db_user)
+        print_message(msg)
+        create_db_user(db_user)
     msg = _("Creating otpme DB...")
     print_message(msg)
     create_db(DB_NAME)
@@ -549,8 +565,10 @@ def is_available(write=True):
     return True
 
 def exists():
-    """ Check if index exists. """
-    if not os.path.exists(INDEX_DIR):
+    """ Check if the DB cluster was made (initdb). is_available() looks
+    at the socket dir only, which outlives the cluster: with it left over
+    realm init skipped the init and failed to start postgres. """
+    if not os.path.exists(os.path.join(INDEX_DIR, "PG_VERSION")):
         return False
     return True
 

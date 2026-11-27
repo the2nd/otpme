@@ -74,6 +74,7 @@ write_value_acls = {
                                 "pass",
                                 "vlan",
                                 "aclgroup",
+                                "swbundle",
                                 "device",
                                 "pool",
                                 "share",
@@ -98,6 +99,7 @@ write_value_acls = {
                                 "pass",
                                 "vlan",
                                 "aclgroup",
+                                "swbundle",
                                 "device",
                                 "pool",
                                 "share",
@@ -873,6 +875,8 @@ class Unit(OTPmeObject):
                             "CONFIG_PARAMS:deploy_passkey_reauth",
                             "CONFIG_PARAMS:deploy_tiqr_token_reauth",
                             "CONFIG_PARAMS:deploy_totp_token_reauth",
+                            # The tiqr PIN cascade, see user.py.
+                            "CONFIG_PARAMS:tiqr_require_pin",
                             "CONFIG_PARAMS:sso_allow_passkey_mgmt",
                             "CONFIG_PARAMS:sso_allow_tiqr_mgmt",
                             "CONFIG_PARAMS:sso_allow_totp_mgmt",
@@ -1409,7 +1413,7 @@ class Unit(OTPmeObject):
             msg = msg.format(unit_path=_new_unit.path)
             return callback.error(msg)
 
-        msg = _("Move unit '{unit_path}' to '{new_unit}'? All its members are moved with it.: ")
+        msg = _("All members of the unit are moved with it. Move unit '{unit_path}' to '{new_unit}'?: ")
         msg = msg.format(unit_path=self.rel_path, new_unit=new_unit)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()

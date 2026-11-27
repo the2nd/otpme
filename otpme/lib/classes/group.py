@@ -382,7 +382,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_host',
                     'args'              : ['host_name'],
-                    'oargs'             : ['share_notifications', 'persist_mount'],
+                    'oargs'             : ['share_notifications', 'persist_mount', 'auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -1132,12 +1132,16 @@ class Group(OTPmeObject):
 
         if not host_uuid and host_name:
             host_uuid = self.get_host_uuid(host_name)
+        # A host that is in already only gets a new --auto-remove time.
+        was_member = host_uuid in self.hosts
         # Try to add host via parent class.
         result = super().add_host(*args, host_name=host_name,
                                 host_uuid=host_uuid,
                                 callback=callback, **kwargs)
 
         if not result:
+            return result
+        if was_member:
             return result
 
         for share in affected_shares:
@@ -1291,7 +1295,11 @@ class Group(OTPmeObject):
                         site=self.site,
                         unit=self.unit,
                         name=new_name)
-        return self._rename(new_oid, callback=callback, _caller=_caller, **kwargs)
+        result = self._rename(new_oid, callback=callback, _caller=_caller, **kwargs)
+        if result:
+            # The new name may be that of a group of the system, see add().
+            self.warn_system_group(name=new_name, callback=callback)
+        return result
 
     @object_lock(full_lock=True)
     @backend.transaction
@@ -1366,8 +1374,37 @@ class Group(OTPmeObject):
         # Add object using parent class.
         add_result = OTPmeObject.add(self, default_attributes=default_attributes,
                             verbose_level=verbose_level, callback=callback, **kwargs)
+        if not add_result:
+            return add_result
+
+        # A group of the system (e.g. "staff" on Debian) wins on a host:
+        # the nsscache export leaves the OTPme group out there, and its
+        # members silently do not get it (id shows nothing). Said here,
+        # where the name is chosen. This node is the one asked; a host
+        # with other system groups can differ.
+        self.warn_system_group(callback=callback)
 
         return add_result
+
+    def warn_system_group(self, name: Union[str,None]=None,
+        callback: JobCallback=default_callback):
+        """ Say so when a group of the system has the name of this group. """
+        from otpme.lib import nsswitch
+        if name is None:
+            name = self.name
+        try:
+            nss_source = nsswitch.group_exists(name, skip_sources=['cache'])
+        except Exception as e:
+            log_msg = _("Cannot check system groups: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            logger.debug(log_msg)
+            return False
+        if not nss_source:
+            return False
+        msg = _("WARNING: A system group '{name}' exists (NSS source '{source}'): hosts that have it keep their own, and members of this group do not get it there.")
+        msg = msg.format(name=name, source=nss_source)
+        callback.send(msg)
+        return True
 
     # The move ACL is checked here: a move to another site does not get to
     # OTPmeObject.move(), which checks it too, and the other site checks

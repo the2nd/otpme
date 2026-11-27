@@ -68,6 +68,16 @@ class _UUIDTypeCache(OrderedDict):
             self.popitem(last=False)
 
 _uuid_type_cache = _UUIDTypeCache()
+
+def _is_single_uuid(attribute, value):
+    """ A search for exactly one UUID, which has exactly one type. """
+    if attribute != "uuid":
+        return False
+    if not isinstance(value, str):
+        return False
+    if "*" in value:
+        return False
+    return True
 _uuid_fastpath_stats = {"enter": 0, "hit": 0, "miss": 0, "populate": 0}
 
 from otpme.lib.exceptions import *
@@ -1138,6 +1148,22 @@ def get_equal_filter(column, value, case_sensitive):
         return column==value
     return func.lower(column)==func.lower(literal(value, type_=column.type))
 
+def get_bound_column(column, bound):
+    """ The column to compare <bound> of less_than or greater_than with.
+
+    A number as a number. A text as a text: LDAP GeneralizedTime (e.g.
+    20261123181701Z) has one form and sorts as text, and it is no
+    number. The comparison goes through the column's own type, so the
+    bound is JSON encoded as the stored values are, quotes and all.
+
+    BigInteger and not Integer, see index_search().
+    """
+    from sqlalchemy import cast
+    from sqlalchemy import BigInteger
+    if isinstance(bound, str):
+        return column
+    return cast(column, BigInteger)
+
 def get_in_filter(column, values, case_sensitive):
     """ IN filter that honours case_sensitive. """
     from sqlalchemy import or_
@@ -1257,8 +1283,13 @@ def index_search(realm=None, site=None, attribute=None, value=None, values=None,
 
     # UUID → object_type fast-path: avoid probing every object type on
     # uuid lookups by remembering which type a uuid belongs to.
-    if object_type is None and object_types is None \
-    and attribute == "uuid" and value is not None:
+    # Only for one UUID: a wildcard matches objects of many types. "*"
+    # was learned as the last type it found objects of, and the next
+    # search for all objects of a site gave that type only. Site.delete()
+    # then removed only those objects of a site and the site directory
+    # with the files of all others, whose index rows were left.
+    uuid_fastpath = _is_single_uuid(attribute, value)
+    if object_type is None and object_types is None and uuid_fastpath:
         _uuid_fastpath_stats["enter"] += 1
         cached_type = _uuid_type_cache.get(value)
         if cached_type is not None:
@@ -1404,7 +1435,7 @@ def index_search(realm=None, site=None, attribute=None, value=None, values=None,
                         for x in x_result[t]:
                             o_result[t][x] = x_result[t][x]
             # Learn uuid → object_type mapping for future fast-path lookups.
-            if x_result and attribute == "uuid" and value is not None:
+            if x_result and uuid_fastpath:
                 _uuid_type_cache[value] = x_object_type
                 _uuid_fastpath_stats["populate"] += 1
             if size_limit != 0 and len(o_result) >= size_limit:
@@ -1917,11 +1948,11 @@ def index_search(realm=None, site=None, attribute=None, value=None, values=None,
                         for val in or_values:
                             if isinstance(val, dict):
                                 if "less_than" in val:
-                                    int_filter = cast(IndexObjectAttribute.value, BigInteger)
+                                    int_filter = get_bound_column(IndexObjectAttribute.value, val['less_than'])
                                     int_filter = IndexObject.attributes.any(int_filter < val['less_than'], name=attr)
                                     or_filters.append(int_filter)
                                 elif "greater_than" in val:
-                                    int_filter = cast(IndexObjectAttribute.value, BigInteger)
+                                    int_filter = get_bound_column(IndexObjectAttribute.value, val['greater_than'])
                                     int_filter = IndexObject.attributes.any(int_filter > val['greater_than'], name=attr)
                                     or_filters.append(int_filter)
                                 else:
@@ -1963,11 +1994,11 @@ def index_search(realm=None, site=None, attribute=None, value=None, values=None,
                         for val in values:
                             if isinstance(val, dict):
                                 if "less_than" in val:
-                                    int_filter = cast(IndexObjectAttribute.value, BigInteger)
+                                    int_filter = get_bound_column(IndexObjectAttribute.value, val['less_than'])
                                     int_filter = IndexObject.attributes.any(int_filter < val['less_than'], name=attr)
                                     q = q.filter(int_filter)
                                 elif "greater_than" in val:
-                                    int_filter = cast(IndexObjectAttribute.value, BigInteger)
+                                    int_filter = get_bound_column(IndexObjectAttribute.value, val['greater_than'])
                                     int_filter = IndexObject.attributes.any(int_filter > val['greater_than'], name=attr)
                                     q = q.filter(int_filter)
                                 else:
@@ -2052,11 +2083,11 @@ def index_search(realm=None, site=None, attribute=None, value=None, values=None,
                     else:
                         q = q.filter(value_filter)
             if less_than is not None:
-                int_filter = cast(IndexObjectAttribute.value, BigInteger)
+                int_filter = get_bound_column(IndexObjectAttribute.value, less_than)
                 int_filter = IndexObject.attributes.any(int_filter < less_than, name=attr)
                 q = q.filter(int_filter)
             if greater_than is not None:
-                int_filter = cast(IndexObjectAttribute.value, BigInteger)
+                int_filter = get_bound_column(IndexObjectAttribute.value, greater_than)
                 int_filter = IndexObject.attributes.any(int_filter > greater_than, name=attr)
                 q = q.filter(int_filter)
 

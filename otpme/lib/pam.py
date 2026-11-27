@@ -88,9 +88,14 @@ class PamHandler(object):
         self.offline_verify_token = None
         self.offline_token_verified = False
         self.offline_token_verify_status = False
+        self.offline_locked = False
         self.offline_tokens = {}
         self.offline_sessions = {}
         self.offline_token = None
+        # Whether this process may read the offline tokens: root (login)
+        # may, the user (screen unlock) asks hostd, see
+        # OfflineToken.set_user().
+        self.tokens_local = True
         self.offline = False
         self.login_status = False
         self.auth_status = False
@@ -557,8 +562,13 @@ class PamHandler(object):
             log_msg = _("Adding key to ssh-agent...", log=True)[1]
             self.logger.debug(log_msg)
             os.environ['PIN'] = ssh_key_pass
+            # The script gets the PIN, so check its signatures as
+            # start_ssh_agent() does. Without verify_signs the agent
+            # does not check them at all.
+            # Offline as well, see start_ssh_agent().
+            verify_signs = "auto"
             try:
-                self.ssh_agent.add_key()
+                self.ssh_agent.add_key(verify_signs=verify_signs)
             except Exception as e:
                 msg = _("Failed to run ssh agent add key: {e}")
                 msg = msg.format(e=e)
@@ -614,10 +624,12 @@ class PamHandler(object):
                 # Start ssh agent.
                 # We have to use otpme-pinentry to allow screen unlock!
                 #additional_opts = ['--pinentry', config.pinentry]
+                # No verify_signs: start_ssh_agent() checks the signatures
+                # of the script when agent script signers are set ("auto").
+                # This was False, and the login ran any agent script.
                 try:
-                    self.start_ssh_agent(
-                                        #additional_opts=additional_opts,
-                                        verify_signs=False)
+                    #self.start_ssh_agent(additional_opts=additional_opts)
+                    self.start_ssh_agent()
                 except Exception as e:
                     log_msg = _("Failed to start SSH agent: {error}", log=True)[1]
                     log_msg = log_msg.format(error=e)
@@ -652,10 +664,15 @@ class PamHandler(object):
                     log_msg = _("Unable to run SSH agent script: {error}", log=True)[1]
                     log_msg = log_msg.format(error=e)
                     self.logger.warning(log_msg)
-        # Stop otpme-agent which does the user logout if required.
+        # Stop otpme-agent which does the user logout if required. And
+        # wait for it: it logs the sessions out first and removes its
+        # socket, its pidfile goes last. A login right after the logout
+        # found the old agent still running, started none, and failed
+        # on the missing socket. A logout takes as long as the logout at
+        # the nodes now (up to 60 s, see UnixDaemon.stop()).
         log_msg = _("Stopping otpme-agent...", log=True)[1]
         self.logger.debug(log_msg)
-        stuff.stop_otpme_agent(user=self.username, wait=False)
+        stuff.stop_otpme_agent(user=self.username, wait=True)
         return self.pamh.PAM_SUCCESS
 
     def pam_sm_setcred(self):
@@ -764,10 +781,11 @@ class PamHandler(object):
         # If we got no explicit instuction to check signatures check them
         # depending on offline status.
         if verify_signs is None:
-            if not self.offline:
-                # In mode "auto" ssh agent script signatures are only checked
-                # if agent scripts signers are configured.
-                verify_signs = "auto"
+            # In mode "auto" ssh agent script signatures are only checked
+            # if agent scripts signers are configured. Offline as well:
+            # the signers and the signatures of the cached script are on
+            # this host.
+            verify_signs = "auto"
 
         log_msg = _("Starting ssh-agent...", log=True)[1]
         if self.display:
@@ -813,9 +831,10 @@ class PamHandler(object):
         """ Send "unlock" command to SSH/GPG agent """
         if verify_signs is None:
             # In mode "auto" ssh agent script signatures are only checked
-            # if agent scripts signers are configured.
-            if not self.offline:
-                verify_signs = "auto"
+            # if agent scripts signers are configured. Offline as well:
+            # the signers and the signatures of the cached script are on
+            # this host.
+            verify_signs = "auto"
 
         if not self.ssh_agent:
             self.ssh_agent = self.get_ssh_agent_ctrl()
@@ -831,9 +850,10 @@ class PamHandler(object):
         """ Stop SSH/GPG agent """
         if verify_signs is None:
             # In mode "auto" ssh agent script signatures are only checked
-            # if agent scripts signers are configured.
-            if not self.offline:
-                verify_signs = "auto"
+            # if agent scripts signers are configured. Offline as well:
+            # the signers and the signatures of the cached script are on
+            # this host.
+            verify_signs = "auto"
 
         if not self.ssh_agent:
             self.ssh_agent = self.get_ssh_agent_ctrl()
@@ -849,9 +869,10 @@ class PamHandler(object):
         """ Check SSH/GPG agent status """
         if verify_signs is None:
             # In mode "auto" ssh agent script signatures are only checked
-            # if agent scripts signers are configured.
-            if not self.offline:
-                verify_signs = "auto"
+            # if agent scripts signers are configured. Offline as well:
+            # the signers and the signatures of the cached script are on
+            # this host.
+            verify_signs = "auto"
 
         if not self.ssh_agent:
             self.ssh_agent = self.get_ssh_agent_ctrl()
@@ -1030,9 +1051,26 @@ class PamHandler(object):
                             'modify', self.dot1x_connection,
                             '802-1x.identity', self.username,
                             '802-1x.password', dot1x_pass])
-        #subprocess.run(["nmcli", "connection", "up", self.dot1x_connection])
-        subprocess.run(["timeout", str(self.dot1x_timeout), "nmcli", "connection", "up", self.dot1x_connection],
-                        capture_output=True)
+        # What nmcli says is logged when it fails: a connection that did
+        # not come up, or was cut short by dot1x_timeout (timeout exits
+        # with 124), left no trace, and a login without 802.1X could not
+        # be told apart from one where the network was not asked.
+        result = subprocess.run(["timeout", str(self.dot1x_timeout),
+                                "nmcli", "connection", "up",
+                                self.dot1x_connection],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            output = " ".join(x.strip() for x in (result.stdout, result.stderr)
+                            if x and x.strip())
+            if result.returncode == 124:
+                log_msg = _("802.1X connection did not come up within {timeout} seconds: {connection}: {output}", log=True)[1]
+            else:
+                log_msg = _("802.1X connection failed ({returncode}): {connection}: {output}", log=True)[1]
+            log_msg = log_msg.format(timeout=self.dot1x_timeout,
+                                    returncode=result.returncode,
+                                    connection=self.dot1x_connection,
+                                    output=output)
+            self.logger.warning(log_msg)
 
     def load_offline_tokens(self, reload_token=False):
         """ Load offline tokens. """
@@ -1040,7 +1078,13 @@ class PamHandler(object):
             if self.offline_tokens:
                 return
         try:
-            self.offline_token.load()
+            if self.tokens_local:
+                self.offline_token.load()
+            else:
+                # As the user: the tokens without their secrets, from
+                # hostd, which verifies as well (verify_offline_token()).
+                info = self.hostd_conn.get_offline_tokens(self.username)
+                self.offline_token.load_public_tokens(info)
             self.offline_tokens = self.offline_token.get()
         except Exception as e:
             msg = _("Error loading offline tokens: {error}")
@@ -1116,6 +1160,15 @@ class PamHandler(object):
             msg = msg.format(error=e)
             raise OTPmeException(msg) from e
 
+        # Too many failures lock the offline tokens for a while, as hostd
+        # does for a screen unlock. Checked after the SSH agent script is
+        # loaded: what runs after a failed login needs it. A try while
+        # locked does not count, it would make the lock last for ever.
+        if self.tokens_local and self.offline_token.is_locked():
+            self.offline_locked = True
+            msg = _("Offline login locked after too many failures.")
+            raise AuthFailed(msg)
+
         # When doing a login (not a screen unlock) check if token is authorized
         # for login (e.g. check policies).
         if not self.login_status:
@@ -1190,8 +1243,13 @@ class PamHandler(object):
             except Exception:
                 ssh_agent_pid = None
             # For software-only OTPme SSH tokens the encryption passphrase is
-            # the SSH key passphrase.
-            if verify_token.ssh_private_key:
+            # the SSH key passphrase. As the user the key is not here,
+            # only whether there is one.
+            if self.tokens_local:
+                has_private_key = bool(verify_token.ssh_private_key)
+            else:
+                has_private_key = self.offline_token.public_private_keys.get(verify_token.oid.read_oid, False)
+            if has_private_key:
                 enc_pass = static_pass_part
                 otp = password
             else:
@@ -1289,6 +1347,13 @@ class PamHandler(object):
             self.logger.warning(log_msg)
             raise OTPmeException(msg)
 
+        if not self.tokens_local:
+            return self.verify_offline_token_via_hostd(verify_token,
+                                                    enc_pass=enc_pass,
+                                                    password=auth_password,
+                                                    otp=otp,
+                                                    smartcard_data=smartcard_data)
+
         reload_offline_token = False
         if verify_token.keep_session:
             reload_offline_token = True
@@ -1364,6 +1429,47 @@ class PamHandler(object):
 
         return self.offline_token_verify_status
 
+    def verify_offline_token_via_hostd(self, verify_token, enc_pass=None,
+        password=None, otp=None, smartcard_data=None):
+        """ Let hostd open and verify the offline tokens: a PAM that runs
+        as the user (screen unlock) cannot read them, see
+        OfflineToken.set_user(). What goes is what the user typed and the
+        passphrase built from it; what comes back is yes or no. """
+        log_msg = _("Verifying offline token via hostd: {path}", log=True)[1]
+        log_msg = log_msg.format(path=verify_token.rel_path)
+        self.logger.debug(log_msg)
+        try:
+            status, response = self.hostd_conn.verify_offline_token(self.username,
+                                        enc_pass=enc_pass,
+                                        password=str(password),
+                                        otp=otp,
+                                        smartcard_data=smartcard_data,
+                                        key_function=self.offline_key_func,
+                                        key_function_opts=self.offline_key_func_opts)
+        finally:
+            self.offline_token_verified = True
+            # Workaround for "[Errno 16] Resource busy" with yubikey.
+            if self.smartcard:
+                del self.smartcard
+                self.smartcard = None
+        self.offline_token_verify_status = bool(status)
+        if not status:
+            msg = _("Token verification failed: {path}: {message}")
+            msg = msg.format(path=verify_token.rel_path, message=response)
+            raise AuthFailed(msg)
+        return self.offline_token_verify_status
+
+    def offline_tokens_available(self):
+        """ Whether there are offline tokens to try. """
+        if self.tokens_local:
+            return bool(self.offline_token.status())
+        if not self.offline_tokens:
+            try:
+                self.load_offline_tokens()
+            except Exception:
+                return False
+        return bool(self.offline_tokens)
+
     def offline_auth(self, login=False):
         """ Try to authenticate user via offline tokens. """
         if login:
@@ -1372,6 +1478,12 @@ class PamHandler(object):
         else:
             log_msg = _("Trying offline authentication...", log=True)[1]
             self.logger.info(log_msg)
+
+        # A login reads the sessions and keys of the token tree, which
+        # only root may. A screen unlock as the user goes via hostd.
+        if login and not self.tokens_local:
+            msg = _("An offline login needs root.")
+            raise OTPmeException(msg)
 
         # Mark session as offline.
         self.offline_login = True
@@ -1401,12 +1513,16 @@ class PamHandler(object):
                 raise OTPmeException(msg)
 
         if not self.offline_token_verified:
-            # Acquire offline token lock.
-            self.offline_token.lock()
+            # Acquire offline token lock. Not when hostd verifies: it
+            # takes the lock itself.
+            if self.tokens_local:
+                self.offline_token.lock()
             # Verify offline token.
             token_verify_status = False
             token_verify_message = ""
             token_verfy_error = False
+            # Set by verify_offline_token() when the tokens are locked.
+            self.offline_locked = False
             try:
                 token_verify_status = self.verify_offline_token(login=login)
             except AuthFailed as e:
@@ -1414,8 +1530,18 @@ class PamHandler(object):
             except Exception as e:
                 token_verfy_error = True
                 token_verify_message = str(e)
-            # Release offline token lock.
-            self.offline_token.unlock()
+            if self.tokens_local:
+                try:
+                    if token_verify_status:
+                        self.offline_token.reset_fail()
+                    elif not self.offline_locked:
+                        self.offline_token.register_fail()
+                except Exception as e:
+                    log_msg = _("Failed to count offline login: {error}", log=True)[1]
+                    log_msg = log_msg.format(error=e)
+                    self.logger.warning(log_msg)
+                # Release offline token lock.
+                self.offline_token.unlock()
 
             # Handle token verification errors.
             if token_verfy_error:
@@ -1873,6 +1999,7 @@ class PamHandler(object):
         try:
             self.offline_token.set_user(user=self.username,
                                         uuid=self.user_uuid)
+            self.tokens_local = self.offline_token.can_access_tokens()
         except Exception as e:
             msg = _("Error initializing offline tokens: {error}")
             msg = msg.format(error=e)
@@ -2011,7 +2138,7 @@ class PamHandler(object):
                 # Fallback to offline token authentication if there was an
                 # online authentication error other than AuthFailed (e.g.
                 # broken network connection)
-                if not self.auth_failed and self.offline_token.status():
+                if not self.auth_failed and self.offline_tokens_available():
                     # If realm authentication failed for any other reason than
                     # "AuthFailed" try offline authentication.
                     self.offline = True
@@ -2125,7 +2252,7 @@ class PamHandler(object):
                                     pass
 
             if not self.auth_status:
-                if not self.auth_failed and self.offline_token.status():
+                if not self.auth_failed and self.offline_tokens_available():
                     # If realm login failed for any other reason than
                     # "AuthFailed" try offline authentication.
                     self.offline = True

@@ -262,10 +262,11 @@ master node".
 
 There is a second way to say which node should hold the role, and it is
 not this command: **preferred_master_node** on the site. **clusterd**
-hands the role to that node once, when the daemon has started and the
-site has a quorum, and never again while it runs. Use it for the node
-that should have the role after a restart, and use **master_failover**
-for right now. See **otpme**(7).
+hands the role to that node once per start of the daemon, when the site
+has a quorum: right away, or as soon as the parameter is set. It does
+not take the role back while it runs, also not after a failover to
+another node. Use it for the node that should have the role after a
+restart, and use **master_failover** for right now. See **otpme**(7).
 
 **MASTER_FAILOVER_SYNC** in **otpme.conf**(5) adds one step before the
 switch: the new master syncs the data objects and the sessions once

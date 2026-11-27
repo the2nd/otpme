@@ -266,8 +266,9 @@ def row_getter(realm, site, share_order, share_data, acls,
         # Roles/Tokens.
         get_roles = False
         role_access = False
+        # Here and not with the roles: the tokens may be asked for alone.
+        processed_tokens = []
         if "roles" in output_fields:
-            processed_tokens = []
             if check_acl("view:roles"):
                 role_access = True
                 get_roles = True

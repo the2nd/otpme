@@ -130,7 +130,9 @@ set, **use_ssh_agent=true** and **false** set it to the same.
 
 **unlock_via_offline_token**  
 On a screen unlock, check the password against the offline copy of the
-login token, if this host has one, and ask no node.
+login token, if this host has one, and ask no node. The unlock runs as
+the user, so hostd checks the copy, see **OFFLINE AUTHENTICATION** in
+**otpme**(7).
 
 **do_dot1x=*auto\|force\|false***  
 Log the network port in with 802.1X at login, through a NetworkManager
@@ -323,16 +325,22 @@ Where pam_otpme logs to, see PAM LOGGING in **otpme.conf**(5).
 The log with **PAM_USE_LOGFILE**, see **PAM_LOGFILE** in
 **otpme.conf**(5).
 
-*/var/cache/otpme/offline/\<user uuid\>/*  
+*/var/cache/otpme/offline-tokens/\<user uuid\>/*  
 The offline copies of the tokens of a user, see **cache_login_tokens**,
-and the login session kept with them, see **enable_session_keep** in
-**otpme-token**(1).
+their used OTPs and counters, and the private keys of the user. Only
+root and the OTPme user can read them, see **OFFLINE AUTHENTICATION** in
+**otpme**(7).
+
+*/var/cache/otpme/offline/\<user uuid\>/*  
+The login session kept with the offline copies, see
+**enable_session_keep** in **otpme-token**(1), and the scripts and the
+key mode otpme-agent needs.
 
 */var/cache/otpme/env/\<user\>/*  
 What a login of the user leaves for later, e.g. for the SSH agent when
 the session ends.
 
-The two directories in */var/cache/otpme/* move with **CACHE_DIR** in
+The directories in */var/cache/otpme/* move with **CACHE_DIR** in
 **otpme.conf**(5).
 
 # SEE ALSO

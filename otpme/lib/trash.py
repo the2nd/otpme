@@ -306,7 +306,27 @@ def _trash_entry_objects(trash_dir):
     return [x.replace("+", "/") for x in sorted(files)
             if x != DELETED_BY_FILENAME]
 
-def delete(trash_id=None, cluster=True, callback=default_callback, **kwargs):
+def _confirm_removal(msg, force=False, _caller="API",
+    callback=default_callback):
+    """ Ask before trash entries go for good: nothing brings them back.
+
+    Only who runs the command asks (otpme-trash, _caller CLIENT), with
+    -f or confirmation_policy "force" of the token not at all. OTPme
+    itself never asks: restore() removes the entry it restored, the
+    cluster removes what a peer removed. """
+    if force:
+        return True
+    if _caller != "CLIENT":
+        return True
+    if config.auth_token:
+        policy = config.auth_token.get_config_parameter("confirmation_policy")
+        if policy == "force":
+            return True
+    answer = callback.ask(msg)
+    return str(answer).lower() == "y"
+
+def delete(trash_id=None, cluster=True, force=False, _caller="API",
+    callback=default_callback, **kwargs):
     if not trash_id:
         msg = _("Need <trash_id>.")
         raise OTPmeException(msg)
@@ -328,6 +348,11 @@ def delete(trash_id=None, cluster=True, callback=default_callback, **kwargs):
 
     # Read before the entry is gone.
     entry_objects = _trash_entry_objects(trash_dir)
+    msg = _("The entry holds: {objects}. It cannot be restored afterwards. Remove trash entry '{trash_id}' for good?: ")
+    msg = msg.format(objects=", ".join(entry_objects), trash_id=trash_id)
+    if not _confirm_removal(msg, force=force, _caller=_caller,
+                            callback=callback):
+        return callback.abort()
     try:
         filetools.remove_dir(trash_dir, recursive=True, remove_non_empty=True)
     except Exception as e:
@@ -338,6 +363,10 @@ def delete(trash_id=None, cluster=True, callback=default_callback, **kwargs):
         msg = _("Failed to delete trash ID: {trash_id}: {e}")
         msg = msg.format(trash_id=trash_id, e=e)
         return callback.error(msg)
+    if _caller == "CLIENT":
+        msg = _("Removed trash entry: {trash_id}")
+        msg = msg.format(trash_id=trash_id)
+        callback.send(msg)
     if not cluster:
         return callback.ok()
     _audit_trash("deleted", trash_id=trash_id,
@@ -512,14 +541,15 @@ def dump(trash_id, object_id, callback=default_callback, **kwargs):
         return callback.error(msg)
     return callback.ok(object_config, return_value=True)
 
-def empty(cluster=True, auth_token=None, full=False, callback=default_callback, **kwargs):
+def empty(cluster=True, auth_token=None, full=False, force=False,
+    _caller="API", callback=default_callback, **kwargs):
     if not full and not auth_token:
         msg = _("Cannot empty trash without <full> or <auth_token>.")
         return callback.error(msg)
     if auth_token:
         auth_token_string = f"token:{auth_token}"
-    # The entries removed, for the audit log.
-    emptied = []
+    # The entries to remove: all of them, or those of this token.
+    remove_dirs = []
     for root, dirs, files in os.walk(TRASH_DIR):
         for x_dir in dirs:
             trash_dir = os.path.join(TRASH_DIR, x_dir)
@@ -528,20 +558,44 @@ def empty(cluster=True, auth_token=None, full=False, callback=default_callback, 
                 deleted_by = read_deleted_by_file(deleted_by_file)
                 if deleted_by != auth_token_string:
                     continue
-            try:
-                filetools.remove_dir(trash_dir,
-                                    recursive=True,
-                                    remove_non_empty=True)
-            except Exception as e:
-                if cluster:
-                    _audit_trash("empty_failed", level='warning',
-                                full=bool(full), owner=auth_token,
-                                trash_ids=",".join(emptied),
-                                failed=x_dir, error=e)
-                msg = _("Failed to delete trash dir: {x_dir}: {e}")
-                msg = msg.format(x_dir=x_dir, e=e)
-                return callback.error(msg)
-            emptied.append(x_dir)
+            remove_dirs.append(x_dir)
+        # The entries are the directories right below TRASH_DIR.
+        break
+    if not remove_dirs:
+        if _caller == "CLIENT":
+            msg = _("The trash is empty.")
+            callback.send(msg)
+        return callback.ok()
+    if full:
+        msg = _("This removes all {count} entries of the trash, those of every user, for good. Nothing can be restored afterwards. Empty the trash?: ")
+    else:
+        msg = _("This removes your {count} entries of the trash for good. Nothing can be restored afterwards. Empty the trash?: ")
+    msg = msg.format(count=len(remove_dirs))
+    if not _confirm_removal(msg, force=force, _caller=_caller,
+                            callback=callback):
+        return callback.abort()
+    # The entries removed, for the audit log.
+    emptied = []
+    for x_dir in remove_dirs:
+        trash_dir = os.path.join(TRASH_DIR, x_dir)
+        try:
+            filetools.remove_dir(trash_dir,
+                                recursive=True,
+                                remove_non_empty=True)
+        except Exception as e:
+            if cluster:
+                _audit_trash("empty_failed", level='warning',
+                            full=bool(full), owner=auth_token,
+                            trash_ids=",".join(emptied),
+                            failed=x_dir, error=e)
+            msg = _("Failed to delete trash dir: {x_dir}: {e}")
+            msg = msg.format(x_dir=x_dir, e=e)
+            return callback.error(msg)
+        emptied.append(x_dir)
+    if _caller == "CLIENT":
+        msg = _("Removed trash entries: {count}")
+        msg = msg.format(count=len(emptied))
+        callback.send(msg)
     if not cluster:
         return callback.ok()
     _audit_trash("emptied", full=bool(full), owner=auth_token,

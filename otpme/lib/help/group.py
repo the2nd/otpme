@@ -540,13 +540,14 @@ cmd_help = {
                 },
 
     'add_host'   : {
-                    '_cmd_usage_help' : _('Usage: otpme-group add_host [--share-notify] [--no-share-notify] [--no-persist-mount] {group} {host}'),
-                    'cmd'   :   '--share-notify :share_notifications=True: --no-share-notify :share_notifications=False: --no-persist-mount :persist_mount=False: <|object|> <"host_name">',
+                    '_cmd_usage_help' : _('Usage: otpme-group add_host [--share-notify] [--no-share-notify] [--no-persist-mount] [--auto-remove <time>] {group} {host}'),
+                    'cmd'   :   '--share-notify :share_notifications=True: --no-share-notify :share_notifications=False: --no-persist-mount :persist_mount=False: --auto-remove :"auto_remove": <|object|> <"host_name">',
                     '_help' :   {
                                     'cmd'                   : _('Add host to group.'),
                                     '--share-notify'        : _('Tell the users of the affected shares, so that their hosts mount or unmount them.'),
                                     '--no-share-notify'     : _('Do not tell them; without either option the share decides.'),
                                     '--no-persist-mount'    : _('Mount now, but an offline login does not mount the share.'),
+                                    '--auto-remove <time>'  : _('Remove the host again at <time>, e.g. +1D; 0 keeps it.'),
                                 },
                 },
 

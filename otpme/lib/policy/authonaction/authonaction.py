@@ -495,6 +495,10 @@ class AuthonactionPolicy(Policy):
 
         config.reauth_callback = callback
 
+        # An admin working as another token logs in again as themselves:
+        # the one asked is the one at the keyboard.
+        reauth_token = config.org_auth_token or config.auth_token
+
         # Check if token is whitelisted.
         try:
             token_whitelist = self.whitelist['token']
@@ -502,7 +506,7 @@ class AuthonactionPolicy(Policy):
             token_whitelist = []
 
         if token_whitelist:
-            if config.auth_token.uuid in token_whitelist:
+            if reauth_token.uuid in token_whitelist:
                 return callback.ok()
 
         # Check if token is whitelisted by role.
@@ -513,8 +517,8 @@ class AuthonactionPolicy(Policy):
 
         if role_whitelist:
             # A token in a role counts however deep the roles are nested.
-            token_roles = config.auth_token.get_roles(return_type="uuid",
-                                                    recursive=True)
+            token_roles = reauth_token.get_roles(return_type="uuid",
+                                                recursive=True)
             for role_uuid in token_roles:
                 if role_uuid in role_whitelist:
                     return callback.ok()
@@ -522,17 +526,17 @@ class AuthonactionPolicy(Policy):
         do_reauth = True
         reauth_expired = False
         if self.reauth_expiry > 0:
-            if config.auth_token.uuid in config.first_reauth:
-                first_reauth = config.first_reauth[config.auth_token.uuid]
+            if reauth_token.uuid in config.first_reauth:
+                first_reauth = config.first_reauth[reauth_token.uuid]
                 reauth_age = time.time() - first_reauth
                 if reauth_age > self.reauth_expiry:
                     reauth_expired = True
-                    config.first_reauth.pop(config.auth_token.uuid)
+                    config.first_reauth.pop(reauth_token.uuid)
 
         if not reauth_expired:
             if self.reauth_timeout > 0:
-                if config.auth_token.uuid in config.last_reauth:
-                    last_reauth = config.last_reauth[config.auth_token.uuid]
+                if reauth_token.uuid in config.last_reauth:
+                    last_reauth = config.last_reauth[reauth_token.uuid]
                     reauth_age = time.time() - last_reauth
                     if reauth_age < self.reauth_timeout:
                         do_reauth = False
@@ -551,19 +555,19 @@ class AuthonactionPolicy(Policy):
                 callback.auth_jwt(reason="authonaction",
                                 challenge=challenge)
             except Exception as e:
-                if config.auth_token.uuid in config.first_reauth:
-                    config.first_reauth.pop(config.auth_token.uuid)
-                if config.auth_token.uuid in config.last_reauth:
-                    config.last_reauth.pop(config.auth_token.uuid)
+                if reauth_token.uuid in config.first_reauth:
+                    config.first_reauth.pop(reauth_token.uuid)
+                if reauth_token.uuid in config.last_reauth:
+                    config.last_reauth.pop(reauth_token.uuid)
                 #config.raise_exception()
                 raise self.policy_exception("Authentication failed.") from e
 
         # Set first re-auth time.
-        if config.auth_token.uuid not in config.first_reauth:
-            config.first_reauth[config.auth_token.uuid] = time.time()
+        if reauth_token.uuid not in config.first_reauth:
+            config.first_reauth[reauth_token.uuid] = time.time()
 
         # Set last re-auth time.
-        config.last_reauth[config.auth_token.uuid] = time.time()
+        config.last_reauth[reauth_token.uuid] = time.time()
 
     @check_acls(['edit:reauth_timeout'])
     @object_lock()
@@ -883,7 +887,7 @@ class AuthonactionPolicy(Policy):
             msg = msg.format(type_cap=f"{o.type[0].upper()}{o.type[1:]}")
             return callback.error(msg)
 
-        msg = _("Whitelist {object_type} '{object_name}' in policy '{policy_name}'? It is then exempt from the reauth.: ")
+        msg = _("The {object_type} is then exempt from the reauth. Whitelist {object_type} '{object_name}' in policy '{policy_name}'?: ")
         msg = msg.format(object_type=o.type,
                         object_name=token_path or role_path,
                         policy_name=self.name)

@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
+import pwd
 import ssl
 import signal
 import socket
+import struct
 #import threading
 
 try:
@@ -21,6 +23,47 @@ from otpme.lib import config
 from otpme.lib import filetools
 
 from otpme.lib.exceptions import *
+
+# The prefix of the socket of an otpme-agent, which runs as its user.
+AGENT_SOCKET_PREFIX = "otpme-agent-"
+
+def allowed_peer_users(socket_path):
+    """ Who may be listening on the unix socket <socket_path>.
+
+    The sockets directory is world-writable (sticky): a daemon removes
+    its socket when it starts and binds a new one, and until then any
+    local user can put one of their own under that name. A client that
+    talks to it hands over what it came to say -- root's PAM a
+    passphrase, or takes "yes" for an answer from authorize_token. So
+    the other end has to be root or the OTPme user, and for the socket
+    of an otpme-agent also the user it is named after.
+    """
+    allowed = ["root", config.user]
+    socket_name = os.path.basename(socket_path)
+    if socket_name.startswith(AGENT_SOCKET_PREFIX):
+        allowed.append(socket_name[len(AGENT_SOCKET_PREFIX):])
+    return allowed
+
+def get_peer_user(sock):
+    """ The user the other end of the unix socket <sock> runs as, as the
+    kernel says (SO_PEERCRED): for a connect() the process that called
+    listen(). None for a uid without a name. """
+    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                            struct.calcsize('3i'))
+    _pid, uid, _gid = struct.unpack('3i', creds)
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+
+def check_peer(sock, socket_path):
+    """ Raise if <sock> was not answered by whom <socket_path> is for. """
+    peer_user = get_peer_user(sock)
+    if peer_user in allowed_peer_users(socket_path):
+        return peer_user
+    msg = _("Refusing unix socket {socket}: it is served by user {user}, not by OTPme.")
+    msg = msg.format(socket=socket_path, user=peer_user)
+    raise OTPmeException(msg)
 
 class ConnectSocket(object):
     """ Class to handle connections to TCP or unix sockets. """
@@ -282,6 +325,15 @@ class ConnectSocket(object):
             msg = _("Error connecting to '{uri}': {error}")
             msg = msg.format(uri=self.socket_uri, error=e)
             raise OTPmeException(msg) from e
+
+        # Before a word is read or sent: whoever listens on a unix socket
+        # has to be the one it is for, see allowed_peer_users().
+        if self.protocol == "socket":
+            try:
+                check_peer(self._socket, self.socket)
+            except Exception:
+                self._close()
+                raise
 
         if self.use_ssl:
             # Set cert info of peer.

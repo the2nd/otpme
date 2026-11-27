@@ -281,6 +281,93 @@ def get_job_args(job_args=None, job_file=None, job_key=None,
         args['key'] = job_key
     return args
 
+def resolve_sw_bundles(job_args, hosts=None, units=None, recursive=False,
+    roles=None, groups=None, callback=default_callback):
+    """ The packages of an sw_mgmt install job, with the software bundles
+    of the users (users=...) and of the target host (host_bundles=yes)
+    resolved into them.
+
+    Done here, where the job is made: the job is signed with the list
+    that comes out, so the host installs what the signature says, and a
+    host never sees a bundle. The two arguments are taken out of the job
+    for that reason, and the host knows only "packages".
+
+    host_bundles takes one target host: the job is one list for all of
+    its hosts, and the bundles of one host are no list for another. """
+    from otpme.lib import sw_packages
+    users = job_args.pop("users", None)
+    host_bundles = job_args.pop("host_bundles", None)
+    packages = job_args.get("packages") or []
+    if isinstance(packages, str):
+        packages = [packages]
+    packages = list(packages)
+    try:
+        for x_entry in packages:
+            sw_packages.split_package(x_entry)
+    except ValueError as e:
+        return callback.error(str(e))
+    if users is None and host_bundles is None:
+        return True
+
+    from otpme.lib.classes.swbundle import resolve_packages
+    from otpme.lib.classes.swbundle import get_member_bundles
+    bundles = []
+    if users:
+        if isinstance(users, str):
+            users = [users]
+        for x_name in users:
+            result = backend.search(object_type="user",
+                                    attribute="name",
+                                    value=x_name,
+                                    realm=config.realm,
+                                    return_type="uuid")
+            if not result:
+                msg = _("Unknown user: {name}")
+                msg = msg.format(name=x_name)
+                return callback.error(msg)
+            x_bundles = get_member_bundles("user", result[0])
+            if not x_bundles:
+                msg = _("User has no software bundles: {user}")
+                msg = msg.format(user=x_name)
+                callback.send(msg)
+            bundles += x_bundles
+    if host_bundles is not None:
+        if str(host_bundles).lower() not in ("yes", "true"):
+            msg = _("host_bundles takes yes: {value}")
+            msg = msg.format(value=host_bundles)
+            return callback.error(msg)
+        target_hosts = get_target_hosts(hosts=hosts,
+                                        units=units,
+                                        recursive=recursive,
+                                        roles=roles,
+                                        groups=groups,
+                                        callback=callback)
+        if not target_hosts or len(target_hosts) != 1:
+            msg = _("host_bundles needs exactly one target host.")
+            return callback.error(msg)
+        x_host = target_hosts[0]
+        x_bundles = get_member_bundles("host", x_host.uuid)
+        if not x_bundles:
+            msg = _("Host has no software bundles: {host}")
+            msg = msg.format(host=x_host.name)
+            callback.send(msg)
+        bundles += x_bundles
+    try:
+        packages = sw_packages.merge_packages(packages + resolve_packages(bundles))
+    except PermissionDenied as e:
+        return callback.error(str(e), exception=PermissionDenied)
+    except ValueError as e:
+        return callback.error(str(e))
+    if not packages:
+        msg = _("No packages to install.")
+        return callback.error(msg)
+    job_args['packages'] = packages
+    # Before the signature: its tags show a long list as a hash only.
+    msg = _("Packages to install: {packages}")
+    msg = msg.format(packages=", ".join(packages))
+    callback.send(msg)
+    return True
+
 def add_job(job_type, action, job_args=None, job_file=None, job_key=None,
     hosts=None, units=None, recursive=False, roles=None, groups=None,
     job_ttl=None, on_demand=False, return_uuid=False, _caller="API",
@@ -309,6 +396,18 @@ def add_job(job_type, action, job_args=None, job_file=None, job_key=None,
                             callback=callback)
     if not isinstance(job_args, dict):
         return job_args
+    if job_type == "sw_mgmt" and action == "install":
+        # Bundles go into packages, so the checks below see what is
+        # signed. packages may come from the bundles alone.
+        result = resolve_sw_bundles(job_args,
+                                    hosts=hosts,
+                                    units=units,
+                                    recursive=recursive,
+                                    roles=roles,
+                                    groups=groups,
+                                    callback=callback)
+        if result is not True:
+            return result
     try:
         check_job_args(job_type=job_type, action=action, args=job_args)
         check_job_values(job_type=job_type, action=action, args=job_args)

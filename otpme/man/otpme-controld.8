@@ -70,6 +70,8 @@ Start controld and its daemons, in the background.
 It says \(dqAlready running.\(dq if controld runs already.
 The command returns before the daemons are up; the log shows when they are.
 .br
+A floating IP of the site that is still on this machine, from a stop that did not get through, is removed first: the node is no master yet, and gets the address back when it is elected.
+.br
 With \fB\-dD\fR controld stays in the foreground, see \fBOPTIONS\fR.
 .TP
 \fBstop\fR [\fB\-\-timeout\fR \fIseconds\fR] [\fB\-k\fR]
@@ -147,6 +149,7 @@ hostd syncs objects even if they change while it syncs.
 .TP
 .B \-\-keep\-floating\-ip
 On the master node: do not remove the floating IP when controld stops.
+It is removed on the next start then.
 .TP
 .B \-dD
 Stay in the foreground.

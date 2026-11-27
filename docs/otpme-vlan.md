@@ -227,13 +227,16 @@ its UUID, which is how a role that is gone is cleared out.
 Needs **remove:role**.
 
 **list_auto_remove *vlan***  
-The tokens and roles that leave the VLAN at a set time, and when. Only
-the lists you may see are shown (**view:tokens**, **view:roles**).
+The tokens, roles, hosts and devices that leave the VLAN at a set time,
+and when. Only the lists you may see are shown (**view:tokens**,
+**view:roles**, **view:hosts**, **view:devices**).
 
-**add_host *vlan* *host***  
+**add_host** \[**--auto-remove** *time*\] *vlan* *host*  
 Put a host into the VLAN, for MAB: the switch asks with the MAC address
 of the host. Host names are unique in the realm, so the host is given by
 its name alone, whatever site it is in.  
+**--auto-remove** *time* takes the host out again at *time*, as with
+**add_token**.  
 Needs **add:host**.
 
 **remove_host *vlan* *host***  
@@ -241,9 +244,11 @@ Take the host out of the VLAN. A UUID is taken as well, for a host that
 is gone.  
 Needs **remove:host**.
 
-**add_device *vlan* *device***  
+**add_device** \[**--auto-remove** *time*\] *vlan* *device*  
 Put a device into the VLAN, for MAB, as for a host. Device names are
 unique in the realm.  
+**--auto-remove** *time* takes the device out again at *time*, as with
+**add_token**.  
 Needs **add:device**.
 
 **remove_device *vlan* *device***  

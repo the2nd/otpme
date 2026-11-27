@@ -579,7 +579,20 @@ class OTPmeAgent(UnixDaemon):
 
         log_msg = _("Received quit, terminating.", log=True)[1]
         self.logger.info(log_msg)
+        self.terminate()
 
+    def terminate(self):
+        """ Log out, close the sockets, stop the processes we started,
+        and exit.
+
+        For a signal and for the idle timeout alike. The idle timeout
+        did a bare os._exit(): the listener and the multiprocessing
+        manager stayed, listening on a socket nobody looked after any
+        more, and a client that connected then waited for an answer
+        from this process for good (found on host1: agents of root and
+        dave, days old, their clients hanging in send_command()). A new
+        agent bound a new socket under the same name, so two of them
+        ran for one user. """
         # Set shutdown.
         self.shutdown = True
 
@@ -865,11 +878,12 @@ class OTPmeAgent(UnixDaemon):
         idled_conn = None
         while not self.shutdown:
             try:
+                # Preauth, see idle.notify_host().
                 idled_conn = connections.get(daemon="idled", realm=realm, site=site,
                                             connect_timeout=self.connect_timeout,
                                             timeout=60, endpoint=False, encrypt_session=False,
                                             use_agent=False, autoconnect=True,
-                                            auto_auth=False, auto_preauth=False)
+                                            auto_auth=False, auto_preauth=True)
             except Exception as e:
                 log_msg = _("Error getting idled connection: {error}", log=True)[1]
                 log_msg = log_msg.format(error=e)
@@ -1545,8 +1559,9 @@ class OTPmeAgent(UnixDaemon):
                     offline_token.set_user(login_user)
                     # Acquire offline token lock.
                     offline_token.lock()
-                    # Load offline token.
-                    offline_token.load()
+                    # No load(): the agent runs as the user, who cannot
+                    # read the offline tokens. save_rsp() reads whether
+                    # they are encrypted from what the login noted.
                     # Try to update on-disk RSP/session for use with offline tokens.
                     if offline_token.save_rsp(session_id=session_id,
                                             realm=realm,
@@ -1968,8 +1983,8 @@ class OTPmeAgent(UnixDaemon):
                 offline_token = OfflineToken()
                 # Set user.
                 offline_token.set_user(login_user)
-                # Load offline tokens. This is needed because need_encryption must be set.
-                offline_token.load()
+                # No load(), see above: save_rsp() reads whether the
+                # tokens are encrypted from what the login noted.
                 # Acquire offline token lock.
                 offline_token.lock()
                 # Save RSP.
@@ -2130,9 +2145,36 @@ class OTPmeAgent(UnixDaemon):
                 msg = msg.format(realm=realm, site=site, e=e)
                 raise OTPmeException(msg) from e
 
-        # Lock connection.
+        # Lock connection. A connection we return stays locked until the
+        # caller is done with it and calls release_daemon_conn(). Nobody
+        # else may send on it meanwhile: two threads reading on one TLS
+        # connection corrupt the heap (OpenSSL frees the read buffer of
+        # one under the other) and the agent dies with SIGSEGV.
         self.acquire_connection_lock(login_pid, realm, site)
+        try:
+            daemon_conn = self._connect_daemon(realm=realm,
+                                            site=site,
+                                            daemon=daemon,
+                                            login_pid=login_pid,
+                                            have_session=have_session,
+                                            keepalive=keepalive)
+        except BaseException:
+            self.release_daemon_conn(realm=realm,
+                                    site=site,
+                                    daemon=daemon,
+                                    login_pid=login_pid)
+            raise
+        # Without a connection the caller has nothing to release.
+        if not daemon_conn:
+            self.release_daemon_conn(realm=realm,
+                                    site=site,
+                                    daemon=daemon,
+                                    login_pid=login_pid)
+        return daemon_conn
 
+    def _connect_daemon(self, realm, site, daemon, login_pid,
+        have_session, keepalive=False):
+        """ Get the daemon connection, the connection lock held. """
         # Indicates that daemon connection was broken.
         broken_conn = False
         # Try to get daemon connection.
@@ -2253,7 +2295,8 @@ class OTPmeAgent(UnixDaemon):
                                                 sotp,
                                                 daemon=daemon,
                                                 key_mode=None,
-                                                encode=False)
+                                                encode=False,
+                                                no_server=True)
                     return sotp_sign
             # Connect to daemon.
             try:
@@ -2278,6 +2321,11 @@ class OTPmeAgent(UnixDaemon):
                 self.logger.warning(log_msg)
                 if have_session:
                     self.delete_session(login_pid, force=True, realm=realm, site=site)
+                    # The new login takes the lock again.
+                    self.release_daemon_conn(realm=realm,
+                                            site=site,
+                                            daemon=daemon,
+                                            login_pid=login_pid)
                     return self.get_daemon_conn(realm=realm,
                                                 site=site,
                                                 daemon=daemon,
@@ -2290,12 +2338,6 @@ class OTPmeAgent(UnixDaemon):
                 log_msg = log_msg.format(daemon=daemon, e=e)
                 self.logger.warning(log_msg)
                 raise OTPmeException(msg) from e
-            finally:
-                # Make sure there is no orphan connection lock.
-                self.release_daemon_conn(realm=realm,
-                                        site=site,
-                                        daemon=daemon,
-                                        login_pid=login_pid)
             if self.config_reload:
                 return
 
@@ -2370,6 +2412,39 @@ class OTPmeAgent(UnixDaemon):
         except KeyError:
             return
         conn_lock.release_lock()
+
+    def close_idle_conn(self, realm, site, daemon, login_pid):
+        """ Close a connection nobody used for a while.
+
+        Under the connection lock, see get_daemon_conn(): a command
+        that took the connection just now would have it closed under
+        its hands, and two threads on one TLS connection crash the
+        agent. A connection that is in use is busy, not idle: it is
+        left for the next round, and so is one used while we got the
+        lock.
+        """
+        lock_id = self.build_lock_id(login_pid, realm, site)
+        try:
+            conn_lock = locking.acquire_lock(lock_type=CONN_LOCK_TYPE,
+                                            lock_id=lock_id,
+                                            timeout=0)
+        except LockWaitTimeout:
+            return False
+        try:
+            try:
+                last_used = self.connections[login_pid][realm][site][daemon]['last_used']
+            except KeyError:
+                return False
+            conn_age = time.time() - last_used
+            if conn_age <= config.agent_connection_idle_timeout:
+                return False
+            log_msg = _("Closing unused connection to '{daemon}'.", log=True)[1]
+            log_msg = log_msg.format(daemon=daemon)
+            self.logger.info(log_msg)
+            self.close_daemon_conn(realm, site, daemon, login_pid)
+        finally:
+            conn_lock.release_lock()
+        return True
 
     def close_daemon_conn(self, realm, site, daemon, login_pid):
         """ Close daemon connection for given login_pid """
@@ -2741,7 +2816,13 @@ class OTPmeAgent(UnixDaemon):
         handler_args = {}
         handler_args['session_ids'] = self.session_ids
         handler_args['login_sessions'] = self.login_sessions
+        # The handlers refuse new sessions and mounts once we go down,
+        # see agent1.process().
+        handler_args['shutdown'] = self._shutdown
         handler_args['comm_handler'] = conn_comm_handler
+        # Who answers their requests: a handler that waits for us asks
+        # whether we are still there (agent1.send_command()).
+        handler_args['agent_pid'] = os.getpid()
 
         # Start connection proxy in new thread.
         start_thread(name=self.full_name, target=self._conn_proxy, daemon=True)
@@ -2946,10 +3027,7 @@ class OTPmeAgent(UnixDaemon):
                             keepalive_age = time.time() - last_keepalive
 
                             if conn_age > config.agent_connection_idle_timeout:
-                                log_msg = _("Closing unused connection to '{daemon}'.", log=True)[1]
-                                log_msg = log_msg.format(daemon=daemon)
-                                self.logger.info(log_msg)
-                                self.close_daemon_conn(realm, site, daemon, login_pid)
+                                self.close_idle_conn(realm, site, daemon, login_pid)
                             elif keepalive_age > config.agent_keepalive_interval:
                                 # Make sure connection is up.
                                 try:
@@ -3005,7 +3083,8 @@ class OTPmeAgent(UnixDaemon):
                         if len(self.login_sessions) == 0:
                             log_msg = _("No more login sessions. Terminating on IDLE timeout...", log=True)[1]
                             self.logger.info(log_msg)
-                            os._exit(0)
+                            # As on SIGTERM, see terminate().
+                            self.terminate()
             else:
                 idle_start = None
                 idle_timer = 0

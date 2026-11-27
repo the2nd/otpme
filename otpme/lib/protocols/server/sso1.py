@@ -148,6 +148,7 @@ MAINTENANCE_COMMANDS = (
     "enable_totp_token",
     "disable_totp_token",
     "change_totp_pin",
+    "change_tiqr_pin",
     "promote_token",
     "set_admin_access_state",
     "set_recovery_mail",
@@ -376,6 +377,85 @@ class OTPmeSsoP1(OTPmeServer1):
         with another simply disappears from its card. """
         portal_site = self._portal_site(command_args)
         return f"{token_type}-{config.realm}-{portal_site}-"
+
+    def _deploy_check_pin(self, deploy_token, token_data, callback):
+        """ The PIN the user chose for a token of a deploy or a recovery
+        (deploy_verify(), recovery_deploy_verify()), checked before the
+        token is.
+
+        A TOTP token needs one: the portal no longer hands one out. A
+        tiqr token only where tiqr_require_pin wants it, else it may be
+        set later in the settings. The PIN policies are asked here, so a
+        PIN they refuse spends no code of the app.
+
+        Returns (pin, error): pin None where there is none to set. """
+        pin = str(token_data.get('pin') or "").strip()
+        if deploy_token.token_type == "tiqr":
+            if not pin:
+                if deploy_token.pin_required():
+                    return None, "PIN required."
+                return None, None
+        elif deploy_token.pass_type == "otp":
+            if not pin:
+                return None, "PIN required."
+        else:
+            return None, None
+        if not pin.isdigit():
+            return None, "PIN must be numerical."
+        try:
+            pin_ok = deploy_token.check_pin(pin, callback=callback)
+        except Exception as e:
+            return None, str(e) or "PIN refused by policy."
+        if not pin_ok:
+            return None, "PIN refused by policy."
+        return pin, None
+
+    def _deploy_set_pin(self, deploy_token, pin, callback):
+        """ Give the token of a deploy the PIN of _deploy_check_pin(),
+        once the token itself is verified. The way the settings change
+        it (change_pin()): a tiqr token keeps the hash only, a TOTP token
+        gets its pin_len. Returns an error or None. """
+        if pin is None:
+            return None
+        try:
+            deploy_token.change_pin(pin=pin,
+                                    run_policies=False,
+                                    verify_acls=False,
+                                    callback=callback)
+            deploy_token._write(callback=callback)
+        except Exception as e:
+            log_msg = _("Deploy: failed to set the PIN of token '{token}': {e}", log=True)[1]
+            log_msg = log_msg.format(token=deploy_token.rel_path, e=e)
+            self.logger.warning(log_msg)
+            return "Failed to set the PIN."
+        return None
+
+    def _tiqr_pin_required_for(self, user):
+        """ Does a tiqr login of <user> need the PIN of the token
+        (tiqr_require_pin)? Before the token exists: the enrollment
+        creates it. """
+        try:
+            return bool(user.get_config_parameter("tiqr_require_pin"))
+        except Exception:
+            return False
+
+    def _deploy_spend_first_otp(self, user, token_name, pin, otp):
+        """ The code that proved the app works is not good for a login,
+        now with the PIN the user chose -- as totp_enroll_verify() does.
+        On the token after the move: it took over the UUID of the one it
+        replaced. """
+        if not otp or pin is None:
+            return
+        token = user.token(token_name)
+        if token is None:
+            return
+        try:
+            token.add_used_otp(otp=f"{pin}{otp}")
+            token.add_used_otp(otp=otp)
+        except Exception as e:
+            log_msg = _("Deploy: failed to mark the first code used: {token}: {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
 
     def _deploy_token_name(self, command_args):
         """ The staging token name of the portal running this deploy.
@@ -858,6 +938,9 @@ class OTPmeSsoP1(OTPmeServer1):
                         'deploy_login_token_name'   : login_token_name,
                         'enroll_url'                : enroll_url,
                         'qrcode_img'                : qrcode_img,
+                        # The page asks for the PIN with the phone where
+                        # a login needs one, see _deploy_check_pin().
+                        'pin_required'              : self._tiqr_pin_required_for(user),
                     }
             log_msg = _("SSO deploy started for user '{user_name}', token type 'tiqr'.", log=True)[1]
             log_msg = log_msg.format(user_name=user.name)
@@ -930,8 +1013,10 @@ class OTPmeSsoP1(OTPmeServer1):
             self.logger.warning(log_msg)
             response = {'message':'DEPLOY_FAILED', 'status':False}
             return self.build_response(status, response)
+        # No PIN: the user chooses it with the first code, see
+        # _deploy_check_pin(). The one add_token() made stays inside,
+        # only for checking that code.
         response['secret'] = secret
-        response['pin'] = deploy_token.pin
         response['qrcode_img'] = qrcode_data_uri
         log_msg = _("SSO deploy started for user '{user_name}', token type '{token_type}'.", log=True)[1]
         log_msg = log_msg.format(user_name=user.name, token_type=token_type)
@@ -1055,6 +1140,20 @@ class OTPmeSsoP1(OTPmeServer1):
             response['sso_terms'] = pending
         return self.build_response(True, response)
 
+    def _deploy_refused(self, user, message, waiting=False):
+        """ Refuse a deploy_verify() and say why in the log. The page
+        polls it for a tiqr phone and swallows the answer, so the log is
+        the only place that shows why a deploy does not finish.
+        <waiting>: the phone is not done yet, which polling hits every
+        two seconds -- debug only. """
+        log_msg = _("SSO deploy verify refused for user '{user_name}': {reason}", log=True)[1]
+        log_msg = log_msg.format(user_name=user.name, reason=message)
+        if waiting:
+            self.logger.debug(log_msg)
+        else:
+            self.logger.info(log_msg)
+        return self.build_response(False, {'message':message, 'status':False})
+
     def deploy_verify(self, username, sso_jwt, command_args):
         try:
             token_data = command_args['token_data']
@@ -1085,17 +1184,18 @@ class OTPmeSsoP1(OTPmeServer1):
         # they know from the just-completed deploy_begin flow.
         if config.auth_token is None \
         or login_token_name != config.auth_token.name:
-            response = {'message':'LOGIN_TOKEN_MISMATCH', 'status':False}
-            return self.build_response(False, response)
+            return self._deploy_refused(user, 'LOGIN_TOKEN_MISMATCH')
         if self._redeploy_refused(user):
+            log_msg = _("SSO deploy verify refused for user '{user_name}': {reason}", log=True)[1]
+            log_msg = log_msg.format(user_name=user.name, reason="redeploy refused")
+            self.logger.info(log_msg)
             return self._redeploy_refused_response()
         # Asked again here, not only at deploy_begin: this is the step
         # that writes the token, and it puts the acceptance into the
         # args for _record_sso_terms() -- here or on the home site.
         refused = self._check_sso_terms(user, command_args)
         if refused is not None:
-            return self.build_response(False,
-                            {'message': refused, 'status': False})
+            return self._deploy_refused(user, refused)
         # Check for command redirection.
         if user.site != config.site:
             return self.ssod_redirect_command(command="deploy_verify",
@@ -1150,25 +1250,40 @@ class OTPmeSsoP1(OTPmeServer1):
         deploy_name = self._deploy_token_name(command_args)
         deploy_token = user.token(deploy_name)
         if not deploy_token:
-            response = {'message':'UNKNOWN_TOKEN', 'status':False}
-            return self.build_response(False, response)
+            # A tiqr token is created by the enrollment, once the phone
+            # is done: with a PIN the page asks by a button, not by
+            # polling, and the user reads this.
+            if token_type_hint == "tiqr":
+                return self._deploy_refused(user, 'Phone not enrolled yet.',
+                                            waiting=True)
+            # Also what the polling of a tiqr deploy hits until the
+            # phone is done: it sends no type.
+            return self._deploy_refused(user, 'UNKNOWN_TOKEN', waiting=True)
+        callback = self.get_callback()
+        callback.raise_exception = True
+        # The PIN the user chose, asked before the token is checked.
+        new_pin, pin_error = self._deploy_check_pin(deploy_token,
+                                                    token_data,
+                                                    callback)
+        if pin_error is not None:
+            return self._deploy_refused(user, pin_error)
+        otp = None
         if deploy_token.token_type == "fido2":
             if not deploy_token.credential_data:
-                response = {'message':'Security key not registered yet.', 'status':False}
-                return self.build_response(False, response)
+                return self._deploy_refused(user,
+                                    'Security key not registered yet.')
         elif deploy_token.token_type == "tiqr":
             # The token existing at all already means the phone
             # answered -- the enrollment creates it only on success.
             # has_auth_data() is the same check the fido2 branch above
             # makes on credential_data.
             if not deploy_token.has_auth_data():
-                response = {'message':'Phone not enrolled yet.', 'status':False}
-                return self.build_response(False, response)
+                return self._deploy_refused(user, 'Phone not enrolled yet.',
+                                            waiting=True)
         else:
             otp = str(token_data.get('otp', ''))
             if not otp:
-                response = {'message':'OTP required.', 'status':False}
-                return self.build_response(False, response)
+                return self._deploy_refused(user, 'OTP required.')
             try:
                 pin = deploy_token.pin or ""
                 verify_result = deploy_token.verify_otp(otp=f"{pin}{otp}")
@@ -1179,8 +1294,11 @@ class OTPmeSsoP1(OTPmeServer1):
                 response = {'message':'OTP verification failed.', 'status':False}
                 return self.build_response(False, response)
             if not verify_result:
-                response = {'message':'Invalid OTP. Please try again.', 'status':False}
-                return self.build_response(False, response)
+                return self._deploy_refused(user,
+                                    'Invalid OTP. Please try again.')
+        pin_error = self._deploy_set_pin(deploy_token, new_pin, callback)
+        if pin_error is not None:
+            return self._deploy_refused(user, pin_error)
         # Credential verified - move sso-deploy token to replace the login token.
         target_path = f"{user.name}/{login_token_name}"
         callback = self.get_callback()
@@ -1202,6 +1320,7 @@ class OTPmeSsoP1(OTPmeServer1):
             self.logger.critical(log_msg)
             response = {'message':'Token deployment failed.', 'status':False}
             return self.build_response(False, response)
+        self._deploy_spend_first_otp(user, login_token_name, new_pin, otp)
         self._record_sso_terms(user, command_args)
         response = {'message':'Token deployment successful.', 'status':True}
         return self.build_response(True, response)
@@ -3717,6 +3836,10 @@ class OTPmeSsoP1(OTPmeServer1):
                         # are holding need not be the one that carries
                         # the SSO role.
                         'is_current'    : _is_current_token(token),
+                        # The PIN asked after the phone answered: set or
+                        # not, and whether a login needs one.
+                        'has_pin'       : token.has_pin(),
+                        'pin_required'  : token.pin_required(),
                     })
         # What holds the SSO role right now, even when it is not a phone
         # and therefore not in the list above. Promoting a phone renames
@@ -3827,6 +3950,95 @@ class OTPmeSsoP1(OTPmeServer1):
         emit_audit("Crypto", "tiqr_token_deleted",
                         user=user.name,
                         token=token_name)
+        return self.build_response(True, {'status':True})
+
+    def change_tiqr_pin(self, username, sso_jwt, command_args):
+        """ Set the PIN of one of the user's own tiqr tokens: the one a
+        login asks after the phone answered.
+
+        Right after an enrollment, and later to change it. No current
+        PIN asked, as for change_totp_pin: the step-up
+        (deploy_tiqr_token_reauth) is the proof, and it lets a user who
+        forgot the PIN set a new one. Kept as hash only, the phone keeps
+        working. """
+        try:
+            token_name = command_args['token_name']
+            new_pin = command_args['new_pin']
+        except Exception:
+            return self.build_response(False, "SSOD_INCOMPLETE_COMMAND")
+        try:
+            user = self.verify_sso_jwt(username, sso_jwt)
+        except Exception as e:
+            log_msg = _("SSO JWT verification failed: {e}", log=True)[1]
+            log_msg = log_msg.format(e=e)
+            self.logger.warning(log_msg)
+            return self.build_response(False,
+                            {'message':'JWT_INVALID', 'status':False})
+        step_up = self._step_up_required(user, "deploy_tiqr_token_reauth",
+                                        command_args)
+        if step_up is not None:
+            return step_up
+        if self._tiqr_refused_from_peer_site("change_tiqr_pin", user,
+                                            command_args):
+            return self.build_response(False,
+                    {'message':'tiqr is not enabled.', 'status':False})
+        if user.site != config.site:
+            # Decided here: the new PIN comes through us.
+            if not self._resolve_tiqr_allowed(user):
+                self._log_tiqr_denied("change_tiqr_pin",
+                                    "originator: "
+                                    f"{self._tiqr_denied_reason(user)}",
+                                    user)
+                return self.build_response(False,
+                        {'message':'tiqr is not enabled.', 'status':False})
+            forward_args = dict(command_args)
+            forward_args['_step_up_verified'] = True
+            forward_args['_tiqr_allowed'] = True
+            return self.ssod_redirect_command(command="change_tiqr_pin",
+                                            user=user,
+                                            command_args=forward_args,
+                                            mgmt=True)
+        if not self._resolve_tiqr_allowed(user):
+            return self.build_response(False,
+                    {'message':'tiqr is not enabled.', 'status':False})
+        sso_token_name = self._sso_token_name(command_args)
+        token = self._get_user_tiqr_token(user, token_name, sso_token_name,
+                                        command_args)
+        if token is None:
+            return self.build_response(False,
+                            {'message':'UNKNOWN_TOKEN', 'status':False})
+        new_pin = str(new_pin)
+        if not new_pin.isdigit():
+            return self.build_response(False,
+                    {'message':'PIN must be numerical.', 'status':False})
+        client_ip = command_args.get('client_ip')
+        callback = self.get_callback()
+        callback.raise_exception = True
+        try:
+            # check_pin() inside applies the PIN policies, the token
+            # keeps the hash only (TiqrToken.change_pin()).
+            token.change_pin(pin=new_pin,
+                            run_policies=False,
+                            verify_acls=False,
+                            callback=callback)
+            token._write(callback=callback)
+        except Exception as e:
+            log_msg = _("tiqr: PIN change failed for token '{token}': {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
+            emit_audit("Auth", "pin_change_failed",
+                            level='warning',
+                            user=user.name,
+                            token=token.rel_path,
+                            reason='policy_or_write_error',
+                            error=str(e),
+                            ip=client_ip)
+            return self.build_response(False,
+                            {'message':str(e), 'status':False})
+        emit_audit("Auth", "pin_changed",
+                        user=user.name,
+                        token=token.rel_path,
+                        ip=client_ip)
         return self.build_response(True, {'status':True})
 
     def _set_tiqr_token_enabled(self, username, sso_jwt, command_args,
@@ -4108,10 +4320,11 @@ class OTPmeSsoP1(OTPmeServer1):
     def totp_enroll_begin(self, username, sso_jwt, command_args):
         """ Start adding an authenticator app. Creates no token.
 
-        Rolls the secret and the PIN and keeps both in
-        totp_enroll_states. totp_enroll_verify() creates the token only
-        once the app has shown with a first code that it got the secret
-        right, so a scan that went wrong leaves nothing behind. """
+        Rolls the secret and keeps it in totp_enroll_states. The PIN is
+        the user's own, it comes with the first code.
+        totp_enroll_verify() creates the token only once the app has
+        shown with a first code that it got the secret right, so a scan
+        that went wrong leaves nothing behind. """
         try:
             device_name = command_args['device_name']
         except Exception:
@@ -4166,11 +4379,13 @@ class OTPmeSsoP1(OTPmeServer1):
         refused = self._card_token_limit_reached(user, "totp", command_args)
         if refused is not None:
             return refused
-        # What TotpToken._add() would roll, from the same parameters.
+        # What TotpToken._add() would roll, from the same parameters. The
+        # PIN is the user's own: it comes with the first code
+        # (totp_enroll_verify()). A PIN handed out here was shown once,
+        # and noted down next to the device.
         secret_len = user.get_config_parameter("totp_secret_len")
-        pin_len = user.get_config_parameter("totp_default_pin_len")
         secret = stuff.gen_secret(secret_len, "base32")
-        pin = stuff.gen_pin(pin_len)
+        pin = None
         # The URI TotpToken.gen_qrcode() builds, for a token that does
         # not exist yet.
         user_string = f"{user.name}/{token_name}@{config.realm}"
@@ -4200,7 +4415,6 @@ class OTPmeSsoP1(OTPmeServer1):
                     'token_name'    : token_name,
                     'device_name'   : device_name,
                     'secret'        : secret,
-                    'pin'           : pin,
                     'qrcode_img'    : qrcode_img,
                 })
 
@@ -4208,14 +4422,24 @@ class OTPmeSsoP1(OTPmeServer1):
         """ Check the first code of an enrollment and create the token.
 
         A wrong code hands back a new state id to try again with, up to
-        TOTP_ENROLL_MAX_ATTEMPTS. The token gets the secret and PIN the
-        app was set up with, and the reach of the token the user signed
-        in with. """
+        TOTP_ENROLL_MAX_ATTEMPTS. The token gets the secret the app was
+        set up with, the PIN the user chose (<pin>), and the reach of
+        the token the user signed in with. """
         try:
             state_id = command_args['state_id']
             otp = command_args['otp']
+            pin = command_args['pin']
         except Exception:
             return self.build_response(False, "SSOD_INCOMPLETE_COMMAND")
+        # Asked before the enrollment is used up: a PIN that is no PIN
+        # may simply be typed again.
+        pin = str(pin or "").strip()
+        if not pin:
+            return self.build_response(False,
+                    {'message':'PIN required.', 'status':False})
+        if not pin.isdigit():
+            return self.build_response(False,
+                    {'message':'PIN must be numerical.', 'status':False})
         try:
             user = self.verify_sso_jwt(username, sso_jwt)
         except Exception as e:
@@ -4278,7 +4502,6 @@ class OTPmeSsoP1(OTPmeServer1):
         token_name = state_data['token_name']
         device_name = state_data.get('device_name') or token_name
         secret = state_data['secret']
-        pin = state_data['pin']
         otp = str(otp).strip()
         try:
             verified = otp.isdigit() and TOTP(secret).verify(otp)
@@ -4292,7 +4515,7 @@ class OTPmeSsoP1(OTPmeServer1):
                         {'message':'Too many invalid codes. Please start again.',
                         'status':False})
             new_state_id = self._totp_enroll_state(user, token_name,
-                                                device_name, secret, pin,
+                                                device_name, secret, None,
                                                 attempts=attempts,
                                                 expiry=int(remaining))
             return self.build_response(True, {
@@ -4331,8 +4554,34 @@ class OTPmeSsoP1(OTPmeServer1):
         if token is None:
             return self.build_response(False,
                     {'message':'Failed to create token.', 'status':False})
-        # The secret and PIN the app was set up with, not the ones
-        # add_token() just rolled.
+        # The PIN policies, as for every PIN change (Token.check_pin()). A
+        # PIN they refuse leaves no token behind: the enrollment starts
+        # again with another one.
+        try:
+            pin_ok = token.check_pin(pin, callback=callback)
+        except Exception as e:
+            pin_ok = False
+            pin_error = str(e)
+        else:
+            pin_error = None
+        if not pin_ok:
+            try:
+                user.del_token(token_name=token_name,
+                                force=True,
+                                verify_acls=False,
+                                run_policies=False,
+                                add_to_trash=False,
+                                callback=callback)
+                user._write(callback=callback)
+            except Exception as e:
+                log_msg = _("TOTP: failed to remove token with refused PIN '{token}': {e}", log=True)[1]
+                log_msg = log_msg.format(token=token_name, e=e)
+                self.logger.warning(log_msg)
+            return self.build_response(False,
+                    {'message': pin_error or 'PIN refused by policy.',
+                    'status':False})
+        # The secret the app was set up with, not the one add_token()
+        # just rolled, and the PIN the user chose.
         token.secret = secret
         token.pin = pin
         token.pin_len = len(pin)
@@ -6370,6 +6619,8 @@ class OTPmeSsoP1(OTPmeServer1):
                         'deploy_login_token_name'   : sso_token_name,
                         'enroll_url'                : enroll_url,
                         'qrcode_img'                : qrcode_img,
+                        # See deploy_begin().
+                        'pin_required'              : self._tiqr_pin_required_for(user),
                         'status'                    : True,
                     }
             log_msg = _("Recovery deploy started for user '{u}' (type 'tiqr').", log=True)[1]
@@ -6412,7 +6663,8 @@ class OTPmeSsoP1(OTPmeServer1):
                                         callback=callback)
             deploy_token._write(callback=callback)
             return self.build_response(True, response)
-        # TOTP: return the shared secret + PIN + QR image.
+        # TOTP: return the shared secret + QR image. No PIN, see
+        # deploy_begin().
         if device_name:
             deploy_token.change_device_name(device_name,
                                         force=True,
@@ -6437,7 +6689,6 @@ class OTPmeSsoP1(OTPmeServer1):
             self.logger.warning(log_msg)
             return self._recovery_invalid()
         response['secret'] = secret
-        response['pin'] = deploy_token.pin
         response['qrcode_img'] = qrcode_data_uri
         log_msg = _("Recovery deploy started for user '{u}' (type '{t}').", log=True)[1]
         log_msg = log_msg.format(u=user.name, t=token_type)
@@ -6660,6 +6911,16 @@ class OTPmeSsoP1(OTPmeServer1):
             if sso_token is None:
                 if not self._recovery_type_allowed(user, deploy_token.token_type):
                     return self._recovery_invalid()
+            # The PIN the user chose. A real message, as for a phone not
+            # enrolled yet below: the recovery token is verified, and a
+            # PIN is something the user typed and can fix.
+            new_pin, pin_error = self._deploy_check_pin(deploy_token,
+                                                        token_data,
+                                                        callback)
+            if pin_error is not None:
+                return self.build_response(False,
+                                {'message': pin_error, 'status': False})
+            otp = None
             if deploy_token.token_type == "fido2":
                 if not deploy_token.credential_data:
                     return self._recovery_invalid()
@@ -6693,6 +6954,10 @@ class OTPmeSsoP1(OTPmeServer1):
                     return self._recovery_invalid()
                 if not verify_result:
                     return self._recovery_invalid()
+            pin_error = self._deploy_set_pin(deploy_token, new_pin, callback)
+            if pin_error is not None:
+                return self.build_response(False,
+                                {'message': pin_error, 'status': False})
             # replace=True also when there is no token to replace:
             # move() asks only about one that exists.
             target_path = f"{user.name}/{sso_token_name}"
@@ -6712,6 +6977,7 @@ class OTPmeSsoP1(OTPmeServer1):
                 log_msg = log_msg.format(u=user.name, e=e)
                 self.logger.critical(log_msg)
                 return self._recovery_invalid()
+            self._deploy_spend_first_otp(user, sso_token_name, new_pin, otp)
         # Single-shot: clear the recovery slot so the link stops
         # working immediately.
         try:
@@ -8734,7 +9000,7 @@ class OTPmeSsoP1(OTPmeServer1):
     # the RP presents. No sso_jwt involved.
     # ------------------------------------------------------------------
 
-    def _compute_oidc_amr(self, auth_token):
+    def _compute_oidc_amr(self, auth_token, extra_amr=None):
         """ Read the amr values declared on the token's class.
         Returns a fresh list (defensive copy). Empty list if the
         token disappeared or doesn't declare amr values.
@@ -8760,7 +9026,14 @@ class OTPmeSsoP1(OTPmeServer1):
         values = getattr(auth_token, 'oidc_amr_values', None)
         if not values:
             return []
-        return list(values)
+        amr = list(values)
+        # What the login proved beyond its token (Session.extra_amr),
+        # e.g. "pin" and "mfa" for a tiqr login whose PIN the node
+        # checked.
+        for x in extra_amr or []:
+            if x not in amr:
+                amr.append(x)
+        return amr
 
     def _compute_oidc_acr(self, amr, scheme):
         """ Map an amr list to an acr string per scheme. Implementation
@@ -9192,7 +9465,8 @@ class OTPmeSsoP1(OTPmeServer1):
         if getattr(oidc_session, 'auth_token', None):
             auth_token = backend.get_object(object_type="token",
                                             uuid=oidc_session.auth_token)
-        amr = self._compute_oidc_amr(auth_token)
+        amr = self._compute_oidc_amr(auth_token,
+                    extra_amr=getattr(oidc_session, 'extra_amr', None))
         if amr:
             claims["amr"] = amr
         scheme = self._resolve_acr_scheme(client)
@@ -11210,6 +11484,7 @@ class OTPmeSsoP1(OTPmeServer1):
                             "enable_totp_token",
                             "disable_totp_token",
                             "change_totp_pin",
+                            "change_tiqr_pin",
                             "promote_token",
                             "list_device_tokens",
                             "add_device_token",
@@ -11672,6 +11947,11 @@ class OTPmeSsoP1(OTPmeServer1):
             log_msg = _("Processing command change_totp_pin.", log=True)[1]
             self.logger.info(log_msg)
             return self.change_totp_pin(username, sso_jwt, command_args)
+
+        if command == "change_tiqr_pin":
+            log_msg = _("Processing command change_tiqr_pin.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.change_tiqr_pin(username, sso_jwt, command_args)
 
         if command == "promote_token":
             log_msg = _("Processing command promote_token.", log=True)[1]

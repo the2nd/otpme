@@ -197,11 +197,20 @@ commands = {
                     },
                 },
             },
+    'list_auto_remove'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'list_auto_remove',
+                    'job_type'          : 'thread',
+                    },
+                },
+            },
     'add_host'   : {
             'default'    : {
                 'exists'    : {
                     'method'            : 'add_host',
                     'args'              : ['host_name'],
+                    'oargs'             : ['auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -220,6 +229,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_device',
                     'args'              : ['device_name'],
+                    'oargs'             : ['auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -2043,7 +2053,8 @@ class OTPmePassword(OTPmeObject):
         comes from the client, see add_entry().
         """
         # Run parent class stuff e.g. verify ACLs.
-        result = self._prepare_add(callback=callback, **kwargs)
+        result = self._prepare_add(verify_acls=verify_acls,
+                                    callback=callback, **kwargs)
         if result is False:
             return callback.error()
         # Add object using parent class.

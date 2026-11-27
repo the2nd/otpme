@@ -25,6 +25,7 @@
      data-url-del-totp="{{ url_for('del_totp_token', _external=True, _scheme='https') }}"
      data-url-toggle-totp="{{ url_for('toggle_totp_token', _external=True, _scheme='https') }}"
      data-url-change-totp-pin="{{ url_for('change_totp_pin', _external=True, _scheme='https') }}"
+     data-url-change-tiqr-pin="{{ url_for('change_tiqr_pin', _external=True, _scheme='https') }}"
      data-url-promote-token="{{ url_for('promote_token', _external=True, _scheme='https') }}"
      data-url-list-fido2="{{ url_for('list_fido2_tokens', _external=True, _scheme='https') }}"
      data-url-fido2-add-begin="{{ url_for('fido2_add_begin', _external=True, _scheme='https') }}"
@@ -117,6 +118,12 @@
      data-label-change-pin-btn="{{ gettext('Change PIN') }}"
      data-label-max-card-tokens="{{ gettext('You have the maximum number of tokens of this type ({max}).') }}"
      data-label-totp-pin-title="{{ gettext('New PIN for \"{name}\". The app keeps working, sign in with the new PIN followed by its code.')|forceescape }}"
+     data-label-tiqr-pin-title="{{ gettext('PIN for \"{name}\". A login asks for it after the phone answered.')|forceescape }}"
+     data-label-tiqr-pin-required-title="{{ gettext('\"{name}\" needs a PIN before it can be used to sign in. A login asks for it after the phone answered.')|forceescape }}"
+     data-label-set-pin-btn="{{ gettext('Set PIN') }}"
+     data-label-tiqr-has-pin="{{ gettext('PIN set') }}"
+     data-label-tiqr-no-pin="{{ gettext('No PIN') }}"
+     data-label-tiqr-no-pin-required="{{ gettext('No PIN, required') }}"
      data-label-sso-token="{{ gettext('Default token') }}"
      data-label-make-sso-token="{{ gettext('Make default token') }}"
      data-label-confirm-promote-tiqr="{{ gettext('Make \"{name}\" your default token? Your current one keeps working under a new name.')|forceescape }}"
@@ -372,6 +379,25 @@
                 <button type="button" id="tiqrCancelBtn" class="btn btn-secondary">{{ gettext("Cancel") }}</button>
             </div>
         </div>
+        <!-- The PIN a login asks after the phone answered. Opened by a
+             phone's "Set PIN" / "Change PIN" button, and right after an
+             enrollment where tiqr_require_pin wants one, after a reauth
+             if deploy_tiqr_token_reauth wants one. -->
+        <div class="is-hidden" id="tiqrPinBox">
+            <p class="settings-desc" id="tiqrPinTitle"></p>
+            <div class="settings-form">
+                <label for="tiqrNewPin">{{ gettext("New PIN") }}</label>
+                <input type="password" id="tiqrNewPin" autocomplete="new-password" inputmode="numeric">
+                <label for="tiqrConfirmPin">{{ gettext("Confirm New PIN") }}</label>
+                <input type="password" id="tiqrConfirmPin" autocomplete="new-password" inputmode="numeric">
+                <div class="login-buttons">
+                    <button type="button" id="saveTiqrPinBtn" class="btn btn-primary">{{ gettext("Set PIN") }}</button>
+                    <button type="button" id="tiqrPinCancelBtn" class="btn btn-secondary">{{ gettext("Cancel") }}</button>
+                </div>
+                <div class="status-msg" id="tiqrPinStatus"></div>
+                <div class="error-msg" id="tiqrPinError"></div>
+            </div>
+        </div>
         <h4>{{ gettext("Enrolled Phones") }}</h4>
         <ul id="tiqrList" class="device-token-list"></ul>
     </div>
@@ -402,9 +428,14 @@
                 <img id="totpQrcodeImg" alt="{{ gettext('TOTP code') }}">
             </div>
             <div><strong>{{ gettext("Secret:") }}</strong> <code id="totpSecret"></code></div>
-            <div><strong>{{ gettext("PIN:") }}</strong> <code id="totpPin"></code></div>
-            <p class="hint">{{ gettext("Remember the PIN: you sign in with the PIN followed by the code from the app. Both are shown only once.") }}</p>
             <div class="settings-form">
+                <!-- The PIN is the user's own: you sign in with it
+                     followed by the code from the app. -->
+                <label for="totpEnrollPin">{{ gettext("Choose a PIN") }}</label>
+                <input type="password" id="totpEnrollPin" autocomplete="new-password" inputmode="numeric">
+                <label for="totpEnrollPinConfirm">{{ gettext("Confirm PIN") }}</label>
+                <input type="password" id="totpEnrollPinConfirm" autocomplete="new-password" inputmode="numeric">
+                <p class="hint">{{ gettext("You sign in with this PIN followed by the code from the app.") }}</p>
                 <label for="totpCode">{{ gettext("Code from the app") }}</label>
                 <input type="text" id="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10">
                 <div class="login-buttons">

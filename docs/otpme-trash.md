@@ -50,12 +50,15 @@ Write the configuration of one object of the entry to stdout, by the OID
 **show** lists. Only an admin may.
 
 **del *trash_id***  
-Remove the entry for good.
+Remove the entry for good. It names the objects of the entry and asks
+first; **-f** does not ask.
 
 **empty**  
 Remove every entry for good. Anyone else than an admin removes only
 their own, and only where **allow_non_admin_trash_empty** allows it
-(default: true).
+(default: true). It says how many entries that are, for an admin those
+of every user, and asks first; **-f** does not ask. A
+**confirmation_policy** of **force** on the token does not ask either.
 
 # OPTIONS
 

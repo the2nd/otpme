@@ -28,6 +28,7 @@ modules = [
         'otpme.lib.classes.scope',
         'otpme.lib.classes.vlan',
         'otpme.lib.classes.aclgroup',
+        'otpme.lib.classes.swbundle',
         'otpme.lib.classes.otpme_password',
         ]
 

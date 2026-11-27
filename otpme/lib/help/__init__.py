@@ -558,6 +558,18 @@ def _get_main_opts(clear_cache=False, mod_name=None):
             raise OTPmeException(msg)
 
     verbose_re = re.compile('^-[v]*$')
+
+    def pop_value(option):
+        """ Take <option> and the value after it off the command line.
+        Without a value (e.g. otpme-mount -l) this read past the end of
+        sys.argv and ended in an IndexError traceback. """
+        sys.argv.pop(0)
+        if not sys.argv:
+            msg = _("Option needs a value: {option}")
+            msg = msg.format(option=option)
+            raise OTPmeException(msg)
+        return str(sys.argv.pop(0))
+
     # set variable depending on command line arguments
     for x in list(sys.argv):
         if len(sys.argv) == 0:
@@ -594,30 +606,20 @@ def _get_main_opts(clear_cache=False, mod_name=None):
             main_opts['login_use_dns'] = True
             sys.argv.pop(0)
         elif sys.argv[0] == "--impersonate-token":
-            sys.argv.pop(0)
-            impersonate_token = str(sys.argv[0])
-            sys.argv.pop(0)
-            main_opts['impersonate_token'] = impersonate_token
+            main_opts['impersonate_token'] = pop_value("--impersonate-token")
         elif sys.argv[0] == "--api":
             main_opts['use_api'] = True
             sys.argv.pop(0)
         elif sys.argv[0] == "--auth-token":
-            sys.argv.pop(0)
-            api_auth_token = str(sys.argv[0])
-            sys.argv.pop(0)
-            main_opts['api_auth_token'] = api_auth_token
+            main_opts['api_auth_token'] = pop_value("--auth-token")
         elif sys.argv[0] == "--use-ssh-agent":
-            sys.argv.pop(0)
-            a = sys.argv[0]
-            sys.argv.pop(0)
+            a = pop_value("--use-ssh-agent")
             if a == "y":
                 main_opts['use_ssh_agent'] = True
             elif a == "n":
                 main_opts['use_ssh_agent'] = False
         elif sys.argv[0] == "--use-smartcard":
-            sys.argv.pop(0)
-            a = sys.argv[0]
-            sys.argv.pop(0)
+            a = pop_value("--use-smartcard")
             if a == "y":
                 main_opts['use_smartcard'] = True
             elif a == "n":
@@ -638,20 +640,13 @@ def _get_main_opts(clear_cache=False, mod_name=None):
             main_opts['use_pager'] = False
             sys.argv.pop(0)
         elif sys.argv[0] == "--changelog":
-            sys.argv.pop(0)
-            main_opts['changelog'] = str(sys.argv[0])
-            sys.argv.pop(0)
+            main_opts['changelog'] = pop_value("--changelog")
         elif sys.argv[0] == "-l":
+            main_opts['force_logfile'] = pop_value("-l")
             main_opts['file_logging'] = True
-            sys.argv.pop(0)
-            main_opts['force_logfile'] = str(sys.argv[0])
-            sys.argv.pop(0)
         elif sys.argv[0] == "-u":
             if config.command != "mount":
-                sys.argv.pop(0)
-                username = sys.argv[0]
-                sys.argv.pop(0)
-                main_opts['login_user'] = username
+                main_opts['login_user'] = pop_value("-u")
         elif sys.argv[0] == "-t":
             sys.argv.pop(0)
             try:
@@ -710,13 +705,10 @@ def _get_main_opts(clear_cache=False, mod_name=None):
             main_opts['debug_users'] = debug_users
             sys.argv.pop(0)
         elif sys.argv[0] == "--debug-profile-sort":
-            sys.argv.pop(0)
-            main_opts['debug_profile_sort'] = str(sys.argv[0])
-            sys.argv.pop(0)
+            main_opts['debug_profile_sort'] = pop_value("--debug-profile-sort")
         elif sys.argv[0] == "--debug-profile-print-callers":
-            sys.argv.pop(0)
-            main_opts['debug_profile_callers'] = sys.argv[0].split(",")
-            sys.argv.pop(0)
+            callers = pop_value("--debug-profile-print-callers")
+            main_opts['debug_profile_callers'] = callers.split(",")
         elif sys.argv[0] == "--debug-func-start":
             sys.argv.pop(0)
             try:
@@ -757,9 +749,12 @@ def _get_main_opts(clear_cache=False, mod_name=None):
                 msg = ("--lock-wait-timeout requires an int")
                 raise OTPmeException(msg) from None
         elif sys.argv[0] == "--job-timeout":
-            sys.argv.pop(0)
-            main_opts['job_timeout'] = int(sys.argv[0])
-            sys.argv.pop(0)
+            job_timeout = pop_value("--job-timeout")
+            try:
+                main_opts['job_timeout'] = int(job_timeout)
+            except ValueError:
+                msg = ("--job-timeout requires an int")
+                raise OTPmeException(msg) from None
         elif sys.argv[0] == "--disable-locking":
             sys.argv.pop(0)
             main_opts['locking_enabled'] = False
@@ -767,16 +762,10 @@ def _get_main_opts(clear_cache=False, mod_name=None):
             sys.argv.pop(0)
             main_opts['typing_enabled'] = True
         elif sys.argv[0] == "-r":
-            sys.argv.pop(0)
-            main_opts['connect_realm'] = str(sys.argv[0])
-            sys.argv.pop(0)
+            main_opts['connect_realm'] = pop_value("-r")
         elif sys.argv[0] == "-s":
-            sys.argv.pop(0)
-            main_opts['connect_site'] = str(sys.argv[0])
-            sys.argv.pop(0)
+            main_opts['connect_site'] = pop_value("-s")
         elif sys.argv[0] == "-c":
-            sys.argv.pop(0)
-            main_opts['config_file'] = str(sys.argv[0])
-            sys.argv.pop(0)
+            main_opts['config_file'] = pop_value("-c")
 
     return main_opts

@@ -131,8 +131,19 @@ default_acls = []
 recursive_default_acls = []
 
 # Enrollment runs through the browser and the phone, like passkeys, so
-# there is no CLI deploy or test command.
-commands = {}
+# there is no CLI deploy or test command. The PIN asked after the phone
+# answered can be set here as well, e.g. by an admin.
+commands = {
+    'pin'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_pin',
+                    'oargs'             : ['auto_pin', 'pin'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
+    }
 
 def get_acls(split=False, **kwargs):
     """ Get all supported object ACLs """
@@ -259,6 +270,14 @@ def register_config_parameters():
                                     ctype=int,
                                     default_value=DEFAULT_ENROLLMENT_EXPIRY,
                                     object_types=['site', 'unit', 'user'])
+    # A tiqr login needs the PIN of the token, asked after the phone
+    # answered and checked by the node: the only second factor the
+    # server sees (the app's own PIN never reaches it). Without it, a
+    # token that has a PIN is still asked for it, one without is not.
+    config.register_config_parameter(name="tiqr_require_pin",
+                                    ctype=bool,
+                                    default_value=False,
+                                    object_types=['site', 'unit', 'user'])
     # There is deliberately no per-challenge attempt counter here.
     # Counting wrong responses means writing state that every node can
     # see, keyed by a session key anyone can mint at /login/tiqr/begin
@@ -345,6 +364,16 @@ class TiqrToken(Token):
         self.offline_unused_expiry = 0
         self.keep_session = False
         self.offline_pinnable = False
+        # The PIN asked after the phone answered, kept as hash only, see
+        # Token.set_pin_hash(). Not in the sync fields below: a host or
+        # a node of another site never gets it, the token's own site
+        # checks it.
+        self.pin_hash = None
+        self.pin_hash_params = None
+        # That there is a PIN, without it: a node of another site, where
+        # the browser of a login may be, has to know whether to ask for
+        # it. The token's own site checks it (verify()).
+        self.pin_set = False
         self.supported_hardware_tokens = ['tiqr']
         self._sub_sync_fields = {
                     'host'  : {
@@ -358,6 +387,7 @@ class TiqrToken(Token):
                         'untrusted'  : [
                             "DEPLOYED",
                             "OCRA_SUITE",
+                            "PIN_SET",
                             ]
                         },
                     }
@@ -399,8 +429,83 @@ class TiqrToken(Token):
                                             'required'      : False,
                                         },
 
+            'PIN_HASH'                  : {
+                                            'var_name'      : 'pin_hash',
+                                            'type'          : str,
+                                            'required'      : False,
+                                            'encryption'    : config.disk_encryption,
+                                        },
+
+            'PIN_HASH_PARAMS'           : {
+                                            'var_name'      : 'pin_hash_params',
+                                            'type'          : list,
+                                            'required'      : False,
+                                        },
+
+            'PIN_SET'                   : {
+                                            'var_name'      : 'pin_set',
+                                            'type'          : bool,
+                                            'required'      : False,
+                                        },
+
             }
         return Token._get_object_config(self, token_config=token_config)
+
+    def has_pin(self):
+        """ Does the token have the PIN asked after the phone answered?
+        A node of another site knows only that it has one (PIN_SET), its
+        own site has the hash. """
+        if self.pin_hash and self.pin_hash_params:
+            return True
+        return bool(self.pin_set)
+
+    def pin_required(self):
+        """ Does a login with this token need its PIN? When it has one,
+        and when tiqr_require_pin says so for its owner. """
+        if self.has_pin():
+            return True
+        owner = backend.get_object(object_type="user", uuid=self.owner_uuid)
+        if not owner:
+            return False
+        try:
+            require_pin = owner.get_config_parameter("tiqr_require_pin")
+        except Exception:
+            require_pin = None
+        return bool(require_pin)
+
+    @property
+    def default_pin_len(self):
+        """ Digits of a PIN made with otpme-token pin --generate. """
+        return 6
+
+    def _change_pin(
+        self,
+        pin: Union[str,None]=None,
+        pre: bool=False,
+        callback: JobCallback=default_callback,
+        **kwargs,
+        ):
+        """ Called by Token.change_pin() before and after the PIN is set.
+        Nothing of the phone changes: its secret stays. """
+        return callback.ok()
+
+    def change_pin(
+        self,
+        *args,
+        callback: JobCallback=default_callback,
+        **kwargs,
+        ):
+        """ Set the PIN asked after the phone answered. Checked by the PIN
+        policies like any other PIN (Token.change_pin()), kept as hash
+        only. """
+        result = Token.change_pin(self, *args, callback=callback, **kwargs)
+        if not result:
+            return result
+        self.set_pin_hash(self.pin)
+        self.pin_set = True
+        self.pin = None
+        self.pin_len = 0
+        return self._cache(callback=callback)
 
     def _get_token_data_attrs(self):
         """ Attributes copied by dump/set_token_data. """
@@ -465,13 +570,39 @@ class TiqrToken(Token):
         token_auth_data: Union[dict,None]=None,
         **kwargs,
         ):
-        """ Verify a tiqr response. """
+        """ Verify a tiqr response, and for a login the PIN.
+
+        <token_auth_data> holds the response and, for a login, the 'pin'
+        asked after the phone answered. A token that needs a PIN
+        (pin_required()) is refused without one. Only the answer of the
+        phone, and the response typed instead of it, come before the PIN
+        and say so with 'answer_only': they make no session, the login
+        that follows them does (AuthHandler, through user.authenticate(),
+        or token_verify_tiqr on this site for a login on another one).
+        """
         if not token_auth_data:
             return None
         challenge = token_auth_data.get('challenge')
         session_key = token_auth_data.get('session_key')
         response = token_auth_data.get('response')
-        return self.verify_ocra(challenge, session_key, response)
+        if not self.verify_ocra(challenge, session_key, response):
+            return False
+        pin = token_auth_data.get('pin')
+        if pin is not None:
+            if not self.verify_pin_hash(str(pin)):
+                log_msg = _("tiqr: wrong PIN for token {token}", log=True)[1]
+                log_msg = log_msg.format(token=self.rel_path)
+                logger.warning(log_msg)
+                return False
+            return True
+        if token_auth_data.get('answer_only'):
+            return True
+        if self.pin_required():
+            log_msg = _("tiqr: login without the PIN the token needs: {token}", log=True)[1]
+            log_msg = log_msg.format(token=self.rel_path)
+            logger.warning(log_msg)
+            return False
+        return True
 
     @object_lock(full_lock=True)
     def _add(

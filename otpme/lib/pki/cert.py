@@ -175,7 +175,8 @@ class SSLCert(object):
         """ Get certificates validity start time. """
         if not self._cert:
             raise Exception(_("No certificate loaded."))
-        not_before = self._cert.not_valid_before
+        # The _utc variant, see pki/utils.py: aware datetimes in UTC.
+        not_before = self._cert.not_valid_before_utc
         if get_datetime:
             return not_before
         start_time = not_before.strftime('%Y%m%d%H%M%SZ')
@@ -185,7 +186,7 @@ class SSLCert(object):
         """ Get certificates validity end time. """
         if not self._cert:
             raise Exception(_("No certificate loaded."))
-        not_after = self._cert.not_valid_after
+        not_after = self._cert.not_valid_after_utc
         if get_datetime:
             return not_after
         end_time = not_after.strftime('%Y%m%d%H%M%SZ')

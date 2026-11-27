@@ -53,6 +53,15 @@ default_callback = config.get_callback()
 REGISTER_BEFORE = ['otpme.lib.daemon.controld']
 REGISTER_AFTER = []
 
+# What a connection to a master node that is not there, or switches,
+# fails with: the node disabled checks ask again and say nothing.
+# OSError takes in ConnectionError, timeouts, "No route to host" and
+# SSL errors. Anything else they log, see node_disabled_check().
+MASTER_CONNECT_FAILURES = (OSError,
+                        ConnectionTimeout,
+                        NoClusterService,
+                        MasterFailover)
+
 SUPPORTED_STATE_DICTS = [
                         'fido2_reg_states',
                         'passkey_reg_states',
@@ -208,6 +217,10 @@ def cluster_radius_reload():
     # another user than we do.
     try:
         freeradius_command("reload_freeradius")
+    except NotRunning:
+        # FreeRADIUS runs under controld. Without it there is nothing to
+        # reload, and it reads the current data when it starts (a join).
+        pass
     except Exception as e:
         log_msg = _("Failed to reload radius: {error}", log=True)[1]
         log_msg = log_msg.format(error=e)
@@ -597,11 +610,35 @@ class ClusterEntry(object):
         # into the new entry's nodes dir and silently mark the new delete as
         # "already propagated" -- losing the delete.
         if epoch is None:
-            try:
-                epoch = os.stat(self.timestamp_file).st_mtime_ns
-            except (FileNotFoundError, NotADirectoryError):
-                epoch = None
+            epoch = self.find_epoch()
         self._epoch = epoch
+
+    def find_epoch(self):
+        """ The epoch of an entry that is there already.
+
+        The mtime of the timestamp file, if a nodes dir of it exists.
+        Else the newest nodes dir: the mtime lost its nanoseconds when
+        the spool was restored from a backup (whole seconds), the entry
+        looked for nodes.<seconds>, never found a node done and was
+        sent again and again, with the load of it (2026-11-27). A new
+        entry at the same path, which the epoch is for, comes with
+        nodes dirs of its own. Without any, the mtime as before.
+        """
+        try:
+            mtime_epoch = os.stat(self.timestamp_file).st_mtime_ns
+        except (FileNotFoundError, NotADirectoryError):
+            mtime_epoch = None
+        epochs = []
+        for x_dir in glob.glob(os.path.join(self.entry_dir, "nodes.*")):
+            try:
+                epochs.append(int(os.path.basename(x_dir).split(".", 1)[1]))
+            except ValueError:
+                continue
+        if mtime_epoch is not None and mtime_epoch in epochs:
+            return mtime_epoch
+        if epochs:
+            return max(epochs)
+        return mtime_epoch
 
     @property
     def nodes_dir(self):
@@ -1400,8 +1437,16 @@ class ClusterDaemon(OTPmeDaemon):
                                             auto_auth=False,
                                             quiet_autoconnect=True,
                                             compress_request=False)
-        except Exception:
+        except MASTER_CONNECT_FAILURES:
+            # The master is not there or switches: asked again later.
             pass
+        except Exception as e:
+            # Anything else is a bug and was never seen: the host auth
+            # that went out without a session key, and the node did not
+            # come back after it was enabled (2026-11-27).
+            log_msg = _("Failed to ask the master node whether we are disabled: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            self.logger.critical(log_msg)
         else:
             try:
                 master_node_conn.authenticate()
@@ -1409,6 +1454,14 @@ class ClusterDaemon(OTPmeDaemon):
                 # Stop ldapd.
                 self.stop_ldapd()
                 self.disable_node()
+            except MASTER_CONNECT_FAILURES:
+                pass
+            except Exception as e:
+                # The host auth is done in authenticate() now: it must
+                # not end the start of the cluster processes either.
+                log_msg = _("Failed to ask the master node whether we are disabled: {error}", log=True)[1]
+                log_msg = log_msg.format(error=e)
+                self.logger.critical(log_msg)
             finally:
                 master_node_conn.close()
 
@@ -1572,6 +1625,7 @@ class ClusterDaemon(OTPmeDaemon):
         # Set proctitle.
         new_proctitle = f"{self.full_name} Cluster node disabled check"
         setproctitle.setproctitle(new_proctitle)
+        last_error = None
         while True:
             if config.daemon_shutdown:
                 os._exit(0)
@@ -1581,7 +1635,7 @@ class ClusterDaemon(OTPmeDaemon):
                                                 auto_auth=False,
                                                 quiet_autoconnect=True,
                                                 compress_request=False)
-            except Exception as e:
+            except MASTER_CONNECT_FAILURES as e:
                 # Debug: this runs once a second for as long as the node
                 # is disabled, and a node that is disabled refusing us is
                 # what we are waiting for, not something to report.
@@ -1590,10 +1644,39 @@ class ClusterDaemon(OTPmeDaemon):
                 self.logger.debug(log_msg)
                 time.sleep(1)
                 continue
+            except Exception as e:
+                # Not what a master that is away gives: see
+                # node_disabled_check(). Once per new message, this runs
+                # once a second.
+                if str(e) != last_error:
+                    last_error = str(e)
+                    log_msg = _("Failed to ask the master node whether we are disabled: {error}", log=True)[1]
+                    log_msg = log_msg.format(error=e)
+                    self.logger.critical(log_msg)
+                time.sleep(1)
+                continue
             # Check if node is disabled.
             try:
                 clusterd_conn.authenticate()
             except HostDisabled as e:
+                # A clean answer: an error that comes again is new.
+                last_error = None
+                time.sleep(1)
+                continue
+            except MASTER_CONNECT_FAILURES as e:
+                log_msg = _("Connection to master node failed: {e}", log=True)[1]
+                log_msg = log_msg.format(e=e)
+                self.logger.debug(log_msg)
+                time.sleep(1)
+                continue
+            except Exception as e:
+                # It ended this process before, and the node waited for
+                # good: nobody asked any more.
+                if str(e) != last_error:
+                    last_error = str(e)
+                    log_msg = _("Failed to ask the master node whether we are disabled: {error}", log=True)[1]
+                    log_msg = log_msg.format(error=e)
+                    self.logger.critical(log_msg)
                 time.sleep(1)
                 continue
             else:
@@ -1634,7 +1717,7 @@ class ClusterDaemon(OTPmeDaemon):
             # itself, and the cluster has to go on in maintenance as
             # well: not a change somebody made to the tree.
             with maintenance.override():
-                node.enable(force=True, offline=True,
+                node.enable(force=True, offline=True, self_switch=True,
                             verify_acls=False, no_audit_log=True)
                 node._write(cluster=False)
         finally:
@@ -1654,7 +1737,7 @@ class ClusterDaemon(OTPmeDaemon):
             # our services via clusterd connection. In maintenance as
             # well, see enable_node().
             with maintenance.override():
-                node.disable(force=True, offline=True,
+                node.disable(force=True, offline=True, self_switch=True,
                             verify_acls=False, no_audit_log=True)
                 node._write(cluster=False)
         finally:
@@ -2592,20 +2675,25 @@ class ClusterDaemon(OTPmeDaemon):
         """ Switch master node. """
         multiprocessing.master_node['master'] = new_master_node
         if new_master_node == self.host_name:
+            # idled and racd must not keep the floating IP from coming
+            # up: every other node and host reaches the master there.
+            # Their start failed ("otpme-controld is not running."), the
+            # switch ended before the IP, and no node came online
+            # (2026-11-27).
             # Start idled.
-            self.start_idled()
+            self.send_daemon_command_logged("idled", "start")
             # Start racd. Both sides of a remote access session are
             # told to meet at the floating IP, so the meeting point
             # goes where the role goes.
-            self.start_racd()
+            self.send_daemon_command_logged("racd", "start")
             log_msg = _("Sending request to configure floating IP.", log=True)[1]
             self.logger.info(log_msg)
             self.comm_handler.send("controld", command="configure_floating_ip")
         elif current_master_node == self.host_name:
             # Stop idled.
-            self.stop_idled()
+            self.send_daemon_command_logged("idled", "stop")
             # Stop racd.
-            self.stop_racd()
+            self.send_daemon_command_logged("racd", "stop")
             log_msg = _("Sending request to deconfigure floating IP.", log=True)[1]
             self.logger.info(log_msg)
             self.comm_handler.send("controld", command="deconfigure_floating_ip")
@@ -4660,10 +4748,24 @@ class ClusterDaemon(OTPmeDaemon):
                 log_msg = _("Node does not hold the master role anymore, writing objects to it again: {node}", log=True)[1]
                 log_msg = log_msg.format(node=node_name)
                 self.logger.info(log_msg)
+        last_journal_ids = None
         while True:
             entries_to_process = self.get_journal_entries_to_process(node_name)
             if not entries_to_process:
                 break
+            # The same entries as the round before: none of them got
+            # done. Asked again at once, this went on without a pause
+            # and took the CPU (an entry that could not mark the node
+            # done, see ClusterEntry.find_epoch()). The next round comes
+            # with the next event or poll of the caller.
+            journal_ids = {x.journal_id for x in entries_to_process}
+            if journal_ids == last_journal_ids:
+                log_id = f"journal-not-done-{node_name}"
+                log_msg = _("Cluster journal entries not done after a round, trying again later: {node}: {count}", log=True)[1]
+                log_msg = log_msg.format(node=node_name, count=len(journal_ids))
+                self.log_lasting(log_id, log_msg)
+                break
+            last_journal_ids = journal_ids
             if self.peer_is_master_node(node_name):
                 # What the master takes goes to it, the rest stays. It has
                 # to be sorted here and not simply sent, because an entry
@@ -5768,6 +5870,18 @@ class ClusterDaemon(OTPmeDaemon):
                 self.logger.info(log_msg)
             finally:
                 multiprocessing.daemon_reload_queue.release()
+
+    def send_daemon_command_logged(self, daemon, command):
+        """ Ask controld to start or stop a daemon, and log a failure
+        instead of raising it: see switch_master_node(). """
+        try:
+            send_daemon_command(daemon=daemon, command=command)
+        except Exception as e:
+            log_msg = _("Failed to send '{command}' for {daemon} to otpme-controld: {error}", log=True)[1]
+            log_msg = log_msg.format(command=command, daemon=daemon, error=e)
+            self.logger.critical(log_msg)
+            return False
+        return True
 
     def start_idled(self):
         send_daemon_command(daemon="idled", command="start")

@@ -1032,6 +1032,22 @@ commands = {
             },
     }
 
+def radius_reload_after_commit():
+    """ Reload FreeRADIUS on all nodes once the change is committed.
+
+    Object._write() runs inside the commit of the transaction, before the
+    files, the index and the cluster journal are written. The reload read
+    the clients there and got the old state: after del_address ap01 the
+    address still belonged to ap01. Without a transaction it runs now. """
+    from otpme.lib.backends.file.transaction import get_transaction
+    # The one of this job, whether it is still open (delete()) or in its
+    # commit (_write()).
+    transaction = get_transaction(active=None)
+    if transaction is not None and hasattr(transaction, "add_after_commit"):
+        transaction.add_after_commit(cluster_radius_reload)
+        return
+    cluster_radius_reload()
+
 def get_acls(**kwargs):
     return _get_acls(read_acls, write_acls, **kwargs)
 
@@ -1500,7 +1516,7 @@ class Client(OTPmeClientObject):
         if not self.radius_reload:
             return result
         self.radius_reload = False
-        cluster_radius_reload()
+        radius_reload_after_commit()
         return result
 
     # FIXME: check if IP is valid!!!
@@ -1521,6 +1537,19 @@ class Client(OTPmeClientObject):
         if address in self.addresses:
             msg = _("Address '{address}' already added to this client.")
             msg = msg.format(address=address)
+            return callback.error(msg)
+
+        # FreeRADIUS knows a client by its source address only, one secret
+        # per address. A second client with the same address stopped it
+        # from starting at all, for every client. add() asks the same.
+        result = backend.search(object_type="client",
+                                attribute="address",
+                                value=address,
+                                return_type="name")
+        other_clients = [x for x in result if x != self.name]
+        if other_clients:
+            msg = _("Address '{address}' is already an address of client '{client_name}'.")
+            msg = msg.format(address=address, client_name=other_clients[0])
             return callback.error(msg)
 
         msg = _("Add address '{address}' to client '{client_name}'?: ")
@@ -2156,7 +2185,7 @@ class Client(OTPmeClientObject):
             msg = _("Backchannel TLS verification already disabled.")
             return callback.error(msg)
 
-        msg = _("Disable OIDC backchannel TLS verification for client '{client_name}'? The logout token is then sent without verifying the peer certificate.: ")
+        msg = _("The logout token is then sent without verifying the peer certificate. Disable OIDC backchannel TLS verification for client '{client_name}'?: ")
         msg = msg.format(client_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -3476,7 +3505,7 @@ class Client(OTPmeClientObject):
                                 add_to_trash=add_to_trash,
                                 callback=callback)
         # Make sure radius gets reloaded.
-        cluster_radius_reload()
+        radius_reload_after_commit()
         return result
 
     def show_config(

@@ -382,6 +382,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_host',
                     'args'              : ['host_name'],
+                    'oargs'             : ['auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -400,6 +401,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_device',
                     'args'              : ['device_name'],
+                    'oargs'             : ['auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -1884,12 +1886,16 @@ class Role(OTPmeObject):
 
         if not host_uuid and host_name:
             host_uuid = self.get_host_uuid(host_name)
+        # A host that is in already only gets a new --auto-remove time.
+        was_member = host_uuid in self.hosts
         # Try to add host via parent class.
         result = super().add_host(*args, host_name=host_name,
                                 host_uuid=host_uuid,
                                 callback=callback, **kwargs)
 
         if not result:
+            return result
+        if was_member:
             return result
 
         for share in affected_shares:

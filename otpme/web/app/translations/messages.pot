@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-11-16 19:50+0100\n"
+"POT-Creation-Date: 2026-11-27 22:59+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,597 +17,630 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.18.0\n"
 
-#: templates/deploy.html:32 templates/recover_complete.html:38 views.py:170
+#: templates/deploy.html:32 templates/recover_complete.html:38 views.py:188
 msgid "Please accept the terms of use first."
 msgstr ""
 
-#: templates/base.html:8 templates/base.html:10 templates/base.html:28
-#: views.py:286
-msgid "SSO Portal"
+#: views.py:191
+msgid ""
+"This phone has no PIN yet, and a PIN is required. Please ask your "
+"administrator."
 msgstr ""
 
-#: templates/base.html:36 templates/settings.html:188 views.py:381
-msgid "Settings"
+#: templates/deploy.html:33 templates/login.html:27
+#: templates/recover_complete.html:39 views.py:195
+msgid "Please enter your PIN."
 msgstr ""
 
-#: views.py:518 views.py:2964
-msgid "Session expired. Please log in again."
+#: templates/deploy.html:35 templates/recover_complete.html:41 views.py:196
+#: views.py:1226
+msgid "PIN must be numerical."
 msgstr ""
 
-#: views.py:528 views.py:1908
-msgid "Please re-authenticate to continue."
+#: views.py:197
+msgid "The PIN was refused by policy."
 msgstr ""
 
-#: views.py:543 views.py:546
-msgid "Failed to list device tokens."
-msgstr ""
-
-#: templates/settings.html:64 templates/settings.html:95 views.py:570
-#: views.py:675 views.py:821 views.py:964 views.py:1125
-msgid "Device name is required."
-msgstr ""
-
-#: views.py:572
-msgid "Role is required."
-msgstr ""
-
-#: templates/settings.html:61 views.py:578
-msgid "Failed to add device token."
-msgstr ""
-
-#: views.py:601 views.py:617 views.py:734 views.py:751 views.py:872
-#: views.py:889 views.py:1025 views.py:1043 views.py:1190 views.py:1208
-#: views.py:1230 views.py:1259
-msgid "Token name is required."
-msgstr ""
-
-#: templates/settings.html:62 views.py:604
-msgid "Failed to delete device token."
-msgstr ""
-
-#: views.py:619 views.py:753 views.py:891 views.py:1309
-msgid "Missing 'enabled' flag."
-msgstr ""
-
-#: views.py:622
-msgid "Failed to enable device token."
-msgstr ""
-
-#: views.py:624
-msgid "Failed to disable device token."
-msgstr ""
-
-#: views.py:641 views.py:644
-msgid "Failed to list passkeys."
-msgstr ""
-
-#: templates/settings.html:77 views.py:680 views.py:685
-msgid "Failed to start passkey registration."
-msgstr ""
-
-#: views.py:700
-msgid "No passkey registration in progress"
-msgstr ""
-
-#: views.py:703 views.py:844 views.py:3024
-msgid "Missing registration data"
-msgstr ""
-
-#: views.py:712
-msgid "Failed to complete passkey registration."
-msgstr ""
-
-#: templates/settings.html:90 views.py:738
-msgid "Failed to delete passkey."
-msgstr ""
-
-#: views.py:756
-msgid "Failed to enable passkey."
-msgstr ""
-
-#: views.py:758
-msgid "Failed to disable passkey."
-msgstr ""
-
-#: views.py:781 views.py:784
-msgid "Failed to list security keys."
-msgstr ""
-
-#: views.py:826 views.py:831
-msgid "Failed to start security key registration."
-msgstr ""
-
-#: views.py:841
-msgid "No security key registration in progress"
-msgstr ""
-
-#: views.py:853
-msgid "Failed to complete security key registration."
-msgstr ""
-
-#: templates/settings.html:131 views.py:876
-msgid "Failed to delete security key."
-msgstr ""
-
-#: views.py:894
-msgid "Failed to enable security key."
-msgstr ""
-
-#: views.py:896
-msgid "Failed to disable security key."
-msgstr ""
-
-#: views.py:919 views.py:922 views.py:1001
-msgid "Failed to list tiqr tokens."
-msgstr ""
-
-#: templates/settings.html:97 views.py:968 views.py:972
-msgid "Failed to start tiqr enrollment."
-msgstr ""
-
-#: views.py:1029
-msgid "Failed to delete tiqr token."
-msgstr ""
-
-#: views.py:1049
-msgid "Failed to update tiqr token."
-msgstr ""
-
-#: views.py:1064 views.py:1067
-msgid "Failed to list authenticator apps."
-msgstr ""
-
-#: views.py:1101
-msgid "Failed to load login token options."
-msgstr ""
-
-#: templates/settings.html:108 views.py:1129 views.py:1134
-msgid "Failed to start authenticator app setup."
-msgstr ""
-
-#: views.py:1155
-msgid "No authenticator app setup in progress."
-msgstr ""
-
-#: views.py:1160
-msgid "Code is required."
-msgstr ""
-
-#: templates/settings.html:111 views.py:1164 views.py:1169
-msgid "Failed to verify the code."
-msgstr ""
-
-#: views.py:1172
-msgid "Invalid code. Please try again."
-msgstr ""
-
-#: templates/settings.html:114 views.py:1194
-msgid "Failed to delete authenticator app."
-msgstr ""
-
-#: templates/settings.html:116 views.py:1214
-msgid "Failed to update authenticator app."
-msgstr ""
-
-#: views.py:1232
-msgid "New PIN is required."
-msgstr ""
-
-#: templates/settings.html:55 views.py:1236
+#: templates/settings.html:56 views.py:198 views.py:1086 views.py:1303
 msgid "PIN change failed."
 msgstr ""
 
-#: templates/settings.html:137 views.py:1267 views.py:1272
+#: views.py:199
+msgid "Phone not enrolled yet."
+msgstr ""
+
+#: templates/base.html:8 templates/base.html:10 templates/base.html:28
+#: views.py:319
+msgid "SSO Portal"
+msgstr ""
+
+#: templates/base.html:36 templates/settings.html:195 views.py:414
+msgid "Settings"
+msgstr ""
+
+#: views.py:551 views.py:3089
+msgid "Session expired. Please log in again."
+msgstr ""
+
+#: views.py:561 views.py:1975
+msgid "Please re-authenticate to continue."
+msgstr ""
+
+#: views.py:576 views.py:579
+msgid "Failed to list device tokens."
+msgstr ""
+
+#: templates/settings.html:65 templates/settings.html:96 views.py:603
+#: views.py:708 views.py:854 views.py:997 views.py:1182
+msgid "Device name is required."
+msgstr ""
+
+#: views.py:605
+msgid "Role is required."
+msgstr ""
+
+#: templates/settings.html:62 views.py:611
+msgid "Failed to add device token."
+msgstr ""
+
+#: views.py:634 views.py:650 views.py:767 views.py:784 views.py:905
+#: views.py:922 views.py:1058 views.py:1080 views.py:1100 views.py:1257
+#: views.py:1275 views.py:1297 views.py:1326
+msgid "Token name is required."
+msgstr ""
+
+#: templates/settings.html:63 views.py:637
+msgid "Failed to delete device token."
+msgstr ""
+
+#: views.py:652 views.py:786 views.py:924 views.py:1376
+msgid "Missing 'enabled' flag."
+msgstr ""
+
+#: views.py:655
+msgid "Failed to enable device token."
+msgstr ""
+
+#: views.py:657
+msgid "Failed to disable device token."
+msgstr ""
+
+#: views.py:674 views.py:677
+msgid "Failed to list passkeys."
+msgstr ""
+
+#: templates/settings.html:78 views.py:713 views.py:718
+msgid "Failed to start passkey registration."
+msgstr ""
+
+#: views.py:733
+msgid "No passkey registration in progress"
+msgstr ""
+
+#: views.py:736 views.py:877 views.py:3149
+msgid "Missing registration data"
+msgstr ""
+
+#: views.py:745
+msgid "Failed to complete passkey registration."
+msgstr ""
+
+#: templates/settings.html:91 views.py:771
+msgid "Failed to delete passkey."
+msgstr ""
+
+#: views.py:789
+msgid "Failed to enable passkey."
+msgstr ""
+
+#: views.py:791
+msgid "Failed to disable passkey."
+msgstr ""
+
+#: views.py:814 views.py:817
+msgid "Failed to list security keys."
+msgstr ""
+
+#: views.py:859 views.py:864
+msgid "Failed to start security key registration."
+msgstr ""
+
+#: views.py:874
+msgid "No security key registration in progress"
+msgstr ""
+
+#: views.py:886
+msgid "Failed to complete security key registration."
+msgstr ""
+
+#: templates/settings.html:138 views.py:909
+msgid "Failed to delete security key."
+msgstr ""
+
+#: views.py:927
+msgid "Failed to enable security key."
+msgstr ""
+
+#: views.py:929
+msgid "Failed to disable security key."
+msgstr ""
+
+#: views.py:952 views.py:955 views.py:1034
+msgid "Failed to list tiqr tokens."
+msgstr ""
+
+#: templates/settings.html:98 views.py:1001 views.py:1005
+msgid "Failed to start tiqr enrollment."
+msgstr ""
+
+#: views.py:1062
+msgid "Failed to delete tiqr token."
+msgstr ""
+
+#: views.py:1082 views.py:1299
+msgid "New PIN is required."
+msgstr ""
+
+#: views.py:1106
+msgid "Failed to update tiqr token."
+msgstr ""
+
+#: views.py:1121 views.py:1124
+msgid "Failed to list authenticator apps."
+msgstr ""
+
+#: views.py:1158
+msgid "Failed to load login token options."
+msgstr ""
+
+#: templates/settings.html:109 views.py:1186 views.py:1191
+msgid "Failed to start authenticator app setup."
+msgstr ""
+
+#: views.py:1211
+msgid "No authenticator app setup in progress."
+msgstr ""
+
+#: views.py:1216
+msgid "Code is required."
+msgstr ""
+
+#: views.py:1222 views.py:3325
+msgid "PIN required"
+msgstr ""
+
+#: templates/settings.html:112 views.py:1231 views.py:1236
+msgid "Failed to verify the code."
+msgstr ""
+
+#: views.py:1239
+msgid "Invalid code. Please try again."
+msgstr ""
+
+#: templates/settings.html:115 views.py:1261
+msgid "Failed to delete authenticator app."
+msgstr ""
+
+#: templates/settings.html:117 views.py:1281
+msgid "Failed to update authenticator app."
+msgstr ""
+
+#: templates/settings.html:144 views.py:1334 views.py:1339
 msgid "Failed to change the default token."
 msgstr ""
 
-#: templates/settings.html:161 views.py:1289 views.py:1292
+#: templates/settings.html:168 views.py:1356 views.py:1359
 msgid "Failed to load admin access state."
 msgstr ""
 
-#: templates/settings.html:162 views.py:1314
+#: templates/settings.html:169 views.py:1381
 msgid "Failed to update admin access."
 msgstr ""
 
-#: views.py:1337 views.py:1340
+#: views.py:1404 views.py:1407
 msgid "Failed to load settings."
 msgstr ""
 
-#: templates/settings.html:165 views.py:1364 views.py:1367
+#: templates/settings.html:172 views.py:1431 views.py:1434
 msgid "Failed to load recovery mail."
 msgstr ""
 
-#: views.py:1392
+#: views.py:1459
 msgid "Missing 'recovery_mail' field."
 msgstr ""
 
-#: views.py:1397
+#: views.py:1464
 msgid "Failed to update recovery mail."
 msgstr ""
 
-#: templates/login.html:65 templates/recover.html:32 views.py:1413
+#: templates/login.html:68 templates/recover.html:33 views.py:1480
 msgid "Username"
 msgstr ""
 
-#: views.py:1414
+#: views.py:1481
 msgid "Full name"
 msgstr ""
 
-#: views.py:1415
+#: views.py:1482
 msgid "First name"
 msgstr ""
 
-#: views.py:1416
+#: views.py:1483
 msgid "Last name"
 msgstr ""
 
-#: views.py:1417
+#: views.py:1484
 msgid "Display name"
 msgstr ""
 
-#: views.py:1418
+#: views.py:1485
 msgid "Initials"
 msgstr ""
 
-#: views.py:1419
+#: views.py:1486
 msgid "E-mail"
 msgstr ""
 
-#: views.py:1420
+#: views.py:1487
 msgid "Phone"
 msgstr ""
 
-#: views.py:1421
+#: views.py:1488
 msgid "Mobile phone"
 msgstr ""
 
-#: views.py:1422
+#: views.py:1489
 msgid "Home phone"
 msgstr ""
 
-#: views.py:1423
+#: views.py:1490
 msgid "Fax"
 msgstr ""
 
-#: views.py:1424
+#: views.py:1491
 msgid "Title"
 msgstr ""
 
-#: views.py:1425
+#: views.py:1492
 msgid "Organization"
 msgstr ""
 
-#: views.py:1426
+#: views.py:1493
 msgid "Organizational unit"
 msgstr ""
 
-#: views.py:1427
+#: views.py:1494
 msgid "Department"
 msgstr ""
 
-#: views.py:1428
+#: views.py:1495
 msgid "Employee number"
 msgstr ""
 
-#: views.py:1429
+#: views.py:1496
 msgid "Manager"
 msgstr ""
 
-#: views.py:1430
+#: views.py:1497
 msgid "Room"
 msgstr ""
 
-#: views.py:1431
+#: views.py:1498
 msgid "Street"
 msgstr ""
 
-#: views.py:1432
+#: views.py:1499
 msgid "Postal code"
 msgstr ""
 
-#: views.py:1433
+#: views.py:1500
 msgid "Location"
 msgstr ""
 
-#: views.py:1434
+#: views.py:1501
 msgid "State"
 msgstr ""
 
-#: oidc/views.py:837 views.py:1435
+#: oidc/views.py:861 views.py:1502
 msgid "Postal address"
 msgstr ""
 
-#: views.py:1436
+#: views.py:1503
 msgid "Website"
 msgstr ""
 
-#: views.py:1437
+#: views.py:1504
 msgid "Preferred language"
 msgstr ""
 
-#: views.py:1438
+#: views.py:1505
 msgid "Description"
 msgstr ""
 
-#: views.py:1439
+#: views.py:1506
 msgid "User ID"
 msgstr ""
 
-#: views.py:1440
+#: views.py:1507
 msgid "Group ID"
 msgstr ""
 
-#: views.py:1441
+#: views.py:1508
 msgid "Home directory"
 msgstr ""
 
-#: views.py:1442
+#: views.py:1509
 msgid "Login shell"
 msgstr ""
 
-#: views.py:1443
+#: views.py:1510
 msgid "UUID"
 msgstr ""
 
-#: views.py:1444
+#: views.py:1511
 msgid "Created"
 msgstr ""
 
-#: views.py:1445
+#: views.py:1512
 msgid "Last modified"
 msgstr ""
 
-#: views.py:1450
+#: views.py:1517
 msgid "You are not allowed to change this."
 msgstr ""
 
-#: views.py:1451
+#: views.py:1518
 msgid "A value is too long."
 msgstr ""
 
-#: views.py:1452
+#: views.py:1519
 msgid "Too many values."
 msgstr ""
 
-#: templates/profile.html:29 views.py:1453 views.py:1543
+#: templates/profile.html:29 views.py:1520 views.py:1610
 msgid "The photo must be a JPEG image."
 msgstr ""
 
-#: templates/profile.html:30 views.py:1454
+#: templates/profile.html:30 views.py:1521
 msgid "The photo is too large."
 msgstr ""
 
-#: templates/profile.html:38 views.py:1461
+#: templates/profile.html:38 views.py:1528
 msgid "Profile"
 msgstr ""
 
-#: templates/profile.html:16 views.py:1473 views.py:1476
+#: templates/profile.html:16 views.py:1540 views.py:1543
 msgid "Failed to load profile."
 msgstr ""
 
-#: views.py:1509
+#: views.py:1576
 msgid "Missing 'attribute' field."
 msgstr ""
 
-#: views.py:1511
+#: views.py:1578
 msgid "Missing 'values' field."
 msgstr ""
 
-#: templates/profile.html:17 views.py:1515
+#: templates/profile.html:17 views.py:1582
 msgid "Failed to save profile."
 msgstr ""
 
-#: views.py:1541
+#: views.py:1608
 msgid "Missing 'photo' field."
 msgstr ""
 
-#: templates/profile.html:18 views.py:1548
+#: templates/profile.html:18 views.py:1615
 msgid "Failed to save photo."
 msgstr ""
 
-#: views.py:1574 views.py:1577
+#: views.py:1641 views.py:1644
 msgid "Failed to list sessions."
 msgstr ""
 
-#: views.py:1595
+#: views.py:1662
 msgid "session_uuid is required."
 msgstr ""
 
-#: templates/settings.html:155 views.py:1599
+#: templates/settings.html:162 views.py:1666
 msgid "Failed to end session."
 msgstr ""
 
-#: templates/settings.html:156 views.py:1604
+#: templates/settings.html:163 views.py:1671
 msgid "Session ended."
 msgstr ""
 
-#: views.py:1614 views.py:1617
+#: views.py:1681 views.py:1684
 msgid "Failed to list OIDC consents."
 msgstr ""
 
-#: views.py:1633
+#: views.py:1700
 msgid "client_uuid is required."
 msgstr ""
 
-#: templates/settings.html:148 views.py:1637
+#: templates/settings.html:155 views.py:1704
 msgid "Failed to revoke consent."
 msgstr ""
 
-#: views.py:1666 views.py:1717
+#: views.py:1733 views.py:1784
 msgid "Missing data"
 msgstr ""
 
-#: templates/settings.html:52 views.py:1671 views.py:1722
+#: templates/settings.html:53 views.py:1738 views.py:1789
 msgid "All fields are required."
 msgstr ""
 
-#: templates/settings.html:53 views.py:1673
+#: templates/settings.html:54 views.py:1740
 msgid "New passwords do not match."
 msgstr ""
 
-#: views.py:1676
+#: views.py:1743
 msgid "Token does not support password change."
 msgstr ""
 
-#: views.py:1700
+#: views.py:1767
 msgid "Failed to change password."
 msgstr ""
 
-#: templates/settings.html:57 views.py:1724
+#: templates/deploy.html:34 templates/recover_complete.html:40
+#: templates/settings.html:58 views.py:1791
 msgid "New PINs do not match."
 msgstr ""
 
-#: views.py:1727
+#: views.py:1794
 msgid "Token does not support PIN change."
 msgstr ""
 
-#: views.py:1750
+#: views.py:1817
 msgid "Failed to change PIN."
 msgstr ""
 
-#: views.py:1770
+#: views.py:1837
 msgid "Missing language."
 msgstr ""
 
-#: views.py:1776
+#: views.py:1843
 msgid "Unsupported language."
 msgstr ""
 
-#: views.py:1779
+#: views.py:1846
 msgid "Failed to change language."
 msgstr ""
 
-#: views.py:1809
+#: views.py:1876
 msgid "Re-deploying your login token is not allowed."
 msgstr ""
 
-#: templates/deploy.html:36 views.py:1815 views.py:1845
+#: templates/deploy.html:40 views.py:1882 views.py:1912
 msgid "Token Enrollment"
 msgstr ""
 
-#: views.py:1855
+#: views.py:1922
 msgid "Deployment not required"
 msgstr ""
 
-#: views.py:1865
+#: views.py:1932
 msgid "Invalid token type."
 msgstr ""
 
-#: views.py:1898
+#: views.py:1965
 msgid "Failed to start token deploy."
 msgstr ""
 
-#: views.py:1949
+#: views.py:2016
 msgid "No deployment in progress."
 msgstr ""
 
-#: views.py:1974
+#: views.py:2041
 msgid "Failed to verify token deploy."
 msgstr ""
 
-#: templates/base.html:49 views.py:2072
+#: templates/base.html:49 views.py:2139
 msgid ""
 "This site is in maintenance. Nothing can be changed right now. Please try"
 " again later."
 msgstr ""
 
-#: templates/login.html:59 templates/login.html:94 templates/login.html:124
-#: views.py:2259
+#: templates/login.html:62 templates/login.html:97 templates/login.html:133
+#: templates/login.html:144 views.py:2326
 msgid "Sign In"
 msgstr ""
 
-#: views.py:2318 views.py:2333 views.py:2361 views.py:2371 views.py:2380
-#: views.py:3335 views.py:3345 views.py:3354
+#: views.py:2385 views.py:2400 views.py:2428 views.py:2438 views.py:2447
+#: views.py:3535 views.py:3545 views.py:3554
 msgid "Login failed."
 msgstr ""
 
-#: templates/login.html:59 templates/login.html:94 views.py:2522
+#: templates/login.html:62 templates/login.html:97 views.py:2592
 msgid "Re-authenticate"
 msgstr ""
 
-#: templates/recover.html:15 templates/recover_complete.html:42 views.py:2648
-#: views.py:2703 views.py:2722
+#: templates/recover.html:15 templates/recover_complete.html:45 views.py:2769
+#: views.py:2828 views.py:2847
 msgid "Recover Your Account"
 msgstr ""
 
-#: views.py:2674
+#: views.py:2798
 msgid "Recovery request failed."
 msgstr ""
 
-#: views.py:2698 views.py:2715
+#: views.py:2823 views.py:2840
 msgid "Recovery link invalid"
 msgstr ""
 
-#: views.py:2712
+#: views.py:2837
 msgid "Recovery link invalid or expired."
 msgstr ""
 
-#: views.py:2738 views.py:2744 views.py:2767 views.py:2772 views.py:2789
-#: views.py:2796 views.py:2817 views.py:2823
+#: views.py:2863 views.py:2869 views.py:2892 views.py:2897 views.py:2914
+#: views.py:2921 views.py:2942 views.py:2948
 msgid "Recovery link invalid."
 msgstr ""
 
-#: views.py:2756 views.py:2831
+#: views.py:2881 views.py:2956
 msgid "Recovery deployment failed."
 msgstr ""
 
-#: views.py:2778 views.py:2804
+#: views.py:2903 views.py:2929
 msgid "Security key registration failed."
 msgstr ""
 
-#: views.py:2838
+#: views.py:2963
 msgid "Done. Please sign in with your new credentials."
 msgstr ""
 
-#: views.py:2902
+#: views.py:3027
 msgid "Failed to get app list."
 msgstr ""
 
-#: templates/index.html:11 views.py:2948
+#: templates/index.html:12 views.py:3073
 msgid "Failed to get SOTP."
 msgstr ""
 
-#: views.py:3001
+#: views.py:3126
 msgid "Failed to start fido2 registration."
 msgstr ""
 
-#: views.py:3021
+#: views.py:3146
 msgid "No registration in progress"
 msgstr ""
 
-#: views.py:3049
+#: views.py:3174
 msgid "Failed to complete fido2 registration."
 msgstr ""
 
-#: views.py:3082 views.py:3402
+#: views.py:3207 views.py:3602
 msgid "Username required"
 msgstr ""
 
-#: templates/login.html:23 views.py:3102
+#: templates/login.html:24 views.py:3227
 msgid "Failed to start tiqr authentication."
 msgstr ""
 
-#: views.py:3159 views.py:3223
+#: views.py:3284 views.py:3353 views.py:3419
 msgid "Failed to complete tiqr authentication."
 msgstr ""
 
-#: views.py:3197
-msgid "Response required"
-msgstr ""
-
-#: views.py:3199 views.py:3447
+#: views.py:3329 views.py:3395 views.py:3647
 msgid "No authentication in progress"
 msgstr ""
 
-#: views.py:3425
+#: views.py:3368 views.py:3370
+msgid "Wrong PIN."
+msgstr ""
+
+#: views.py:3393
+msgid "Response required"
+msgstr ""
+
+#: views.py:3625
 msgid "Failed to start fido2 authentication."
 msgstr ""
 
-#: views.py:3450
+#: views.py:3650
 msgid "Missing auth response"
 msgstr ""
 
-#: views.py:3496
+#: views.py:3696
 msgid "Failed to complete fido2 authentication."
 msgstr ""
 
@@ -615,68 +648,68 @@ msgstr ""
 msgid "Logout error"
 msgstr ""
 
-#: oidc/views.py:831
+#: oidc/views.py:855
 msgid "Verify your identity"
 msgstr ""
 
-#: oidc/views.py:832
+#: oidc/views.py:856
 msgid "Confirm who you are so the application can sign you in."
 msgstr ""
 
-#: oidc/views.py:833
+#: oidc/views.py:857
 msgid "Basic profile information"
 msgstr ""
 
-#: oidc/views.py:834
+#: oidc/views.py:858
 msgid "Your name, username and basic profile fields."
 msgstr ""
 
-#: oidc/views.py:835
+#: oidc/views.py:859
 msgid "Email address"
 msgstr ""
 
-#: oidc/views.py:836
+#: oidc/views.py:860
 msgid "Your primary email address."
 msgstr ""
 
-#: oidc/views.py:838
+#: oidc/views.py:862
 msgid "Your postal/mailing address attributes."
 msgstr ""
 
-#: oidc/views.py:839
+#: oidc/views.py:863
 msgid "Phone number"
 msgstr ""
 
-#: oidc/views.py:840
+#: oidc/views.py:864
 msgid "Your phone number on file."
 msgstr ""
 
-#: oidc/views.py:841
+#: oidc/views.py:865
 msgid "Group memberships"
 msgstr ""
 
-#: oidc/views.py:842
+#: oidc/views.py:866
 msgid "Which groups you belong to (used by the app for access control)."
 msgstr ""
 
-#: oidc/views.py:843
+#: oidc/views.py:867
 msgid "Stay signed in when offline"
 msgstr ""
 
-#: oidc/views.py:844
+#: oidc/views.py:868
 msgid "Allow the application to refresh its session without asking you again."
 msgstr ""
 
-#: oidc/views.py:890
+#: oidc/views.py:914
 #, python-format
 msgid "Application-specific permission '%(scope)s'."
 msgstr ""
 
-#: oidc/views.py:918
+#: oidc/views.py:942
 msgid "Authorization error"
 msgstr ""
 
-#: oidc/views.py:931
+#: oidc/views.py:955
 msgid "Error"
 msgstr ""
 
@@ -684,7 +717,7 @@ msgstr ""
 msgid "File Not Found"
 msgstr ""
 
-#: templates/404.html:6 templates/500.html:7
+#: templates/404.html:6 templates/500.html:7 templates/login.html:109
 msgid "Back"
 msgstr ""
 
@@ -733,12 +766,12 @@ msgid "Deployment failed."
 msgstr ""
 
 #: templates/deploy.html:14 templates/recover_complete.html:17
-#: templates/settings.html:74
+#: templates/settings.html:75
 msgid "WebAuthn requires HTTPS."
 msgstr ""
 
-#: templates/deploy.html:15 templates/login.html:13
-#: templates/recover_complete.html:18 templates/settings.html:75
+#: templates/deploy.html:15 templates/login.html:14
+#: templates/recover_complete.html:18 templates/settings.html:76
 msgid "WebAuthn is not supported in this browser."
 msgstr ""
 
@@ -758,11 +791,11 @@ msgstr ""
 msgid "e.g. my security key"
 msgstr ""
 
-#: templates/deploy.html:20 templates/login.html:21 templates/settings.html:98
+#: templates/deploy.html:20 templates/login.html:22 templates/settings.html:99
 msgid "Waiting for your phone..."
 msgstr ""
 
-#: templates/deploy.html:21 templates/login.html:22 templates/settings.html:100
+#: templates/deploy.html:21 templates/login.html:23 templates/settings.html:101
 msgid "The code expired. Please try again."
 msgstr ""
 
@@ -774,13 +807,13 @@ msgstr ""
 msgid "Failed to start registration."
 msgstr ""
 
-#: templates/deploy.html:24 templates/login.html:16
+#: templates/deploy.html:24 templates/login.html:17
 #: templates/recover_complete.html:21
 msgid "Please touch your security key..."
 msgstr ""
 
 #: templates/deploy.html:25 templates/recover_complete.html:22
-#: templates/settings.html:79
+#: templates/settings.html:80
 msgid "Completing registration..."
 msgstr ""
 
@@ -808,106 +841,126 @@ msgstr ""
 msgid "Scan the QR code, then enter the OTP below."
 msgstr ""
 
-#: templates/deploy.html:38
+#: templates/deploy.html:36 templates/recover_complete.html:37
+msgid "Checking your phone..."
+msgstr ""
+
+#: templates/deploy.html:42
 msgid "Your account requires a new authentication token."
 msgstr ""
 
-#: templates/deploy.html:49 templates/recover_complete.html:58
+#: templates/deploy.html:53 templates/recover_complete.html:61
 msgid "I accept the terms of use."
 msgstr ""
 
-#: templates/deploy.html:57
+#: templates/deploy.html:61
 msgid ""
 "Your login token cannot be set up while the site is in maintenance. "
 "Please try again later."
 msgstr ""
 
-#: templates/deploy.html:59 templates/recover_complete.html:70
+#: templates/deploy.html:63 templates/recover_complete.html:73
 msgid "Token enrollment is currently disabled. Please contact your administrator."
 msgstr ""
 
-#: templates/deploy.html:61 templates/recover_complete.html:72
+#: templates/deploy.html:65 templates/recover_complete.html:75
 msgid "Choose your preferred authentication method:"
 msgstr ""
 
-#: templates/deploy.html:66 templates/recover_complete.html:77
-#: templates/settings.html:385
+#: templates/deploy.html:70 templates/recover_complete.html:80
+#: templates/settings.html:411
 msgid "Authenticator App (TOTP)"
 msgstr ""
 
-#: templates/deploy.html:68 templates/recover_complete.html:79
+#: templates/deploy.html:72 templates/recover_complete.html:82
 msgid "Security Key (FIDO2)"
 msgstr ""
 
-#: templates/deploy.html:70 templates/login.html:100
-#: templates/recover_complete.html:81 templates/settings.html:343
+#: templates/deploy.html:74 templates/login.html:103
+#: templates/recover_complete.html:84 templates/settings.html:350
 msgid "Smartphone Authentication App (tiqr)"
 msgstr ""
 
-#: templates/deploy.html:80 templates/recover_complete.html:93
+#: templates/deploy.html:84 templates/recover_complete.html:96
 msgid "Register Security Key"
 msgstr ""
 
-#: templates/deploy.html:82 templates/recover_complete.html:95
+#: templates/deploy.html:86 templates/recover_complete.html:98
 msgid "Set Up Smartphone Authentication App"
 msgstr ""
 
-#: templates/deploy.html:84 templates/recover_complete.html:99
+#: templates/deploy.html:88 templates/recover_complete.html:102
 msgid "Set Up Authenticator App"
 msgstr ""
 
-#: templates/deploy.html:97 templates/recover_complete.html:112
-#: templates/settings.html:268 templates/settings.html:350
-#: templates/settings.html:392
+#: templates/deploy.html:101 templates/recover_complete.html:115
+#: templates/settings.html:275 templates/settings.html:357
+#: templates/settings.html:418
 msgid "Device Name"
 msgstr ""
 
-#: templates/deploy.html:99 templates/recover_complete.html:114
+#: templates/deploy.html:103 templates/recover_complete.html:117
 msgid "Continue"
 msgstr ""
 
-#: templates/deploy.html:114 templates/recover_complete.html:127
-#: templates/settings.html:369
+#: templates/deploy.html:118 templates/recover_complete.html:130
+#: templates/settings.html:376
 msgid "tiqr enrollment code"
 msgstr ""
 
-#: templates/deploy.html:116
+#: templates/deploy.html:120
 msgid ""
 "Scan the code with the tiqr app. You need the code on a different screen "
 "from the phone: the app only takes it through its own scanner. Waiting "
 "for your phone..."
 msgstr ""
 
-#: templates/deploy.html:121 templates/recover_complete.html:135
+#: templates/deploy.html:125 templates/deploy.html:145
+#: templates/recover_complete.html:136 templates/recover_complete.html:156
+#: templates/settings.html:434
+msgid "Choose a PIN"
+msgstr ""
+
+#: templates/deploy.html:127 templates/deploy.html:147
+#: templates/recover_complete.html:138 templates/recover_complete.html:158
+#: templates/settings.html:436
+msgid "Confirm PIN"
+msgstr ""
+
+#: templates/deploy.html:129 templates/recover_complete.html:141
+msgid "I have added the account"
+msgstr ""
+
+#: templates/deploy.html:135 templates/recover_complete.html:146
 msgid "QR Code"
 msgstr ""
 
-#: templates/deploy.html:124 templates/recover_complete.html:138
-#: templates/settings.html:405
-msgid "PIN:"
-msgstr ""
-
-#: templates/deploy.html:128 templates/recover_complete.html:142
-#: templates/settings.html:282 templates/settings.html:404
+#: templates/deploy.html:138 templates/recover_complete.html:149
+#: templates/settings.html:289 templates/settings.html:430
 msgid "Secret:"
 msgstr ""
 
-#: templates/deploy.html:132 templates/recover_complete.html:146
+#: templates/deploy.html:142 templates/recover_complete.html:153
 msgid ""
 "Scan the QR code with your authenticator app (e.g. Google Authenticator, "
 "Authy). Then enter the OTP shown in your app to verify."
 msgstr ""
 
-#: templates/deploy.html:134 templates/login.html:81
-#: templates/recover_complete.html:148
+#: templates/deploy.html:149 templates/recover_complete.html:160
+#: templates/settings.html:438
+msgid "You sign in with this PIN followed by the code from the app."
+msgstr ""
+
+#: templates/deploy.html:151 templates/login.html:84
+#: templates/recover_complete.html:162
 msgid "One-Time Password"
 msgstr ""
 
-#: templates/deploy.html:135 templates/recover_complete.html:149
+#: templates/deploy.html:152 templates/recover_complete.html:163
 msgid "Enter OTP from app"
 msgstr ""
 
-#: templates/deploy.html:136 templates/recover_complete.html:150
+#: templates/deploy.html:153 templates/recover_complete.html:164
 msgid "Verify & Activate"
 msgstr ""
 
@@ -915,98 +968,111 @@ msgstr ""
 msgid "Open"
 msgstr ""
 
-#: templates/index.html:9 templates/oidc_maintenance.html:5
+#: templates/index.html:9
+msgid "Loading..."
+msgstr ""
+
+#: templates/index.html:10 templates/oidc_maintenance.html:5
 msgid "Maintenance"
 msgstr ""
 
-#: templates/index.html:10
+#: templates/index.html:11
 msgid "Failed to load apps."
 msgstr ""
 
-#: templates/index.html:14
+#: templates/index.html:15
 msgid "Applications"
 msgstr ""
 
-#: templates/login.html:11
+#: templates/login.html:12
 msgid "Please enter your username first."
 msgstr ""
 
-#: templates/login.html:12
+#: templates/login.html:13
 msgid "WebAuthn requires HTTPS. Please access this page via HTTPS."
 msgstr ""
 
-#: templates/login.html:14
+#: templates/login.html:15
 msgid "Requesting authentication challenge..."
 msgstr ""
 
-#: templates/login.html:15
+#: templates/login.html:16
 msgid "Failed to start authentication."
 msgstr ""
 
-#: templates/login.html:17
+#: templates/login.html:18
 msgid "Verifying..."
 msgstr ""
 
-#: templates/login.html:18
+#: templates/login.html:19
 msgid "Authentication failed."
 msgstr ""
 
-#: templates/login.html:19
+#: templates/login.html:20
 msgid "Login successful! Redirecting..."
 msgstr ""
 
-#: templates/login.html:20
+#: templates/login.html:21
 msgid "Scan the code with the tiqr app, or tap it if you are on your phone."
 msgstr ""
 
-#: templates/login.html:24 templates/settings.html:109
+#: templates/login.html:25 templates/settings.html:110
 msgid "Please enter the code from your app."
 msgstr ""
 
-#: templates/login.html:61
+#: templates/login.html:26
+msgid "Your phone answered. Please enter the PIN of this tiqr token."
+msgstr ""
+
+#: templates/login.html:64
 msgid "Please verify your identity to continue."
 msgstr ""
 
-#: templates/login.html:83 templates/recover_complete.html:83
-#: templates/settings.html:278
+#: templates/login.html:86 templates/recover_complete.html:86
+#: templates/settings.html:285
 msgid "Password"
 msgstr ""
 
-#: templates/login.html:97
+#: templates/login.html:100
 msgid "Security Key"
 msgstr ""
 
-#: templates/login.html:114
+#: templates/login.html:123
 msgid "tiqr login code"
 msgstr ""
 
-#: templates/login.html:117
+#: templates/login.html:129
+msgid "PIN"
+msgstr ""
+
+#: templates/login.html:137
 msgid "Open tiqr app"
 msgstr ""
 
-#: templates/login.html:118
+#: templates/login.html:138
 msgid "Enter code manually"
 msgstr ""
 
-#: templates/login.html:119 templates/profile.html:22 templates/profile.html:52
-#: templates/settings.html:372 templates/settings.html:412
-#: templates/settings.html:429 templates/settings.html:461
+#: templates/login.html:139 templates/profile.html:22 templates/profile.html:52
+#: templates/settings.html:379 templates/settings.html:395
+#: templates/settings.html:443 templates/settings.html:460
+#: templates/settings.html:492
 msgid "Cancel"
 msgstr ""
 
-#: templates/login.html:122
+#: templates/login.html:142
 msgid "Code from your app"
 msgstr ""
 
-#: templates/login.html:132
+#: templates/login.html:152
 msgid "Can't sign in?"
 msgstr ""
 
-#: templates/login.html:134
+#: templates/login.html:154
 msgid "Account recovery is not possible while the site is in maintenance."
 msgstr ""
 
-#: templates/login.html:142 templates/recover.html:55
+#: templates/login.html:162 templates/recover.html:56
 #: templates/recover_invalid.html:15
 msgid "Logo"
 msgstr ""
@@ -1055,17 +1121,17 @@ msgstr ""
 msgid "Not set"
 msgstr ""
 
-#: templates/profile.html:20 templates/settings.html:454
+#: templates/profile.html:20 templates/settings.html:485
 msgid "Edit"
 msgstr ""
 
-#: templates/profile.html:21 templates/settings.html:256
-#: templates/settings.html:459
+#: templates/profile.html:21 templates/settings.html:263
+#: templates/settings.html:490
 msgid "Save"
 msgstr ""
 
 #: templates/profile.html:23 templates/profile.html:51
-#: templates/settings.html:460
+#: templates/settings.html:491
 msgid "Remove"
 msgstr ""
 
@@ -1162,18 +1228,18 @@ msgstr ""
 msgid "If the link from your mail has expired by then, please request a new one."
 msgstr ""
 
-#: templates/recover.html:25 templates/recover.html:37
-#: templates/recover.html:45 templates/recover_invalid.html:11
+#: templates/recover.html:25 templates/recover.html:38
+#: templates/recover.html:46 templates/recover_invalid.html:11
 msgid "Back to Sign In"
 msgstr ""
 
-#: templates/recover.html:28
+#: templates/recover.html:30
 msgid ""
 "Enter your username. If a recovery e-mail address is set on the account, "
 "a re-deploy link will be sent to it."
 msgstr ""
 
-#: templates/recover.html:36
+#: templates/recover.html:37
 msgid "Send Recovery Link"
 msgstr ""
 
@@ -1193,48 +1259,40 @@ msgstr ""
 msgid "Please use letters or digits in the name."
 msgstr ""
 
-#: templates/recover_complete.html:37
-msgid "Checking your phone..."
-msgstr ""
-
-#: templates/recover_complete.html:44
+#: templates/recover_complete.html:47
 #, python-brace-format
 msgid "Re-deploying token '{token_name}' for user '{user_name}'."
 msgstr ""
 
-#: templates/recover_complete.html:47
+#: templates/recover_complete.html:50
 #, python-brace-format
 msgid "Setting up token '{token_name}' for user '{user_name}'."
 msgstr ""
 
-#: templates/recover_complete.html:97
+#: templates/recover_complete.html:100
 msgid "Set New Password"
 msgstr ""
 
-#: templates/recover_complete.html:129
+#: templates/recover_complete.html:132
 msgid ""
 "Scan the code with the tiqr app. You need the code on a different screen "
 "from the phone: the app only takes it through its own scanner. Then come "
 "back here and continue."
 msgstr ""
 
-#: templates/recover_complete.html:130
-msgid "I have added the account"
-msgstr ""
-
-#: templates/recover_complete.html:155
+#: templates/recover_complete.html:169
 msgid "Choose a new password to sign in with."
 msgstr ""
 
-#: templates/recover_complete.html:156 templates/settings.html:198
+#: templates/recover_complete.html:170 templates/settings.html:205
 msgid "New Password"
 msgstr ""
 
-#: templates/recover_complete.html:158 templates/settings.html:201
+#: templates/recover_complete.html:172 templates/settings.html:208
 msgid "Confirm New Password"
 msgstr ""
 
-#: templates/recover_complete.html:160
+#: templates/recover_complete.html:174
 msgid "Set Password"
 msgstr ""
 
@@ -1256,648 +1314,672 @@ msgstr ""
 msgid "Request New Link"
 msgstr ""
 
-#: templates/settings.html:49
+#: templates/settings.html:50
 msgid "Changing password..."
 msgstr ""
 
-#: templates/settings.html:50
+#: templates/settings.html:51
 msgid "Password change failed."
 msgstr ""
 
-#: templates/settings.html:51
+#: templates/settings.html:52
 msgid "Password changed successfully."
 msgstr ""
 
-#: templates/settings.html:54
+#: templates/settings.html:55
 msgid "Changing PIN..."
 msgstr ""
 
-#: templates/settings.html:56
+#: templates/settings.html:57
 msgid "PIN changed successfully."
 msgstr ""
 
-#: templates/settings.html:58
+#: templates/settings.html:59
 msgid "Saving..."
 msgstr ""
 
-#: templates/settings.html:59
+#: templates/settings.html:60
 msgid "Failed to save language."
 msgstr ""
 
-#: templates/settings.html:60
+#: templates/settings.html:61
 msgid "Failed to load device tokens."
 msgstr ""
 
-#: templates/settings.html:63
+#: templates/settings.html:64
 msgid "Failed to update device token."
 msgstr ""
 
-#: templates/settings.html:65
+#: templates/settings.html:66
 msgid "Adding device token..."
 msgstr ""
 
-#: templates/settings.html:66
+#: templates/settings.html:67
 msgid "Device token created."
 msgstr ""
 
-#: templates/settings.html:67
+#: templates/settings.html:68
 #, python-brace-format
 msgid "Delete device token \"{name}\"?"
 msgstr ""
 
-#: templates/settings.html:68
+#: templates/settings.html:69
 msgid "Password copied to clipboard."
 msgstr ""
 
-#: templates/settings.html:69
+#: templates/settings.html:70
 msgid "Failed to copy password."
 msgstr ""
 
-#: templates/settings.html:70
+#: templates/settings.html:71
 msgid "Failed to load passkeys."
 msgstr ""
 
-#: templates/settings.html:71
+#: templates/settings.html:72
 msgid "No passkeys yet."
 msgstr ""
 
-#: templates/settings.html:72 templates/settings.html:276
+#: templates/settings.html:73 templates/settings.html:283
 msgid "Delete"
 msgstr ""
 
-#: templates/settings.html:73
+#: templates/settings.html:74
 msgid "Passkey name is required."
 msgstr ""
 
-#: templates/settings.html:76
+#: templates/settings.html:77
 msgid "Preparing passkey registration..."
 msgstr ""
 
-#: templates/settings.html:78
+#: templates/settings.html:79
 msgid "Confirm on your device to create the passkey..."
 msgstr ""
 
-#: templates/settings.html:80
+#: templates/settings.html:81
 msgid "Passkey registration failed."
 msgstr ""
 
-#: templates/settings.html:81
+#: templates/settings.html:82
 msgid "Passkey added."
 msgstr ""
 
-#: templates/settings.html:87
+#: templates/settings.html:88
 msgid ""
 "Your new token was created. It can take up to a minute before you can "
 "sign in with it."
 msgstr ""
 
-#: templates/settings.html:88
+#: templates/settings.html:89
 msgid "Failed to add passkey."
 msgstr ""
 
-#: templates/settings.html:89
+#: templates/settings.html:90
 #, python-brace-format
 msgid "Delete passkey \"{name}\"?"
 msgstr ""
 
-#: templates/settings.html:91
+#: templates/settings.html:92
 msgid "Passkey deleted."
 msgstr ""
 
-#: templates/settings.html:92
+#: templates/settings.html:93
 msgid "Failed to update passkey."
 msgstr ""
 
-#: templates/settings.html:93
+#: templates/settings.html:94
 msgid "Failed to load phones."
 msgstr ""
 
-#: templates/settings.html:94
+#: templates/settings.html:95
 msgid "No phones enrolled yet."
 msgstr ""
 
-#: templates/settings.html:96
+#: templates/settings.html:97
 msgid "Preparing enrollment..."
 msgstr ""
 
-#: templates/settings.html:99
+#: templates/settings.html:100
 msgid "Phone enrolled."
 msgstr ""
 
-#: templates/settings.html:101
+#: templates/settings.html:102
 #, python-brace-format
 msgid "Remove phone \"{name}\"?"
 msgstr ""
 
-#: templates/settings.html:102
+#: templates/settings.html:103
 msgid "Failed to remove phone."
 msgstr ""
 
-#: templates/settings.html:103
+#: templates/settings.html:104
 msgid "Phone removed."
 msgstr ""
 
-#: templates/settings.html:104
+#: templates/settings.html:105
 msgid "Failed to update phone."
 msgstr ""
 
-#: templates/settings.html:105
+#: templates/settings.html:106
 msgid "Failed to load authenticator apps."
 msgstr ""
 
-#: templates/settings.html:106
+#: templates/settings.html:107
 msgid "No authenticator apps set up yet."
 msgstr ""
 
-#: templates/settings.html:107
+#: templates/settings.html:108
 msgid "Preparing setup..."
 msgstr ""
 
-#: templates/settings.html:110
+#: templates/settings.html:111
 msgid "Verifying code..."
 msgstr ""
 
-#: templates/settings.html:112
+#: templates/settings.html:113
 msgid "Authenticator app added."
 msgstr ""
 
-#: templates/settings.html:113
+#: templates/settings.html:114
 #, python-brace-format
 msgid "Remove authenticator app \"{name}\"?"
 msgstr ""
 
-#: templates/settings.html:115
+#: templates/settings.html:116
 msgid "Authenticator app removed."
 msgstr ""
 
-#: templates/settings.html:117 templates/settings.html:216
-#: templates/settings.html:227 templates/settings.html:428
+#: templates/settings.html:118 templates/settings.html:223
+#: templates/settings.html:234 templates/settings.html:459
 msgid "Change PIN"
 msgstr ""
 
-#: templates/settings.html:118
+#: templates/settings.html:119
 #, python-brace-format
 msgid "You have the maximum number of tokens of this type ({max})."
 msgstr ""
 
-#: templates/settings.html:119
+#: templates/settings.html:120
 #, python-brace-format
 msgid ""
 "New PIN for \"{name}\". The app keeps working, sign in with the new PIN "
 "followed by its code."
 msgstr ""
 
-#: templates/settings.html:120
-msgid "Default token"
-msgstr ""
-
 #: templates/settings.html:121
-msgid "Make default token"
+#, python-brace-format
+msgid "PIN for \"{name}\". A login asks for it after the phone answered."
 msgstr ""
 
 #: templates/settings.html:122
+#, python-brace-format
+msgid ""
+"\"{name}\" needs a PIN before it can be used to sign in. A login asks for"
+" it after the phone answered."
+msgstr ""
+
+#: templates/settings.html:123 templates/settings.html:394
+msgid "Set PIN"
+msgstr ""
+
+#: templates/settings.html:124
+msgid "PIN set"
+msgstr ""
+
+#: templates/settings.html:125
+msgid "No PIN"
+msgstr ""
+
+#: templates/settings.html:126
+msgid "No PIN, required"
+msgstr ""
+
+#: templates/settings.html:127
+msgid "Default token"
+msgstr ""
+
+#: templates/settings.html:128
+msgid "Make default token"
+msgstr ""
+
+#: templates/settings.html:129
 #, python-brace-format
 msgid ""
 "Make \"{name}\" your default token? Your current one keeps working under "
 "a new name."
 msgstr ""
 
-#: templates/settings.html:123
+#: templates/settings.html:130
 #, python-brace-format
 msgid "Name for your current default token (\"{name}\"), which keeps working:"
 msgstr ""
 
-#: templates/settings.html:124
+#: templates/settings.html:131
 msgid "Failed to load security keys."
 msgstr ""
 
-#: templates/settings.html:125
+#: templates/settings.html:132
 msgid "No security keys registered yet."
 msgstr ""
 
-#: templates/settings.html:126
+#: templates/settings.html:133
 msgid "Key name is required."
 msgstr ""
 
-#: templates/settings.html:127
+#: templates/settings.html:134
 msgid "Touch your security key..."
 msgstr ""
 
-#: templates/settings.html:128
+#: templates/settings.html:135
 msgid "Registering security key..."
 msgstr ""
 
-#: templates/settings.html:129
+#: templates/settings.html:136
 msgid "Security key registered."
 msgstr ""
 
-#: templates/settings.html:130
+#: templates/settings.html:137
 msgid "Failed to register security key."
 msgstr ""
 
-#: templates/settings.html:132
+#: templates/settings.html:139
 msgid "Failed to update security key."
 msgstr ""
 
-#: templates/settings.html:133
+#: templates/settings.html:140
 #, python-brace-format
 msgid "Delete security key \"{name}\"?"
 msgstr ""
 
-#: templates/settings.html:134
+#: templates/settings.html:141
 msgid "You are signed in with this one. Sign in with another factor to remove it."
 msgstr ""
 
-#: templates/settings.html:135
+#: templates/settings.html:142
 msgid ""
 "You are signed in with this one. Sign in with another factor to switch it"
 " off."
 msgstr ""
 
-#: templates/settings.html:136
+#: templates/settings.html:143
 msgid "Please enter a name for your current default token."
 msgstr ""
 
-#: templates/settings.html:138
+#: templates/settings.html:145
 msgid "Default token changed."
 msgstr ""
 
-#: templates/settings.html:139
+#: templates/settings.html:146
 msgid "Confirmed. Press the button again to continue."
 msgstr ""
 
-#: templates/settings.html:140
+#: templates/settings.html:147
 msgid "Enabled"
 msgstr ""
 
-#: templates/settings.html:141
+#: templates/settings.html:148
 msgid "Disabled"
 msgstr ""
 
-#: templates/settings.html:142
+#: templates/settings.html:149
 msgid "Failed to load consents."
 msgstr ""
 
-#: templates/settings.html:143
+#: templates/settings.html:150
 msgid "No connected applications."
 msgstr ""
 
-#: templates/settings.html:144
+#: templates/settings.html:151
 msgid "Scopes:"
 msgstr ""
 
-#: templates/settings.html:145
+#: templates/settings.html:152
 msgid "Granted:"
 msgstr ""
 
-#: templates/settings.html:146
+#: templates/settings.html:153
 msgid "Disconnect"
 msgstr ""
 
-#: templates/settings.html:147
+#: templates/settings.html:154
 #, python-brace-format
 msgid ""
 "Disconnect \"{name}\"? Active sessions for this application will be "
 "terminated."
 msgstr ""
 
-#: templates/settings.html:149
+#: templates/settings.html:156
 msgid "Disconnected."
 msgstr ""
 
-#: templates/settings.html:150
+#: templates/settings.html:157
 msgid "Failed to load sessions."
 msgstr ""
 
-#: templates/settings.html:151
+#: templates/settings.html:158
 msgid "No active sessions."
 msgstr ""
 
-#: templates/settings.html:152
+#: templates/settings.html:159
 msgid "This session"
 msgstr ""
 
-#: templates/settings.html:153
+#: templates/settings.html:160
 msgid "End session"
 msgstr ""
 
-#: templates/settings.html:154
+#: templates/settings.html:161
 msgid ""
 "End this session? Applications you signed in to with it will be signed "
 "out."
 msgstr ""
 
-#: templates/settings.html:157
+#: templates/settings.html:164
 msgid "Login:"
 msgstr ""
 
-#: templates/settings.html:158
+#: templates/settings.html:165
 msgid "Expires:"
 msgstr ""
 
-#: templates/settings.html:159
+#: templates/settings.html:166
 msgid "Client:"
 msgstr ""
 
-#: templates/settings.html:160
+#: templates/settings.html:167
 msgid "Token:"
 msgstr ""
 
-#: templates/settings.html:163
+#: templates/settings.html:170
 msgid "Admin access enabled."
 msgstr ""
 
-#: templates/settings.html:164
+#: templates/settings.html:171
 msgid "Admin access disabled."
 msgstr ""
 
-#: templates/settings.html:166
+#: templates/settings.html:173
 msgid "Failed to save recovery mail."
 msgstr ""
 
-#: templates/settings.html:167
+#: templates/settings.html:174
 msgid "Recovery mail saved."
 msgstr ""
 
-#: templates/settings.html:168
+#: templates/settings.html:175
 msgid "Recovery mail removed."
 msgstr ""
 
-#: templates/settings.html:169
+#: templates/settings.html:176
 msgid "Please enter a valid e-mail address."
 msgstr ""
 
-#: templates/settings.html:170
+#: templates/settings.html:177
 msgid "No recovery address set."
 msgstr ""
 
-#: templates/settings.html:171
+#: templates/settings.html:178
 msgid "Remove your recovery e-mail address?"
 msgstr ""
 
-#: templates/settings.html:182
+#: templates/settings.html:189
 msgid "Loading your settings..."
 msgstr ""
 
-#: templates/settings.html:193 templates/settings.html:204
+#: templates/settings.html:200 templates/settings.html:211
 msgid "Change Password"
 msgstr ""
 
-#: templates/settings.html:195
+#: templates/settings.html:202
 msgid "Current Password"
 msgstr ""
 
-#: templates/settings.html:218
+#: templates/settings.html:225
 msgid "Current PIN"
 msgstr ""
 
-#: templates/settings.html:221 templates/settings.html:423
+#: templates/settings.html:228 templates/settings.html:389
+#: templates/settings.html:454
 msgid "New PIN"
 msgstr ""
 
-#: templates/settings.html:224 templates/settings.html:425
+#: templates/settings.html:231 templates/settings.html:391
+#: templates/settings.html:456
 msgid "Confirm New PIN"
 msgstr ""
 
-#: templates/settings.html:238
+#: templates/settings.html:245
 msgid "Login Token"
 msgstr ""
 
-#: templates/settings.html:239
+#: templates/settings.html:246
 msgid ""
 "Re-deploy your login token. This will replace your current login token "
 "with a new one."
 msgstr ""
 
-#: templates/settings.html:240
+#: templates/settings.html:247
 msgid "Re-deploy Login Token"
 msgstr ""
 
-#: templates/settings.html:246 templates/settings.html:249
+#: templates/settings.html:253 templates/settings.html:256
 msgid "Language"
 msgstr ""
 
-#: templates/settings.html:247
+#: templates/settings.html:254
 msgid ""
 "Choose your preferred language. \"Browser default\" follows the language "
 "sent by your browser."
 msgstr ""
 
-#: templates/settings.html:251
+#: templates/settings.html:258
 msgid "Browser default"
 msgstr ""
 
-#: templates/settings.html:267
+#: templates/settings.html:274
 msgid "Device Tokens"
 msgstr ""
 
-#: templates/settings.html:269
+#: templates/settings.html:276
 msgid "e.g. my phone, work laptop"
 msgstr ""
 
-#: templates/settings.html:270
+#: templates/settings.html:277
 msgid "Add Device Token"
 msgstr ""
 
-#: templates/settings.html:271
+#: templates/settings.html:278
 msgid "Existing Device Tokens"
 msgstr ""
 
-#: templates/settings.html:272
+#: templates/settings.html:279
 msgid "No device tokens yet."
 msgstr ""
 
-#: templates/settings.html:273
+#: templates/settings.html:280
 msgid "New password:"
 msgstr ""
 
-#: templates/settings.html:274
+#: templates/settings.html:281
 msgid "Copy"
 msgstr ""
 
-#: templates/settings.html:275
+#: templates/settings.html:282
 msgid "This password is shown only once. Copy it now."
 msgstr ""
 
-#: templates/settings.html:277
+#: templates/settings.html:284
 msgid "Token Type"
 msgstr ""
 
-#: templates/settings.html:279
+#: templates/settings.html:286
 msgid "Authenticator app (TOTP)"
 msgstr ""
 
-#: templates/settings.html:280
+#: templates/settings.html:287
 msgid "TOTP"
 msgstr ""
 
-#: templates/settings.html:281
+#: templates/settings.html:288
 msgid "Scan this code with your authenticator app:"
 msgstr ""
 
-#: templates/settings.html:283 templates/settings.html:402
+#: templates/settings.html:290 templates/settings.html:428
 msgid "TOTP code"
 msgstr ""
 
-#: templates/settings.html:284
+#: templates/settings.html:291
 msgid "This code is shown only once. Scan it now."
 msgstr ""
 
-#: templates/settings.html:285
+#: templates/settings.html:292
 #, python-brace-format
 msgid "You have the maximum number of device tokens for this role ({max})."
 msgstr ""
 
-#: templates/settings.html:292
+#: templates/settings.html:299
 msgid "Passkeys"
 msgstr ""
 
-#: templates/settings.html:293
+#: templates/settings.html:300
 msgid ""
 "Sign in without a password using a passkey on this device or a synced "
 "credential provider (iCloud Keychain, Google Password Manager, 1Password,"
 " ...)."
 msgstr ""
 
-#: templates/settings.html:299 templates/settings.html:304
+#: templates/settings.html:306 templates/settings.html:311
 msgid "Add Passkey"
 msgstr ""
 
-#: templates/settings.html:302
+#: templates/settings.html:309
 msgid "Passkey Name"
 msgstr ""
 
-#: templates/settings.html:303
+#: templates/settings.html:310
 msgid "e.g. my iPhone, work laptop"
 msgstr ""
 
-#: templates/settings.html:309
+#: templates/settings.html:316
 msgid "Existing Passkeys"
 msgstr ""
 
-#: templates/settings.html:318
+#: templates/settings.html:325
 msgid "Security Keys (FIDO2)"
 msgstr ""
 
-#: templates/settings.html:319
+#: templates/settings.html:326
 msgid ""
 "Sign in with a hardware security key (YubiKey, Nitrokey, Titan, ...). The"
 " key is plugged in or held to the device, and never leaves your hands."
 msgstr ""
 
-#: templates/settings.html:322 templates/settings.html:327
+#: templates/settings.html:329 templates/settings.html:334
 msgid "Add Security Key"
 msgstr ""
 
-#: templates/settings.html:325
+#: templates/settings.html:332
 msgid "Key Name"
 msgstr ""
 
-#: templates/settings.html:326
+#: templates/settings.html:333
 msgid "e.g. my YubiKey, backup key"
 msgstr ""
 
-#: templates/settings.html:332
+#: templates/settings.html:339
 msgid "Registered Keys"
 msgstr ""
 
-#: templates/settings.html:344
+#: templates/settings.html:351
 msgid ""
 "Sign in by confirming on your phone. Scan the code with the tiqr app, or "
 "tap the link if you are reading this on the phone itself."
 msgstr ""
 
-#: templates/settings.html:347 templates/settings.html:352
+#: templates/settings.html:354 templates/settings.html:359
 msgid "Add Phone"
 msgstr ""
 
-#: templates/settings.html:351 templates/settings.html:393
+#: templates/settings.html:358 templates/settings.html:419
 msgid "e.g. my phone, work phone"
 msgstr ""
 
-#: templates/settings.html:367
+#: templates/settings.html:374
 msgid ""
 "Scan this code with the tiqr app. You need the code on a different screen"
 " from the phone: the app only takes it through its own scanner. Waiting "
 "for your phone..."
 msgstr ""
 
-#: templates/settings.html:375
+#: templates/settings.html:401
 msgid "Enrolled Phones"
 msgstr ""
 
-#: templates/settings.html:386
+#: templates/settings.html:412
 msgid ""
 "Sign in with your PIN followed by the six-digit code from an "
 "authenticator app (e.g. FreeOTP, Aegis, Google Authenticator)."
 msgstr ""
 
-#: templates/settings.html:389 templates/settings.html:394
+#: templates/settings.html:415 templates/settings.html:420
 msgid "Add Authenticator App"
 msgstr ""
 
-#: templates/settings.html:400
+#: templates/settings.html:426
 msgid "Scan this code with your authenticator app, or enter the secret by hand."
 msgstr ""
 
-#: templates/settings.html:406
-msgid ""
-"Remember the PIN: you sign in with the PIN followed by the code from the "
-"app. Both are shown only once."
-msgstr ""
-
-#: templates/settings.html:408
+#: templates/settings.html:439
 msgid "Code from the app"
 msgstr ""
 
-#: templates/settings.html:411
+#: templates/settings.html:442
 msgid "Verify"
 msgstr ""
 
-#: templates/settings.html:435
+#: templates/settings.html:466
 msgid "Authenticator Apps"
 msgstr ""
 
-#: templates/settings.html:449
+#: templates/settings.html:480
 msgid "Recovery E-Mail"
 msgstr ""
 
-#: templates/settings.html:450
+#: templates/settings.html:481
 msgid ""
 "If you lose access to your default token, a re-deploy link is sent to "
 "this address. Keep it under an account only you control (private mailbox,"
 " not your work address). Editing requires re-authentication."
 msgstr ""
 
-#: templates/settings.html:476
+#: templates/settings.html:507
 msgid "Admin Access"
 msgstr ""
 
-#: templates/settings.html:477
+#: templates/settings.html:508
 msgid ""
 "Allow administrators to set a temporary password on your account for "
 "support purposes. Turn off when no longer needed."
 msgstr ""
 
-#: templates/settings.html:484
+#: templates/settings.html:515
 msgid "Allow admin access"
 msgstr ""
 
-#: templates/settings.html:496
+#: templates/settings.html:527
 msgid "Active Sessions"
 msgstr ""
 
-#: templates/settings.html:498
+#: templates/settings.html:529
 msgid ""
 "Where your account is currently logged in on this site. Ending a session "
 "also ends what it opened (applications you signed in to with it)."
 msgstr ""
 
-#: templates/settings.html:507
+#: templates/settings.html:538
 msgid "Connected Applications"
 msgstr ""
 
-#: templates/settings.html:509
+#: templates/settings.html:540
 msgid ""
 "Applications you have granted access to your account. Disconnecting "
 "removes the approval and terminates the application's active session."

@@ -45,6 +45,8 @@ modules = [
 	'otpme.lib.host',
 	'otpme.lib.sotp',
 	'otpme.lib.trash',
+	# The command restore_object of mgmtd (otpme-tool restore -f).
+	'otpme.lib.backup',
 	'otpme.lib.deploy',
 	'otpme.lib.inventory',
 	'otpme.lib.classes.data_objects',

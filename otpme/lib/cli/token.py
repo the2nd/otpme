@@ -144,6 +144,17 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
         max_roles = limit
         max_scopes = limit
         max_policies = limit
+    # The site this node is of, whose failed logins it has. Not
+    # config.site/realm: --api -s/-r set those to the ones asked for.
+    try:
+        node_realm = config.host_data['realm']
+        node_site = config.host_data['site']
+    except Exception:
+        node_realm = None
+        node_site = None
+    if not node_realm or not node_site:
+        node_realm = config.realm
+        node_site = config.site
     for token_uuid in token_order:
         row = []
         _id_attr = token_data[token_uuid][id_attr]
@@ -364,13 +375,22 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                 if not group_enabled:
                     group_status_string = " (D)"
                 else:
-                    if group_site == config.site:
+                    # Failed logins are counted on the site of the
+                    # accessgroup, and only its nodes have them: so only
+                    # for groups of the site this node is of. Not
+                    # config.site, which --api -s sets to the site
+                    # asked for, the token's site.
+                    if group_site == node_site:
                         if user_is_blocked(user_uuid=owner_uuid,
                                         access_group=group_name,
-                                        realm=realm, site=site):
+                                        realm=node_realm,
+                                        site=node_site):
                             group_status_string = " (B)"
                         else:
-                            group_failcount = user_failcount(owner_uuid, group_name)
+                            group_failcount = user_failcount(owner_uuid,
+                                                            group_name,
+                                                            realm=node_realm,
+                                                            site=node_site)
                             if group_failcount > 0:
                                 group_status_string = f" ({group_failcount})"
                             else:

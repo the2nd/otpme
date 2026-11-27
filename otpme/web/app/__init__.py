@@ -126,6 +126,25 @@ def _inject_site_maintenance():
     except Exception:
         return {'site_maintenance': False}
 
+# Every URL of a static file carries the mtime of the file (?v=). The
+# files are sent without Cache-Control, so a browser may take one from
+# its cache without asking: after an update a page then ran the old
+# script against the new template and the new server. With the mtime
+# in the URL a changed file is a new URL. For every url_for('static'),
+# in the templates and in the code.
+@app.url_defaults
+def _static_file_version(endpoint, values):
+    if endpoint != 'static' or 'v' in values:
+        return
+    filename = values.get('filename')
+    if not filename:
+        return
+    path = os.path.join(app.static_folder, filename)
+    try:
+        values['v'] = int(os.stat(path).st_mtime)
+    except OSError:
+        pass
+
 lm = LoginManager()
 lm.init_app(app)
 # Plain GET navigation to a @login_required route (e.g. /settings)

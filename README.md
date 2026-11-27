@@ -168,87 +168,193 @@ warning below — do not run this in production yet.
 
 ---
 
-# Installation instructions
+# Installation
 
 > **Warning:** OTPme is alpha software. Do not use it in production. Expect breaking changes, incomplete features and bugs.
 
-Full documentation is available at [https://otpme.readthedocs.io](https://otpme.readthedocs.io).
+The full documentation is at [https://otpme.readthedocs.io](https://otpme.readthedocs.io).
+These steps install OTPme on Debian 12 (bookworm, Python 3.11). Every machine of
+a realm is either a **node** (a server of the realm) or a **host** (a client
+that joins it). Install the same way on both; the pip install variant below
+decides what the machine can do.
 
-Manpages can be installed with:
+## Debian packages
+
+Needed on every machine:
 
 ```bash
-otpme-install-manpages
+apt-get install python3.11-venv python3-dev build-essential cmake gcc gobjc++ \
+    pkg-config python3-pybind11 libacl1-dev libnss-cache liboath0 liboath-dev \
+    libpcsclite1 libpcsclite-dev libpq-dev libre2-9 libre2-dev libsystemd-dev \
+    postgresql postgresql-server-dev-all redis redis-server redis-tools \
+    dbus-x11 fuse3 libpam-python ykcs11 pwgen
 ```
 
-## Install debian dependencies
-apt-get install python3.11-venv gobjc++ python3-pybind11 python3-dev build-essential cmake gcc dbus-x11 freeradius freeradius-python3 haproxy libacl1-dev libnss-cache liboath0 liboath-dev libpcsclite1 libpq-dev libre2-9 libre2-dev libsystemd-dev pkg-config postgresql postgresql-server-dev-all pwgen pyflakes3 redis redis-server redis-tools libpcsclite-dev ykcs11 fuse3 libpam-python
+Only on a node, for RADIUS and the floating IP of the cluster:
 
-### Disable installed services
-systemctl stop redis  
-systemctl disable redis  
-systemctl stop postgresql  
-systemctl disable postgresql  
-systemctl stop freeradius  
-systemctl disable freeradius  
-systemctl stop haproxy  
-systemctl disable haproxy  
+```bash
+apt-get install freeradius freeradius-python3 haproxy
+```
 
-## Install otpme
+OTPme starts PostgreSQL, Redis, FreeRADIUS and HAProxy itself, with its own
+configuration. Stop the services Debian started and keep them from starting
+at boot:
 
-### Add otpme system user
+```bash
+systemctl disable --now postgresql redis-server
+# On a node:
+systemctl disable --now freeradius haproxy
+```
+
+## The OTPme user and NSS
+
+```bash
+# OTPme runs its daemons as this user.
 useradd -r -U -d /var/lib/otpme otpme
+```
 
-### Enable nsswitch nsscache module
-Edit /etc/nsswitch.conf and append 'cache' to the lines passwd, shadow and group.
+Users and groups of OTPme reach the system through libnss-cache. In
+`/etc/nsswitch.conf`, add `cache` at the end of the lines `passwd`, `group`
+and `shadow`:
 
-### Create python venv
-python3 -m venv /opt/otpme  
+```
+passwd:         files systemd cache
+group:          files systemd cache
+shadow:         files systemd cache
+```
+
+## Install OTPme
+
+OTPme lives in a venv in `/opt/otpme`. Its programs are in `/opt/otpme/bin`.
+
+```bash
+python3 -m venv /opt/otpme
 . /opt/otpme/bin/activate
-
-### Install otpme and dependencies
 pip3 install cython
+```
 
-Pick the install variant matching what this machine should do:
+Then pick the variant for what the machine should do:
 
 | Command | Role |
 |---|---|
-| `pip3 install otpme` | **host** — client + otpme-agent + PAM + nsscache + offline login. Default. |
-| `pip3 install 'otpme[backuphost]'` | **backup host** — backup server for nodes, shares and hosts. |
-| `pip3 install 'otpme[ssohost]'` | **SSO portal host** — front-end for the SSO/OIDC web portal. Holds no backend secrets, so it can be deployed into the DMZ. |
-| `pip3 install 'otpme[node]'` | **node** — full server install, all features. |
-| `pip3 install 'otpme[node,dev]'` | full server + dev tools (`pytest`, `coverage`, `ruff`). |
+| `pip3 install otpme` | **host** — client, otpme-agent, PAM, nsscache, offline login. |
+| `pip3 install 'otpme[backuphost]'` | **backup host** — a host that takes the backups of nodes, shares and hosts. |
+| `pip3 install 'otpme[ssohost]'` | **SSO host** — a host that runs the SSO/OIDC portal. It holds no token secrets, so it can stand in a DMZ. |
+| `pip3 install 'otpme[node]'` | **node** — everything, including the two above. |
+| `pip3 install 'otpme[node,dev]'` | node plus the tools for development (`pytest`, `coverage`, `ruff`). |
 
-The `backuphost` and `ssohost` roles are activated by setting
-`BACKUP_SERVER` resp. `SSO_SERVER` to `True` in `/etc/otpme/otpme.conf`.
+A backup host or SSO host also needs `BACKUP_SERVER="True"` or
+`SSO_SERVER="True"` in `/etc/otpme/otpme.conf`, see the backup and SSO chapters
+of the Getting Started guide. Without the packages of `ssohost`, controld logs
+`Failed to ensure daemon: httpd: No module named 'gunicorn'`.
 
-## Copy configuration files
-cp -a /opt/otpme/lib/python3.11/site-packages/etc/otpme /etc/  
+On a node, `otpme-tool radius test --mschap` sends the NAS-Identifier of
+its test request only with a fork of `radius-eap-mschapv2-client`; the
+release on PyPI does not send it yet. Install the fork after OTPme. The fork
+is version 1.0.4, which `otpme[node]` accepts, so a later
+`pip3 install 'otpme[node]'` keeps it; `pip3 install --upgrade` puts the
+newer release from PyPI back:
+
+```bash
+pip3 install git+https://github.com/the2nd/RADIUS-EAP-MSCHAPv2-Python-client
+```
+
+Put `/opt/otpme/bin` on the `PATH` of root, for example in
+`/etc/profile.d/otpme.sh`:
+
+```bash
+export PATH="/opt/otpme/bin:$PATH"
+```
+
+## Configuration files
+
+pip puts the configuration files and the manpages into the venv. Copy the
+configuration to `/etc/otpme` and install the manpages:
+
+```bash
+cp -a /opt/otpme/lib/python3.11/site-packages/etc/otpme /etc/
 cp -a /etc/otpme/otpme.conf.dist /etc/otpme/otpme.conf
+otpme-install-manpages
+```
 
-### Edit /etc/otpme/otpme.conf
+In `/etc/otpme/otpme.conf`, set the `pg_ctl` of the PostgreSQL that Debian
+installed (15 on bookworm):
+
+```
 POSTGRES_PG_CTL_BIN="/usr/lib/postgresql/15/bin/pg_ctl"
+```
 
-### Create PYTHONPATH file with path to venv (e.g. /opt/otpme/lib/python3.11/site-packages/)
-/etc/otpme/PYTHONPATH
+The PAM module runs in the Python of the system, not in the venv. It finds
+the packages of the venv through `/etc/otpme/PYTHONPATH`:
 
-## Init your otpme realm
-otpme-realm --api -ddee --color-logs -f init --ca-key-len 2048 --site-key-len 2048 --node-key-len 2048 --dicts english,en-top10000,common-passwords,us-female,us-male,us-surnames,abbreviations-it --id-ranges "uidNumber:s:100000-200000,gidNumber:s:100000-200000" yourrealm.tld yoursite localhost 127.0.0.1  
+```bash
+echo /opt/otpme/lib/python3.11/site-packages/ > /etc/otpme/PYTHONPATH
+```
 
-Note: Scan the generated QR code with an authenticator app and note the PIN of the admin token.
+To use a YubiKey with the PAM module, stop the gpg-agent of systemd from
+taking the card:
 
-## Start OTPme daemons
-otpme-controld start
+```bash
+systemctl --global mask --now gpg-agent.service gpg-agent.socket \
+    gpg-agent-ssh.socket gpg-agent-extra.socket gpg-agent-browser.socket
+```
 
-## Login with admin token
-You need to input pin+otp.  
-otpme-tool login
+## First steps
 
-## Add optional U2F/fido2 attestation certificates from https://developers.yubico.com/FIDO/yubico-fido-ca-certs.txt.
-wget https://developers.yubico.com/FIDO/yubico-fido-ca-1.pem  
-wget https://developers.yubico.com/FIDO/yubico-fido-ca-2.pem  
-otpme-site add_fido2_ca_cert yoursite yubico-fido-ca-1.pem  
-otpme-site add_fido2_ca_cert yoursite yubico-fido-ca-2.pem  
-otpme-site config yoursite check_fido2_attestation_cert True  
+The [Getting Started guide](https://otpme.readthedocs.io/en/latest/getting-started/)
+goes on from here. Its first chapters set up a working realm:
 
-## Disable gpg-agent (systemd) to use yubikey/GPG card with the PAM module.
-systemctl --global mask --now gpg-agent.service gpg-agent.socket gpg-agent-ssh.socket gpg-agent-extra.socket gpg-agent-browser.socket  
+1. **Initialize a Realm** — `otpme-realm init` on the first node. It creates
+   the realm, the first site and its CAs, and the admin user `root`. Keep the
+   token secret and the PIN it shows; OTPme shows them only once.
+2. **Start the Daemons** — `otpme-controld start`, then `otpme-cluster status`.
+3. **Allow Local Management Without OTPme Login** — `USE_MGMTD_SOCKET` lets
+   root on a node manage OTPme through the local socket.
+4. **Configure Management and SSO FQDNs** and their certificates.
+5. **Join host1** — `otpme-tool join` on the first host.
+6. **Configure PAM on host1** — log in with OTPme.
+7. **Site Admin with a YubiKey** — a personal admin instead of `root`.
+
+The DNS records a realm needs are at the start of the guide. A realm for a
+first test can also be made with `localhost 127.0.0.1` as FQDN and address,
+on one node and without hosts.
+
+## Installing from Git
+
+For development, run OTPme straight from a clone. The venv then holds only
+the dependencies, the code comes from the clone:
+
+```bash
+python3 -m venv /opt/otpme
+. /opt/otpme/bin/activate
+pip3 install cython
+git clone https://github.com/the2nd/otpme.git /opt/otpme/otpme
+cd /opt/otpme/otpme
+# Install the dependencies of a node (or of the role you need) ...
+pip3 install '.[node]'
+# ... and remove OTPme itself from the venv again, then link the programs
+# in /usr/local/bin to the clone.
+./switch_install.sh git
+echo /opt/otpme/lib/python3.11/site-packages/ > /etc/otpme/PYTHONPATH
+```
+
+`switch_install.sh git` runs `pip3 uninstall otpme` and links every program
+in `/usr/local/bin` to `otpme/bin/command.py` of the clone, which finds the
+clone by its own path. The configuration files come from `deploy/` of the
+clone, to the places a pip install has them:
+
+```bash
+mkdir -p /etc/otpme/deploy
+cp -a deploy/otpme.conf.dist deploy/schema deploy/dicts deploy/scripts /etc/otpme/
+cp -a deploy/pam /etc/otpme/deploy/
+cp -a /etc/otpme/otpme.conf.dist /etc/otpme/otpme.conf
+```
+
+> **Warning:** Check that `/opt/otpme/lib/python3.11/site-packages/otpme` is
+> not a symlink to the clone. Older setups linked it there. With that link,
+> `pip3 install .` writes the files of the package into the clone, and
+> `pip3 uninstall otpme` (also the one in `switch_install.sh git`) deletes
+> them from it — the whole `otpme/` directory of the clone. Remove the
+> link first (`rm /opt/otpme/lib/python3.11/site-packages/otpme`); the
+> programs find the clone without it. If it happened, `git checkout -- otpme`
+> brings the files back.

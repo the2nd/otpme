@@ -90,6 +90,9 @@ SITE_UPGRADES = [
                 (7, "0.3.0a288", "upgrade_base_aclgroup_names"),
                 (8, "0.3.0a288", "upgrade_aclgroup_inherits"),
                 (9, "0.3.0a289", "upgrade_sso_terms"),
+                (10, "0.3.0a293", "upgrade_swbundle_unit"),
+                (11, "0.3.0a293", "upgrade_ldap_timestamps"),
+                (12, "0.3.0a293", "upgrade_modify_timestamp_index"),
                 ]
 
 def get_upgrade_level_string(upgrade_level):
@@ -101,6 +104,40 @@ def get_upgrade_level_string(upgrade_level):
         if number == upgrade_level:
             return f"{number} ({version})"
     return str(upgrade_level)
+
+class UpgradeProgress(object):
+    """ Signs of life of an upgrade that walks all objects of a site.
+
+    A job that sends nothing for job_timeout seconds (60) is taken for
+    hung and stopped. Upgrade 11 wrote every object one by one without a
+    word and was stopped half way on a big site ("Job 'site upgrade
+    koblenz' timed out."). tick() after each object sends a keepalive
+    every KEEPALIVE seconds, and says how far it got every SAY seconds.
+    """
+    KEEPALIVE = 5
+    SAY = 30
+
+    def __init__(self, total, callback):
+        self.total = total
+        self.callback = callback
+        self.done = 0
+        now = time.time()
+        self.last_keepalive = now
+        self.last_said = now
+
+    def tick(self):
+        self.done += 1
+        now = time.time()
+        if now - self.last_said >= self.SAY:
+            msg = _("Objects done: {done} of {total}")
+            msg = msg.format(done=self.done, total=self.total)
+            self.callback.send(msg)
+            self.last_said = now
+            self.last_keepalive = now
+            return
+        if now - self.last_keepalive >= self.KEEPALIVE:
+            self.callback.keepalive()
+            self.last_keepalive = now
 
 # The logo of the SSO portal: what it may be, and how big. It is part of
 # the site object, which every node and host of the realm syncs, so it
@@ -1379,6 +1416,19 @@ def register_config():
                                     setter=backup_server_setter,
                                     getter=backup_server_getter,
                                     orphans=uuid_orphans,
+                                    object_types=object_types)
+    # The certificate the backup server has to show, see
+    # otpme-backup get_server_fp. Without it no backup of a node or
+    # share runs.
+    def backup_host_fp_setter(backup_host_fp, callback=JobCallback, **kwargs):
+        from otpme.lib.classes.backup import normalize_server_fp
+        try:
+            return normalize_server_fp(backup_host_fp)
+        except OTPmeException as e:
+            raise ValueError(str(e)) from e
+    config.register_config_parameter(name="backup_host_fp",
+                                    ctype=str,
+                                    setter=backup_host_fp_setter,
                                     object_types=object_types)
     # Backup time.
     def backup_time_setter(backup_time, **kwargs):
@@ -3906,6 +3956,11 @@ class Site(OTPmeObject):
                             "CERT",
                             "ACLS",
                             "MASTER",
+                            # The parent of a sub site. Without it the
+                            # master site did not know a sub site for
+                            # one, and kept it when its parent site was
+                            # deleted.
+                            "SUB",
                             "USER_ROLE",
                             "TRUSTED_SITES",
                             "EXTENSIONS",
@@ -3943,6 +3998,10 @@ class Site(OTPmeObject):
                             "CONFIG_PARAMS:deploy_passkey_reauth",
                             "CONFIG_PARAMS:deploy_tiqr_token_reauth",
                             "CONFIG_PARAMS:deploy_totp_token_reauth",
+                            # Whether a tiqr login asks for the PIN of
+                            # the token, asked by the portal of another
+                            # site (TiqrToken.pin_required()).
+                            "CONFIG_PARAMS:tiqr_require_pin",
                             # Off by default, so a portal that cannot
                             # see them would refuse every user of ours.
                             "CONFIG_PARAMS:sso_allow_passkey_mgmt",
@@ -4636,7 +4695,7 @@ class Site(OTPmeObject):
                 msg = msg.format(fqdn=fqdn)
                 return callback.error(msg)
 
-        msg = _("Change mgmt FQDN of site '{site_name}' to '{fqdn}'? This also creates a new mgmt certificate.: ")
+        msg = _("This also creates a new mgmt certificate. Change mgmt FQDN of site '{site_name}' to '{fqdn}'?: ")
         msg = msg.format(site_name=self.name, fqdn=fqdn)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -4680,7 +4739,7 @@ class Site(OTPmeObject):
                 msg = msg.format(fqdn=fqdn)
                 return callback.error(msg)
 
-        msg = _("Change SSO FQDN of site '{site_name}' to '{fqdn}'? This also creates a new SSO certificate.: ")
+        msg = _("This also creates a new SSO certificate. Change SSO FQDN of site '{site_name}' to '{fqdn}'?: ")
         msg = msg.format(site_name=self.name, fqdn=fqdn)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -4947,7 +5006,7 @@ class Site(OTPmeObject):
                                 _caller=_caller)
             except Exception as e:
                 return callback.error()
-        msg = _("Change SSO secret of site '{name}'? All existing SSO sessions become invalid.: ")
+        msg = _("All existing SSO sessions become invalid. Change SSO secret of site '{name}'?: ")
         msg = msg.format(name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -4989,7 +5048,7 @@ class Site(OTPmeObject):
             except Exception:
                 return callback.error()
         if not force:
-            msg = _("Rotate OIDC pairwise secret for site '{name}'? All existing pairwise 'sub' values on RPs will change.: ")
+            msg = _("All existing pairwise 'sub' values on RPs will change. Rotate OIDC pairwise secret for site '{name}'?: ")
             msg = msg.format(name=self.name)
             if not self.ask_change_confirmation(msg, force=force,
                                                 callback=callback):
@@ -5088,7 +5147,7 @@ class Site(OTPmeObject):
                                 _caller=_caller)
             except Exception as e:
                 return callback.error()
-        msg = _("Change SSO CSRF secret of site '{name}'? Forms opened in the SSO portal have to be reloaded.: ")
+        msg = _("Forms opened in the SSO portal have to be reloaded. Change SSO CSRF secret of site '{name}'?: ")
         msg = msg.format(name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -5120,7 +5179,7 @@ class Site(OTPmeObject):
                                 _caller=_caller)
             except Exception as e:
                 return callback.error()
-        msg = _("Change cluster key of site '{name}'? Nodes that do not get the new key drop out of the cluster.: ")
+        msg = _("Nodes that do not get the new key drop out of the cluster. Change cluster key of site '{name}'?: ")
         msg = msg.format(name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -5641,7 +5700,7 @@ class Site(OTPmeObject):
                     msg = msg.format(size=size)
                     return callback.error(msg)
 
-        msg = _("Generate new OIDC signing key for site '{site_name}'? The current key gets retired.: ")
+        msg = _("The current key gets retired. Generate new OIDC signing key for site '{site_name}'?: ")
         msg = msg.format(site_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -5722,7 +5781,7 @@ class Site(OTPmeObject):
         was_active = k.get("otpme_status") == "active"
 
         if not force:
-            msg = _("Revoke OIDC key '{kid}'? All tokens signed by this key will be invalidated.: ")
+            msg = _("All tokens signed by the key will be invalidated. Revoke OIDC key '{kid}'?: ")
             msg = msg.format(kid=kid)
             if not self.ask_change_confirmation(msg, force=force, callback=callback):
                 return callback.abort()
@@ -5881,7 +5940,7 @@ class Site(OTPmeObject):
         **kwargs,
         ):
         """ Renew site certificate """
-        msg = _("Renew certificate of site '{site_name}'? The old certificate gets revoked.: ")
+        msg = _("The old certificate gets revoked. Renew certificate of site '{site_name}'?: ")
         msg = msg.format(site_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -6275,7 +6334,7 @@ class Site(OTPmeObject):
             msg = msg.format(site_name=site_name)
             return callback.error(msg)
 
-        msg = _("Trust site '{trusted_site}'? The token secrets of {site_name} are then synced to {trusted_site}.: ")
+        msg = _("The token secrets of {site_name} are then synced to {trusted_site}. Trust site '{trusted_site}'?: ")
         msg = msg.format(trusted_site=site_name, site_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -6607,7 +6666,8 @@ class Site(OTPmeObject):
         if realm and realm.master == self.uuid:
             realm_master = True
 
-        upgraded = False
+        # The versions the site had not said yet, as "key (version)".
+        raised_versions = []
         # What was stored, as (key, version, count), for the end.
         summary = []
         for key in code_versions:
@@ -6629,7 +6689,7 @@ class Site(OTPmeObject):
                 self.config_versions[key] = code_version
                 if self._write(callback=callback) is False:
                     return callback.error()
-                upgraded = True
+                raised_versions.append(f"{key} ({code_version})")
             if object_type not in config.tree_object_types:
                 continue
             # The realm is of no site; it follows its master site. The
@@ -6650,7 +6710,6 @@ class Site(OTPmeObject):
                                                         callback=callback)
             if written:
                 summary.append((key, code_version, written))
-                upgraded = True
             if failed:
                 self.send_config_upgrade_summary(summary, callback)
                 msg = _("Failed to upgrade {count} objects of site '{name}': {key}")
@@ -6683,7 +6742,16 @@ class Site(OTPmeObject):
                                 verify_acls=False,
                                 callback=callback)
 
-        if not upgraded:
+        # A version the site had not said yet, for a type it has no
+        # object of to store (a new one, as swbundle), is told on its
+        # own. It came as "Stored 0 objects", as if something had been
+        # written (2026-11-27).
+        if raised_versions:
+            msg = _("Versions noted for site '{name}': {versions}")
+            msg = msg.format(name=self.name,
+                            versions=", ".join(raised_versions))
+            callback.send(msg)
+        if not summary:
             msg = _("Object configs of site '{name}' are up to date.")
             msg = msg.format(name=self.name)
             return callback.ok(msg)
@@ -6940,8 +7008,21 @@ class Site(OTPmeObject):
             #        msg = msg.format(own_realm_name=own_realm.name)
             #        return callback.error(msg, exception=PermissionDenied)
 
-            # Run parent class stuff e.g. verify ACLs.
-            result = self._prepare_add(callback=callback)
+            # A sub site belongs to its parent site, which is ours, and
+            # its admins decide about it (see otpme(7)): add:site is
+            # checked there. The realm is kept by the master site, and
+            # an admin of the parent site has nothing to say on it.
+            if self.name.startswith(f"{config.site}."):
+                if kwargs.get('verify_acls', True):
+                    parent_site = backend.get_object(uuid=config.site_uuid)
+                    if not parent_site.verify_acl("add:site"):
+                        msg = denied_msg(parent_site, "add:site")
+                        return callback.error(msg, exception=PermissionDenied)
+                result = self._prepare_add(verify_acls=False,
+                                            callback=callback)
+            else:
+                # Run parent class stuff e.g. verify ACLs.
+                result = self._prepare_add(callback=callback)
             if result is False:
                 return callback.error()
 
@@ -7563,6 +7644,239 @@ class Site(OTPmeObject):
             msg = msg.format(languages=", ".join(languages))
             callback.send(msg)
         return callback.ok()
+
+    def upgrade_swbundle_unit(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ Add the base unit of the software bundles, see swbundle.py,
+        and make it their default unit in the default units policy.
+
+        A new site gets both from add_base_objects() and the base policy.
+        A site from before them has neither, and its default units policy
+        was written before the type was there.
+
+        <procs> is not used, see run_site_upgrades(). """
+        from otpme.lib.classes.unit import Unit
+        from otpme.lib.classes.swbundle import DEFAULT_UNIT
+        unit_path = f"/{self.realm}/{self.name}/{DEFAULT_UNIT}"
+        unit = Unit(path=unit_path)
+        if not unit.exists():
+            msg = _("Adding the base unit {unit}...")
+            msg = msg.format(unit=DEFAULT_UNIT)
+            callback.send(msg)
+            base_units = config.get_base_objects("unit")
+            inherit_acls = not base_units[DEFAULT_UNIT]['no_acls']
+            if not unit.add(verify_acls=False,
+                            inherit_acls=inherit_acls,
+                            callback=callback):
+                msg = _("Problem adding base unit '{unit_path}'.")
+                msg = msg.format(unit_path=unit_path)
+                return callback.error(msg)
+        from otpme.lib.policy.defaultunits.defaultunits import BASE_POLICY_NAME
+        result = backend.search(object_type="policy",
+                                attribute="name",
+                                value=BASE_POLICY_NAME,
+                                realm=self.realm,
+                                site=self.name,
+                                return_type="instance")
+        if not result:
+            return callback.ok()
+        policy = result[0]
+        if "swbundle" in policy.default_units:
+            return callback.ok()
+        return policy.set_default_unit("swbundle",
+                                    unit_path=DEFAULT_UNIT,
+                                    force=True,
+                                    run_policies=False,
+                                    verify_acls=False,
+                                    callback=callback)
+
+    def upgrade_ldap_timestamps(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ createTimestamp and modifyTimestamp were unix times, LDAP
+        wants GeneralizedTime (see extensions/base/base.py). Write every
+        object of the site with an old createTimestamp again. Nobody
+        changed them, so last_modified stays: the checks of auth_user
+        and auth_token read it. The realm only on its master site, it
+        is written there.
+
+        <procs> is how many workers write the objects, see
+        walk_for_upgrade(). The site itself is written here, and again
+        by run_site_upgrades() afterwards. """
+        from otpme.lib.extensions import utils
+        base = utils.get_extension("base")
+        object_types = ["unit", "user", "group", "role"]
+        msg = _("Writing the LDAP timestamps as GeneralizedTime...")
+        callback.send(msg)
+        old_uuids = []
+        for x_type in object_types:
+            result = backend.search(object_type=x_type,
+                                    attribute="uuid",
+                                    value="*",
+                                    realm=self.realm,
+                                    site=self.name,
+                                    return_attributes=['uuid', 'ldif:createTimestamp'])
+            # modifyTimestamp is not in the index. An object with a
+            # new createTimestamp was written by this version, and
+            # that wrote modifyTimestamp new as well. One without
+            # createTimestamp is loaded to look.
+            for x_uuid, x_data in result.items():
+                x_value = x_data.get('ldif:createTimestamp')
+                if isinstance(x_value, list):
+                    x_value = x_value[0] if x_value else None
+                if x_value is not None and not str(x_value).isdigit():
+                    continue
+                old_uuids.append(x_uuid)
+        base.upgrade_timestamps(self, callback=callback)
+        realm = backend.get_object(object_type="realm", uuid=config.realm_uuid)
+        if realm and realm.master == self.uuid:
+            old_uuids.insert(0, realm.uuid)
+
+        def upgrade_one(x_object, callback):
+            return base.upgrade_timestamps(x_object, callback=callback)
+
+        return self.walk_for_upgrade("ldap_timestamps", old_uuids,
+                                    upgrade_one, procs=procs,
+                                    callback=callback)
+
+    def walk_for_upgrade(self, name, object_uuids, change, procs=None,
+        callback=default_callback):
+        """ Load, change and write each of <object_uuids>, for a site
+        upgrade that walks all objects of a site (11 and 12).
+
+        <change>(x_object, callback) changes the object and says True,
+        or False when it needs no write. last_modified is left alone:
+        nobody changed the objects, the way they are stored did.
+
+        From worker_pool.WORKER_MIN_ITEMS objects on, <procs> workers
+        share them out (--procs of otpme-site upgrade); each one is
+        independent of the others. Fewer go in this process, with a sign
+        of life now and then (UpgradeProgress): a job that says nothing
+        for job_timeout seconds is stopped as hung. The pool sends its
+        own (WorkerPool.keep_the_line_open()).
+
+        An object is loaded without the cache of instances: every one is
+        looked at once, and this process (or a worker) would keep what
+        it loaded, up to OBJECT_CACHES, 10240 users by default. One
+        that is written leaves the cache again anyway
+        (cache.remove_modified_object()).
+        """
+        counts = {'written': 0, 'failed': 0, 'skipped': 0}
+
+        def count(status):
+            if status is False:
+                counts['failed'] += 1
+            else:
+                counts[status] += 1
+
+        def write_one(x_uuid, callback):
+            """ "written", "skipped", or False for an object that could
+            not be written. """
+            x_object = backend.get_object(uuid=x_uuid, add_to_cache=False)
+            if not x_object:
+                return "skipped"
+            x_object.acquire_lock(lock_caller="upgrade")
+            try:
+                if not change(x_object, callback):
+                    return "skipped"
+                result = x_object._write(update_last_modified=False,
+                                        update_last_modified_by=False,
+                                        callback=callback)
+            except Exception as e:
+                log_msg = _("Failed to upgrade object: {uuid}: {error}", log=True)[1]
+                log_msg = log_msg.format(uuid=x_uuid, error=e)
+                logger.warning(log_msg)
+                result = False
+            finally:
+                x_object.release_lock(lock_caller="upgrade")
+            if result is False:
+                msg = _("Failed to upgrade object: {oid}")
+                msg = msg.format(oid=x_object.oid)
+                callback.send(msg, error=True)
+                return False
+            return "written"
+
+        object_uuids = list(object_uuids)
+        progress = UpgradeProgress(len(object_uuids), callback)
+        if len(object_uuids) < worker_pool.WORKER_MIN_ITEMS:
+            for x_uuid in object_uuids:
+                progress.tick()
+                count(write_one(x_uuid, callback))
+        else:
+            def handler(item, callback):
+                return write_one(item['uuid'], callback)
+
+            # Counted here, as the results come back: the workers say
+            # nothing for an object that went well.
+            def on_result(status):
+                count(status)
+                progress.tick()
+
+            pool = worker_pool.WorkerPool(name=f"upgrade_{name}",
+                                        handler=handler,
+                                        callback=callback,
+                                        procs=procs)
+            pool.start()
+            try:
+                pool.run([{'uuid': x} for x in object_uuids],
+                        on_result=on_result)
+            finally:
+                pool.stop()
+            # An object that went with a worker that died was not written.
+            counts['failed'] += len(object_uuids) - sum(counts.values())
+
+        msg = _("Objects written: {count}")
+        msg = msg.format(count=counts['written'])
+        callback.send(msg)
+        cache.flush()
+        if counts['failed']:
+            msg = _("Failed to upgrade {count} objects.")
+            msg = msg.format(count=counts['failed'])
+            return callback.error(msg)
+        return callback.ok()
+
+    def upgrade_modify_timestamp_index(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ modifyTimestamp was left out of the index, so an LDAP filter
+        on it found nothing. add_ldif() puts it there now. Put the value
+        of every object of the site there that has none, without a new
+        last_modified: nobody changed them. The realm only on its master
+        site, it is written there.
+
+        <procs> is how many workers write the objects, see
+        walk_for_upgrade(). The site itself is written by
+        run_site_upgrades() afterwards. """
+        index_attribute = "ldif:modifyTimestamp"
+        object_types = ["unit", "user", "group", "role"]
+        msg = _("Putting modifyTimestamp into the index...")
+        callback.send(msg)
+
+        def add_to_index(x_object, callback=None):
+            """ True if the object had a modifyTimestamp the index did
+            not have. """
+            values = x_object.ldif.get("modifyTimestamp") or []
+            indexed = x_object.index.get(index_attribute) or []
+            missing = [x for x in values if x not in indexed]
+            for x_value in missing:
+                x_object.add_index(index_attribute, x_value)
+            return bool(missing)
+
+        add_to_index(self)
+        object_uuids = []
+        realm = backend.get_object(object_type="realm", uuid=config.realm_uuid)
+        if realm and realm.master == self.uuid:
+            object_uuids.append(realm.uuid)
+        for x_type in object_types:
+            object_uuids += backend.search(object_type=x_type,
+                                    attribute="uuid",
+                                    value="*",
+                                    realm=self.realm,
+                                    site=self.name,
+                                    return_type="uuid")
+        # Most of them need no write after upgrade 11, which put
+        # modifyTimestamp into the index already.
+        return self.walk_for_upgrade("modify_timestamp_index",
+                                    object_uuids, add_to_index,
+                                    procs=procs, callback=callback)
 
     def run_site_upgrades(self, procs: Union[int,None]=None,
         callback: JobCallback=default_callback):
@@ -8829,6 +9143,29 @@ class Site(OTPmeObject):
 
         if not self.ask_delete_confirmation(force=force, callback=callback):
             return callback.abort()
+
+        # The sub sites of this site go with it. Nobody else would
+        # remove them here: the site that could name them is the one
+        # we delete.
+        all_sites = backend.search(object_type="site",
+                                    attribute="uuid",
+                                    value="*",
+                                    return_type="instance")
+        for sub_site in all_sites:
+            if sub_site.sub != self.uuid:
+                continue
+            msg = _("Deleting sub site: {sub_site}")
+            msg = msg.format(sub_site=sub_site.name)
+            callback.send(msg)
+            if not sub_site.delete(force=True,
+                                verify_acls=verify_acls,
+                                run_policies=run_policies,
+                                add_to_trash=add_to_trash,
+                                callback=callback,
+                                _caller=_caller):
+                msg = _("Failed to delete sub site: {sub_site}")
+                msg = msg.format(sub_site=sub_site.name)
+                return callback.error(msg)
 
         # Get all objects of this site.
         result = backend.search(attribute="uuid",

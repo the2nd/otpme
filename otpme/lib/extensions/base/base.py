@@ -10,6 +10,8 @@ try:
 except Exception:
     pass
 
+import time
+
 from otpme.lib import config
 from otpme.lib.extensions.ldif_handler import OTPmeLDIFHandler
 
@@ -17,6 +19,16 @@ from otpme.lib.exceptions import *
 
 EXTENSION_NAME = "base"
 default_callback = config.get_callback()
+
+# LDAP wants these as GeneralizedTime in UTC, e.g. 20261124173701Z
+# (RFC 4512 3.3.13 and 3.3.14). It sorts like the time it is, so an
+# index search with >= or <= works on the text.
+TIMESTAMP_ATTRIBUTES = ['createTimestamp', 'modifyTimestamp']
+GENERALIZED_TIME_FORMAT = "%Y%m%d%H%M%SZ"
+
+def generalized_time(timestamp):
+    """ A unix time as LDAP GeneralizedTime in UTC. """
+    return time.strftime(GENERALIZED_TIME_FORMAT, time.gmtime(int(timestamp)))
 
 REGISTER_BEFORE = []
 REGISTER_AFTER = ["otpme.lib.extensions.ldif_handler"]
@@ -182,6 +194,40 @@ class OTPmeExtension(OTPmeLDIFHandler):
     def _preload(self):
         return
 
+    def get_attribute_mapping(self, o, attribute):
+        """ Get value of mapped attribute(s). The timestamps are unix
+        times on the object, LDAP gets them as GeneralizedTime. """
+        values = super().get_attribute_mapping(o, attribute)
+        if attribute not in TIMESTAMP_ATTRIBUTES:
+            return values
+        return [generalized_time(x) for x in values]
+
+    def upgrade_timestamps(self, o, callback=default_callback):
+        """ Write the timestamps of an object from before they were
+        GeneralizedTime again, from create_time and last_modified as
+        they are. Returns True if one was old. The caller writes the
+        object without a new last_modified: nobody changed it. """
+        def is_old(attribute):
+            # The stored value, not the mapping: that is new already.
+            values = o.get_extension_attribute(extension=self.name,
+                                                attribute=attribute)
+            return bool(values) and str(values[0]).isdigit()
+        upgraded = False
+        if is_old("createTimestamp"):
+            self.del_attribute(o=o,
+                        a="createTimestamp",
+                        ignore_missing=True,
+                        callback=callback)
+            self.add_attribute(o=o,
+                        a="createTimestamp",
+                        ignore_ro=True,
+                        callback=callback)
+            upgraded = True
+        if is_old("modifyTimestamp"):
+            self.update_modified_timestamp(o, callback=callback)
+            upgraded = True
+        return upgraded
+
     def verify_attribute_value(self, o, a, v, callback=default_callback):
         """ Check if the attribute value is valid for this object. """
         return
@@ -300,7 +346,7 @@ class OTPmeExtension(OTPmeLDIFHandler):
         if o.last_modified:
             self.add_attribute_value(o=o,
                                 attribute="modifyTimestamp",
-                                value=o.last_modified,
+                                value=generalized_time(o.last_modified),
                                 verify=True,
                                 auto_value=True,
                                 callback=callback)

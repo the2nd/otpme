@@ -57,6 +57,7 @@ A name that belongs to no site is refused before anything is created.
 The other options are under \fBADD OPTIONS\fR.
 .br
 Needs the ACL \fBadd:site\fR on the realm, not on the site \(em there is none yet.
+A sub site needs it on its parent site instead, the site you are on: it belongs to that site, and the realm is kept by the master site.
 .TP
 \fBdel\fR [\fB\-\-no\-trash\fR] \fIsite\fR
 Delete a site and every object in it.
@@ -66,6 +67,14 @@ can bring it back; \fB\-\-no\-trash\fR deletes it right away, the objects as wel
 .br
 A site is deleted on the master site of the realm, and a sub site also on the site it belongs to.
 Your own site cannot be deleted.
+.br
+A site is deleted with its sub sites.
+A sub site deleted on the site it belongs to goes from the master site with the next sync of the sites, once its nodes are gone: as long as they still answer, the master site keeps it.
+.br
+The hosts and nodes keep the certificate of a deleted site in \fI/etc/otpme/ssl/\fR.
+A site added again under the same name has a new one, and the old one stays in its place: logins and syncs to the new site fail ("Failed to decrypt preauth key").
+Run \fBotpme\-tool sync \-\-request\-site\-cert sites\fR on the hosts and nodes then, see
+.BR otpme\-tool (1).
 .br
 Asks first; the global option \fB\-f\fR skips the question.
 .br
@@ -198,6 +207,13 @@ Needs the ACL \fBedit:auth_fqdn\fR.
 .B mgmt_fqdn \fIsite\fR \fIfqdn\fR
 Change the name the management commands connect to.
 A new management certificate is made for that name, signed by the CA of the site; it is the one the LDAP server of the site shows.
+The LDAP server takes it when it is reloaded, on each node:
+.RS
+.IP
+.B otpme\-controld reload ldapd
+.RE
+.IP
+Connections that are open keep the old one.
 .br
 Needs the ACL \fBedit:mgmt_fqdn\fR.
 .IP
@@ -299,6 +315,20 @@ This turns the lists round, and puts the base ACL groups in place again, so a ba
 .B 9 (0.3.0a289)
 Writes the terms of use OTPme brings into the English info of the site, see \fBinfo\fR below, when that text has no \fBVersion:\fR line or is empty.
 A text with that line is kept.
+.TP
+.B 11 (0.3.0a293)
+LDAP gives \fBcreateTimestamp\fR and \fBmodifyTimestamp\fR in the LDAP time format now, e.g. \fB20261123181701Z\fR (UTC).
+Before they were seconds since 1970.
+This writes every user, group, role and unit of the site with an old value again, and the site.
+The realm is written on its master site.
+The objects keep the time of their last change.
+.TP
+.B 12 (0.3.0a293)
+Puts \fBmodifyTimestamp\fR into the index, so an LDAP search filter on it finds objects.
+Before it found none.
+This writes every user, group, role and unit of the site again, and the site.
+The realm is written on its master site.
+The objects keep the time of their last change.
 .RE
 .PP
 It stores the objects of the site in the format of the new version.
@@ -407,6 +437,10 @@ While the site is in maintenance:
 .IP \(bu 2
 No object of the site is added, changed, renamed or deleted.
 A command that would do it fails and says so.
+.IP \(bu 2
+Nodes can still be enabled and disabled, also with \fB\-\-offline\fR, see
+.BR otpme\-node (1).
+A disabled node does not hold up the upgrade or the quorum.
 .IP \(bu 2
 Logins go on.
 Sessions and the other data of a login are written as usual.
@@ -648,6 +682,9 @@ Needs the ACL \fBedit:sso_fqdn\fR.
 \fBsso_cert\fR [\fB\-\-key\fR \fIkey_file\fR] \fIsite\fR \fR[\fIcert_file\fR]
 Set the certificate the portal shows, from a file in PEM format.
 The one the site makes itself is from a CA no browser knows, so this is where a public one goes.
+To test without one, let the browser trust the site CA instead: it is at \fBhttp://\fR\fIsso_fqdn\fR\fB/certs\fR, over plain HTTP (see \fBhttpd_socket_uri\fR in
+.BR otpme (7)).
+Compare its fingerprint with \fBotpme\-ca dump_cert SITE_CA | openssl x509 \-noout \-fingerprint \-sha256\fR before you trust it.
 .br
 .B \-\-key
 sets the key that belongs to it in the same call.

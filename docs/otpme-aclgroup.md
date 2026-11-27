@@ -68,12 +68,16 @@ and the other object types are not in it: a user does not see them.
 **USERMANAGER**  
 Add, change and delete users in a unit, add tokens to them, and see the
 secret and the PIN of a new token (**view:initial_secret**,
-**view:initial_pin**, see **otpme-token**(1)). No temporary passwords.
+**view:initial_pin**, see **otpme-token**(1)). Unblock users: on the
+user (**unblock**, see **otpme-user**(1)), and on an access group
+(**unblock:user**, see **otpme-accessgroup**(1)), which works for users
+of other sites as well. For that the group has to be given on the access
+groups too, not only on the unit of the users. No temporary passwords.
 
 **USERADMIN**  
 Everything of **USERMANAGER**, and more: edit, enable, disable, rename
-and move users and tokens, delete tokens, unblock users, their keys,
-photos and policies, and temporary passwords.
+and move users and tokens, delete tokens, their keys, photos and
+policies, and temporary passwords.
 
 **GROUPMANAGER**  
 Add and delete groups in a unit, and add and remove their members.

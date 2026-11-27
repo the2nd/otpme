@@ -186,6 +186,21 @@ def _ssod_error_message(response, default):
         # in the version the portal shows now.
         if response.get('message') == 'TERMS_NOT_ACCEPTED':
             return gettext("Please accept the terms of use first.")
+        # tiqr_require_pin is set and the phone has no PIN yet.
+        if response.get('message') == 'TIQR_PIN_NOT_SET':
+            return gettext("This phone has no PIN yet, and a PIN is required. Please ask your administrator.")
+        # The PIN chosen in a deploy or a recovery, see
+        # _deploy_check_pin() in sso1.py.
+        pin_messages = {
+                'PIN required.'             : gettext("Please enter your PIN."),
+                'PIN must be numerical.'    : gettext("PIN must be numerical."),
+                'PIN refused by policy.'    : gettext("The PIN was refused by policy."),
+                'Failed to set the PIN.'    : gettext("PIN change failed."),
+                'Phone not enrolled yet.'   : gettext("Phone not enrolled yet."),
+            }
+        message = response.get('message')
+        if message in pin_messages:
+            return pin_messages[message]
         return response.get('message') or response.get('error') or default
     if response:
         return str(response)
@@ -1051,6 +1066,30 @@ def del_tiqr_token():
     return jsonify({"status": "ok"})
 
 
+@app.route('/settings/tiqr/pin', methods=['POST'])
+@login_required
+@limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
+def change_tiqr_pin():
+    """ Set the PIN of one of the user's tiqr tokens, the one a login
+    asks after the phone answered. Right after the enrollment, and to
+    change it later. """
+    data = request.json or {}
+    token_name = (data.get('name') or '').strip()
+    new_pin = (data.get('new_pin') or '').strip()
+    if not token_name:
+        return jsonify({"error": gettext("Token name is required.")}), 400
+    if not new_pin:
+        return jsonify({"error": gettext("New PIN is required.")}), 400
+    response, error = _send_ssod_command(
+            command="change_tiqr_pin",
+            extra_args={'token_name': token_name, 'new_pin': new_pin},
+            default_error=gettext("PIN change failed."),
+            mgmt=True)
+    if error:
+        return error
+    return jsonify({"status": "ok"})
+
+
 @app.route('/settings/tiqr/toggle', methods=['POST'])
 @login_required
 @limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
@@ -1155,7 +1194,6 @@ def totp_enroll_begin():
                 "status"        : "ok",
                 "qrcode_img"    : response.get('qrcode_img'),
                 "secret"        : response.get('secret'),
-                "pin"           : response.get('pin'),
                 "device_name"   : response.get('device_name'),
             })
 
@@ -1176,9 +1214,20 @@ def totp_enroll_verify():
     if not otp:
         flask_session['totp_enroll_state_id'] = state_id
         return jsonify({"error": gettext("Code is required.")}), 400
+    # The PIN the user chose, see totp_enroll_begin in ssod. Asked here
+    # as well, so a typo keeps the setup that is in progress.
+    pin = (data.get('pin') or '').strip()
+    if not pin:
+        flask_session['totp_enroll_state_id'] = state_id
+        return jsonify({"error": gettext("PIN required"),
+                        "retry": True}), 400
+    if not pin.isdigit():
+        flask_session['totp_enroll_state_id'] = state_id
+        return jsonify({"error": gettext("PIN must be numerical."),
+                        "retry": True}), 400
     response, error = _send_ssod_command(
             command="totp_enroll_verify",
-            extra_args={'state_id': state_id, 'otp': otp},
+            extra_args={'state_id': state_id, 'otp': otp, 'pin': pin},
             default_error=gettext("Failed to verify the code."),
             mgmt=True)
     if error:
@@ -1931,10 +1980,6 @@ def deploy_begin():
     # Store info in session for verification step.
     token_type = deploy_data['token_type']
     try:
-        pin = deploy_data['pin']
-    except KeyError:
-        pin = ""
-    try:
         secret = deploy_data['secret']
     except KeyError:
         secret = ""
@@ -1945,13 +1990,14 @@ def deploy_begin():
     flask_session['deploy_token_name'] = deploy_data['deploy_token_name']
     flask_session['deploy_login_token_name'] = deploy_data['deploy_login_token_name']
     flask_session['deploy_token_type'] = token_type
-    # Build response.
+    # Build response. No PIN: the user chooses it (deploy_verify()).
+    # pin_required: whether the tiqr step asks for one.
     response_data = {
         "status": "ok",
-        "pin": pin,
         "secret": secret,
         "token_type": token_type,
         "qrcode_img": qrcode_img,
+        "pin_required": bool(deploy_data.get('pin_required')),
     }
     log_msg = f"SSO deploy started for user '{g.user.name}', token type '{token_type}'."
     logger.info(log_msg)
@@ -3249,6 +3295,77 @@ def tiqr_auth_status():
     if tiqr_status == "challenge-expired":
         _clear_tiqr_session()
         return jsonify({"status": "challenge-expired"})
+    # The phone answered, the PIN of the token comes next: the session
+    # keys stay, /login/tiqr/pin needs the poll id.
+    if tiqr_status == "pin-required":
+        return jsonify({"status": "pin-required"})
+    _clear_tiqr_session()
+    if reauth_mode:
+        return _finish_tiqr_reauth()
+    return _finish_sso_login(username, auth_response)
+
+
+@app.route('/login/tiqr/pin', methods=['POST'])
+@limiter.limit(_rate_limit_login_user, key_func=_tiqr_otp_username_key)
+@limiter.limit(_rate_limit_login)
+def tiqr_auth_pin():
+    """ The PIN of the token, after the phone answered.
+
+    The poll id comes from the browser's session, as for the poll:
+    whoever photographed the QR must not be able to send a PIN for it.
+    authd makes the login with it (tiqr_auth_pin), and counts a wrong
+    one as a failed login. A wrong PIN may be tried again.
+    """
+    data = request.json or {}
+    pin = str(data.get('pin') or '').strip()
+    if not pin:
+        return jsonify({"error": gettext("PIN required")}), 400
+    poll_id = flask_session.get('tiqr_poll_id')
+    username = flask_session.get('tiqr_username')
+    if not poll_id or not username:
+        return jsonify({"error": gettext("No authentication in progress")}), 400
+    client_ip = check_forwarded_for()[0]
+    reauth_mode, reauth_args = _tiqr_reauth_args()
+    pin_args = {
+                'username'      : username,
+                'poll_id'       : poll_id,
+                'pin'           : pin,
+                'client'        : config.sso_client_name,
+                'client_ip'     : client_ip,
+            }
+    pin_args.update(reauth_args)
+    authd_conn = None
+    try:
+        authd_conn = get_authd_conn(username)
+        status, \
+        status_code, \
+        auth_response, \
+        binary_data = authd_conn.send(command="tiqr_auth_pin",
+                                    command_args=pin_args)
+    except Exception as e:
+        log_msg = _("Failed to send tiqr PIN: {user_name}", log=True)[1]
+        log_msg = log_msg.format(user_name=username)
+        log_msg = f"{log_msg}: {e}"
+        logger.critical(log_msg)
+        return jsonify({"error": gettext("Failed to complete tiqr authentication.")}), 500
+    finally:
+        if authd_conn is not None:
+            authd_conn.close()
+    if isinstance(auth_response, dict) \
+    and auth_response.get('tiqr_status') == "challenge-expired":
+        _clear_tiqr_session()
+        return jsonify({"status": "challenge-expired"})
+    if not status:
+        # The answer stays for another try, unless authd says it is
+        # gone (no PIN on the token, blocked).
+        if isinstance(auth_response, dict) \
+        and auth_response.get('message') == 'TIQR_PIN_NOT_SET':
+            _clear_tiqr_session()
+        error_msg = _ssod_error_message(auth_response,
+                                        gettext("Wrong PIN."))
+        if error_msg == "Login failed.":
+            error_msg = gettext("Wrong PIN.")
+        return jsonify({"error": error_msg}), 400
     _clear_tiqr_session()
     if reauth_mode:
         return _finish_tiqr_reauth()
@@ -3304,6 +3421,10 @@ def tiqr_auth_otp():
         error_msg = _ssod_error_message(auth_response,
                                     "Failed to complete tiqr authentication.")
         return jsonify({"error": error_msg}), 400
+    # As after the phone's answer: the PIN comes next, the session keys
+    # stay for /login/tiqr/pin.
+    if auth_response.get('tiqr_status') == "pin-required":
+        return jsonify({"status": "pin-required"})
     _clear_tiqr_session()
     if reauth_mode:
         return _finish_tiqr_reauth()

@@ -374,7 +374,14 @@ class JoinHandler(object):
 
         # Add site objects.
         callback = JobCallback(api_mode=True)
-        self._my_site.add_base_objects(callback=callback)
+        # A step that fails answers False through callback.error(), which
+        # in API mode keeps the message in the job and prints nothing.
+        # Without this check the join went on, and the site was left
+        # without its admin user, its ACL groups and its scopes.
+        if not self._my_site.add_base_objects(callback=callback):
+            msg = _("Adding the base objects of the site failed: {error}")
+            msg = msg.format(error=callback.job.return_value)
+            raise OTPmeException(msg)
         self._my_site.add_base_groups(callback=callback)
         self._my_site.add_per_site_objects(callback=callback)
         # Gen mgmt fqdn cert/key.
@@ -687,9 +694,17 @@ class JoinHandler(object):
                 msg = _("Host is already a realm member.")
                 raise OTPmeException(msg)
 
-        # Generate AES master key.
+        # Generate AES master key. With --stdin-pass and a JOTP the line
+        # read from stdin is the new master password, as for realm init:
+        # nothing else asks for a password then. Without a JOTP the user
+        # logs in, and the client takes that line as the password of the
+        # user (askpass), which must not become the master password too.
+        master_pass = None
+        if jotp and config.read_stdin_pass:
+            master_pass = config.stdin_pass
         try:
-            config.gen_master_key(skip_if_exists=True)
+            config.gen_master_key(skip_if_exists=True,
+                                master_pass=master_pass)
         except Exception as e:
             msg = _("Error generating master key: {error}")
             msg = msg.format(error=e)
@@ -816,6 +831,17 @@ class JoinHandler(object):
                                                     conn_kwargs,
                                                     site_key_len=site_key_len,
                                                     site_valid=site_valid)
+            # process_objects() took the site certs before the line above
+            # made the certificate of our own site: it had none yet, and
+            # the empty one was written to the ssl dir. Without it no
+            # connection to syncd works and the site stays offline.
+            site_certs = [x for x in site_certs
+                        if (x['realm'], x['name']) != (self._my_site.realm, self._my_site.name)]
+            site_certs.append({
+                            'name'  : self._my_site.name,
+                            'realm' : self._my_site.realm,
+                            'cert'  : self._my_site.cert,
+                        })
 
         elif host_cert_req:
             host_cert = join_response['host_cert']
@@ -849,6 +875,15 @@ class JoinHandler(object):
                         host_key=host_key,
                         host_auth_key=host_auth_key,
                         site_certs=site_certs)
+        # The first node made the cert of its site just now. A file that
+        # is there is from before (a site added anew under an old name)
+        # and would stay pinned: the site would be offline for good.
+        if master_node_join:
+            owner, group, mode = host.get_file_owner_group(config.ssl_site_cert_file)
+            host.write_site_certs([{'name'  : self._my_site.name,
+                                    'realm' : self._my_site.realm,
+                                    'cert'  : self._my_site.cert}],
+                                    True, owner, group, mode)
         host.set_ssl_file_perms()
 
         # Close all connections.

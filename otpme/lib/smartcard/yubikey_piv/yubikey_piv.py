@@ -62,9 +62,16 @@ def _load_backup_file(path):
 
 
 def _write_backup_file(path, sign_pem, encrypt_pem):
+    """ The key backup, for its owner only. The default is in /dev/shm,
+    where every local user can create files: a new file (O_EXCL), no
+    symlink followed (O_NOFOLLOW), mode 0600 from the start. A plain
+    open() gave 0644 with the usual umask, and the PEMs are only
+    encrypted with the backup password, the PIN by default. """
     data = {'sign_key': sign_pem, 'encrypt_key': encrypt_pem}
-    with open(path, "w") as fd:
-        stdlib_json.dump(data, fd, indent=2)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        stdlib_json.dump(data, fh, indent=2)
 
 
 def _load_private_pem(pem):
@@ -465,6 +472,14 @@ class YubikeypivClientHandler(object):
         if not sign_public_key or not encrypt_public_key:
             msg = _("Cannot continue without sign + encrypt public keys.")
             raise OTPmeException(msg)
+
+        # The SSH key is the one of the sign slot. OTPme logins, signatures
+        # and the derived secrets work with Ed25519, but ssh-add -s loads
+        # the key through PKCS#11, and OpenSSH 9.2 with OpenSC skips it
+        # ("skipping unsupported key type"). The login only logs that.
+        if sign_key_type == "ed25519":
+            msg = _("WARNING: The sign key is Ed25519. ssh-add cannot load it from the card with every OpenSSH and OpenSC version (OpenSSH 9.2 cannot), then SSH logins with this token do not work. Use --sign-algo rsa if you need them.")
+            self.message_method(msg)
 
         # Derive dot1x secret on the sign slot (deterministic primitive).
         try:

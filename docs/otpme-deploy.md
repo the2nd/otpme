@@ -168,7 +168,19 @@ type the host checks against. Arguments are given with **--arg**
 Manage software packages.
 
 **install packages=*pkg1,pkg2***  
-Install packages.
+Install packages. A package may have an exact version,
+*pkg***=***version*, and a system after an **@**, *pkg***@debian** or
+*pkg***@debian-12**: a host installs only the packages for its own
+system. If none is left for it, the job does nothing and says so.
+
+**install users=*user1,user2***  
+**install host_bundles=yes**  
+Install the software bundles of these users, or of the target host, see
+**otpme-swbundle**(1). **host_bundles** takes exactly one target host.
+Both can be given with **packages**. The node puts everything into one
+list of packages and prints it before the job is signed. The job carries
+only that list.  
+You need **view:packages** on every bundle the list comes from.
 
 **remove packages=*pkg1,pkg2* \[**autoremove=yes**\]**  
 Remove packages. With **autoremove=yes**, packages that are no longer
@@ -597,6 +609,12 @@ stays right when a host is added later, and a list of names does not.
 **otpme-deploy add --unit hosts --recursive --arg packages=libreoffice sw_mgmt install**  
 Install LibreOffice on all hosts of the unit **hosts** and the units
 below it.
+
+**otpme-deploy add --host host1 --arg users=alice sw_mgmt install**  
+Install the software bundles of **alice** on **host1**.
+
+**otpme-deploy add --host host1 --arg host_bundles=yes sw_mgmt install**  
+Install the software bundles of **host1**.
 
 **otpme-deploy add --host client1 --arg packages=firefox-esr,thunderbird sw_mgmt upgrade**  
 Upgrade two installed packages.

@@ -644,6 +644,12 @@
             openTotpPinBox(pending.totpPin.name, pending.totpPin.label);
             return;
         }
+        // The same for a phone's "Set PIN" / "Change PIN" button.
+        if (pending.tiqrPin) {
+            openTiqrPinBox(pending.tiqrPin.name, pending.tiqrPin.label,
+                        pending.tiqrPin.required);
+            return;
+        }
         // The fallback of a window that ran out between opening the
         // form and pressing its button: the form is closed on every
         // page load, and the name has to go back into it.
@@ -1281,9 +1287,33 @@
                     label.appendChild(document.createTextNode(' '));
                     label.appendChild(badge);
                 }
+                // Whether the PIN a login asks after the phone answered
+                // is set, and needed.
+                const pinBadge = document.createElement('span');
+                pinBadge.className = 'device-badge';
+                if (t.has_pin) {
+                    pinBadge.textContent = i18n.labelTiqrHasPin || 'PIN set';
+                } else if (t.pin_required) {
+                    pinBadge.textContent = i18n.labelTiqrNoPinRequired || 'No PIN, required';
+                } else {
+                    pinBadge.textContent = i18n.labelTiqrNoPin || 'No PIN';
+                }
+                label.appendChild(document.createTextNode(' '));
+                label.appendChild(pinBadge);
                 li.appendChild(label);
                 const actions = document.createElement('span');
                 actions.className = 'device-token-actions';
+                // Every phone, the SSO token too: set or change the PIN.
+                const pinBtn = document.createElement('button');
+                pinBtn.type = 'button';
+                pinBtn.className = 'btn btn-secondary btn-small';
+                pinBtn.textContent = t.has_pin
+                        ? (i18n.labelChangePinBtn || 'Change PIN')
+                        : (i18n.labelSetPinBtn || 'Set PIN');
+                pinBtn.addEventListener('click',
+                    () => openTiqrPinBox(t.name, t.device_name || t.name,
+                                        t.pin_required && !t.has_pin));
+                actions.appendChild(pinBtn);
                 // The SSO token stays enabled and stays put. Everything
                 // else can be switched off, removed, or promoted.
                 if (!t.is_sso_token) {
@@ -1412,6 +1442,16 @@
                     statusEl.textContent = i18n.labelTiqrAdded || 'Phone enrolled.';
                     preserveScrollAround(loadTiqrTokens);
                     notifySyncPending(result);
+                    // Now the PIN, where the phone cannot sign in without
+                    // one (tiqr_require_pin): it could not travel with
+                    // the enrollment code. Otherwise it is the user's
+                    // choice, from the phone's "Set PIN" button.
+                    const token = result.token || {};
+                    if (token.name && token.pin_required && !token.has_pin) {
+                        openTiqrPinBox(token.name,
+                                    token.device_name || token.name,
+                                    true);
+                    }
                     return;
                 }
             } catch (e) {
@@ -1429,6 +1469,104 @@
         showTiqrEnrollBox(false);
         const statusEl = document.getElementById('tiqrStatus');
         if (statusEl) statusEl.textContent = '';
+    }
+
+    // ---- tiqr PIN ----
+    //
+    // The PIN a login asks after the phone answered (checked by the
+    // node, kept as hash). Set from the phone's button, and asked right
+    // after an enrollment where tiqr_require_pin wants one -- the
+    // enrollment grant travels in a QR, a PIN must not. Same reauth
+    // rule as the TOTP PIN.
+
+    // The token the PIN box is open for.
+    let tiqrPinTokenName = null;
+    let tiqrPinTokenLabel = null;
+
+    function showTiqrPinBox(show) {
+        document.getElementById('tiqrPinBox').classList.toggle('is-hidden', !show);
+        document.getElementById('tiqrNewPin').value = '';
+        document.getElementById('tiqrConfirmPin').value = '';
+        document.getElementById('tiqrPinStatus').textContent = '';
+        document.getElementById('tiqrPinError').textContent = '';
+        if (!show) tiqrPinTokenName = null;
+    }
+
+    // <required>: the phone cannot sign in until it has one
+    // (tiqr_require_pin), the title says so.
+    async function openTiqrPinBox(name, label, required) {
+        const urls = getUrls();
+        const i18n = getPageI18n();
+        let missing = false;
+        try {
+            const resp = await fetchJSON(urls.urlStepUpState);
+            const body = await resp.json();
+            if (resp.ok) missing = !!(body.step_up_missing || {}).tiqr;
+        } catch (e) {
+            missing = false;
+        }
+        if (missing) {
+            handleStepUp({step_up_required: true}, '#tiqrCard',
+                        {tiqrPin: {name: name, label: label,
+                                required: !!required}});
+            return;
+        }
+        showTiqrPinBox(true);
+        tiqrPinTokenName = name;
+        tiqrPinTokenLabel = label;
+        let tpl = i18n.labelTiqrPinTitle || 'PIN for "{name}".';
+        if (required) {
+            tpl = i18n.labelTiqrPinRequiredTitle || tpl;
+        }
+        document.getElementById('tiqrPinTitle').textContent = interpolate(tpl, {name: label});
+        document.getElementById('tiqrNewPin').focus();
+    }
+
+    async function saveTiqrPin() {
+        const urls = getUrls();
+        const i18n = getPageI18n();
+        const statusEl = document.getElementById('tiqrPinStatus');
+        const errorEl = document.getElementById('tiqrPinError');
+        errorEl.textContent = '';
+        const newPin = document.getElementById('tiqrNewPin').value;
+        const confirmPin = document.getElementById('tiqrConfirmPin').value;
+        if (!tiqrPinTokenName) return;
+        if (!newPin || !confirmPin) {
+            errorEl.textContent = i18n.labelAllFieldsRequired || 'All fields are required.';
+            return;
+        }
+        if (newPin !== confirmPin) {
+            errorEl.textContent = i18n.labelNewPinsMismatch || 'New PINs do not match.';
+            return;
+        }
+        const btn = document.getElementById('saveTiqrPinBtn');
+        btn.disabled = true;
+        statusEl.textContent = i18n.labelChangingPin || 'Changing PIN...';
+        try {
+            const resp = await fetchJSON(urls.urlChangeTiqrPin, {
+                method: 'POST',
+                body: JSON.stringify({name: tiqrPinTokenName, new_pin: newPin}),
+            });
+            const result = await resp.json();
+            if (!resp.ok) {
+                // The reauth ran out while the PIN was typed.
+                if (handleStepUp(result, '#tiqrCard',
+                        {tiqrPin: {name: tiqrPinTokenName,
+                                label: tiqrPinTokenLabel}})) {
+                    return;
+                }
+                throw new Error(result.error || i18n.labelPinFailed || 'PIN change failed.');
+            }
+            showTiqrPinBox(false);
+            document.getElementById('tiqrStatus').textContent =
+                    i18n.labelPinSuccess || 'PIN changed successfully.';
+            preserveScrollAround(loadTiqrTokens);
+        } catch (e) {
+            statusEl.textContent = '';
+            errorEl.textContent = e.message || i18n.labelPinFailed || 'PIN change failed.';
+        } finally {
+            btn.disabled = false;
+        }
     }
 
     async function toggleTiqrToken(name, enabled) {
@@ -1601,14 +1739,15 @@
         if (box) box.classList.toggle('is-hidden', !show);
         if (form) form.classList.toggle('is-hidden', show);
         document.getElementById('totpCode').value = '';
+        document.getElementById('totpEnrollPin').value = '';
+        document.getElementById('totpEnrollPinConfirm').value = '';
         document.getElementById('totpEnrollStatus').textContent = '';
         document.getElementById('totpEnrollError').textContent = '';
         if (!show) {
-            // Secret and PIN are shown once; nothing of them stays in
-            // the page after the box is gone.
+            // The secret is shown once; nothing of it stays in the page
+            // after the box is gone.
             document.getElementById('totpQrcodeImg').src = '';
             document.getElementById('totpSecret').textContent = '';
-            document.getElementById('totpPin').textContent = '';
             showAddFields('totp', false);
         }
     }
@@ -1646,8 +1785,8 @@
             showTotpEnrollBox(true);
             document.getElementById('totpQrcodeImg').src = result.qrcode_img || '';
             document.getElementById('totpSecret').textContent = result.secret || '';
-            document.getElementById('totpPin').textContent = result.pin || '';
-            document.getElementById('totpCode').focus();
+            // The PIN is the user's own, typed with the first code.
+            document.getElementById('totpEnrollPin').focus();
         } catch (e) {
             errorEl.textContent = e.message || i18n.labelFailedStartTotp || 'Failed to start authenticator app setup.';
             statusEl.textContent = '';
@@ -1663,6 +1802,16 @@
         const errorEl = document.getElementById('totpEnrollError');
         errorEl.textContent = '';
         const code = (document.getElementById('totpCode').value || '').replace(/\s+/g, '');
+        const pin = document.getElementById('totpEnrollPin').value;
+        const confirmPin = document.getElementById('totpEnrollPinConfirm').value;
+        if (!pin || !confirmPin) {
+            errorEl.textContent = i18n.labelAllFieldsRequired || 'All fields are required.';
+            return;
+        }
+        if (pin !== confirmPin) {
+            errorEl.textContent = i18n.labelNewPinsMismatch || 'New PINs do not match.';
+            return;
+        }
         if (!code) {
             errorEl.textContent = i18n.labelTotpCodeRequired || 'Please enter the code from your app.';
             return;
@@ -1673,7 +1822,7 @@
         try {
             const resp = await fetchJSON(urls.urlTotpEnrollVerify, {
                 method: 'POST',
-                body: JSON.stringify({otp: code}),
+                body: JSON.stringify({otp: code, pin: pin}),
             });
             const result = await resp.json();
             if (!resp.ok) {
@@ -2558,6 +2707,11 @@
         const totpPinCancelBtn = document.getElementById('totpPinCancelBtn');
         if (totpPinCancelBtn) totpPinCancelBtn.addEventListener('click',
                 () => showTotpPinBox(false));
+        const saveTiqrPinBtn = document.getElementById('saveTiqrPinBtn');
+        if (saveTiqrPinBtn) saveTiqrPinBtn.addEventListener('click', saveTiqrPin);
+        const tiqrPinCancelBtn = document.getElementById('tiqrPinCancelBtn');
+        if (tiqrPinCancelBtn) tiqrPinCancelBtn.addEventListener('click',
+                () => showTiqrPinBox(false));
         const startTotpBtn = document.getElementById('startTotpBtn');
         if (startTotpBtn) startTotpBtn.addEventListener('click',
                 () => onStartAdd('totp'));

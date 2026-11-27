@@ -385,8 +385,9 @@ sub units are not part of it.
 **otpme-pool**(1), **otpme-realm**(1), **otpme-resolver**(1),
 **otpme-role**(1), **otpme-scope**(1), **otpme-script**(1),
 **otpme-share**(1), **otpme-shell**(1), **otpme-site**(1),
-**otpme-token**(1), **otpme-tool**(1), **otpme-trash**(1),
-**otpme-unit**(1), **otpme-user**(1), **otpme-vlan**(1)
+**otpme-swbundle**(1), **otpme-token**(1), **otpme-tool**(1),
+**otpme-trash**(1), **otpme-unit**(1), **otpme-user**(1),
+**otpme-vlan**(1)
 
 # AUTHOR
 

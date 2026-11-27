@@ -195,6 +195,9 @@ Runs on: nodes and hosts.
 RADIUS logins, for example for WLAN and VPN.
 OTPme comes with a FreeRADIUS module (rlm_python) that sends the RADIUS requests to authd.
 FreeRADIUS can also use the command \fBotpme\-auth\fR instead of ntlm_auth.
+Its log is \fI/var/log/freeradius/radius.log\fR with the module, and \fI/var/log/otpme/radius.log\fR with \fBotpme\-auth\fR, see \fBFREERADIUS_LOG_DIR\fR and \fBUSE_RADIUS_MOD\fR in
+.BR otpme.conf (5).
+A request FreeRADIUS drops, for example for a wrong secret, gets no answer at all; the log says why.
 Every application that supports RADIUS (for example with pam_radius_auth) can use OTPme for logins.
 .TP
 .B LDAP
@@ -723,6 +726,7 @@ A token or a role can be put into a role, group, access group, client, host, nod
 \fB\-\-auto\-remove\fR \fItime\fR with \fBadd_token\fR or \fBadd_role\fR gives the time it leaves again: relative from now, e.g. \fB+8h\fR, \fB+1D\fR, \fB+2W\fR, or a date with a time, e.g. \fB\(dq31.12.2026 14:00\(dq\fR.
 A time that is over is refused.
 The token lists of a share take it as well: \fBadd_root_mount_token\fR, \fBadd_master_password_token\fR and \fBadd_no_mount_token\fR.
+So do \fBadd_host\fR and \fBadd_device\fR, wherever an object takes hosts or devices: a role, group, access group, VLAN, share, password or software bundle.
 .RS
 .B otpme\-role add_token \-\-auto\-remove +1D \fIhelpdesk alice/login\fR
 .RE
@@ -742,8 +746,30 @@ This has to be switched on for each token (\fBenable_offline\fR).
 At an online login the host saves the token and the session, encrypted.
 The key for it comes from the password, the PIN or the answer of the smartcard of the user (Argon2i).
 .PP
+The node sends the tokens sealed for the host key of the host the login comes from (\fI/etc/otpme/ssl/hostkey.pem\fR).
+The node has its public half on the host object.
+A node cannot tell which process logs in: it may be one of the user, like a screen unlock or \fBotpme\-tool login\fR as the user.
+Only root and the OTPme user can read the host key, so only root opens the seal and saves the tokens.
+The key of the TLS certificate would not do: all users of the realm can read it.
+A host without a public key gets no offline tokens.
+.PP
 While the server can not be reached, the host checks logins against this saved data.
 It notes which OTPs were used, so an OTP can not be used a second time.
+.PP
+The saved tokens, the OTPs used and the counters, and the private keys of the user are in \fI/var/cache/otpme/offline\-tokens/\fR, which only root and the OTPme user can read.
+The user cannot: a saved token can carry what makes its OTPs (the server part of the secret of a token in \fBmode2\fR), and whatever runs as the user could otherwise read it, or empty the list of used OTPs.
+What the user and otpme\-agent need, the login sessions, the scripts and the key mode, stays in \fI/var/cache/otpme/offline/\fR.
+.PP
+A login as root (login, sshd, a display manager) checks the saved data itself.
+A screen unlock runs as the user and asks hostd instead: it sends what the user typed, hostd opens the saved tokens with it, checks them and only says yes or no.
+hostd does that only for the user who asks, or for root.
+The other way round, PAM talks only to a hostd that runs as root or as the OTPme user.
+The sockets directory is writable for everybody, so a user could put a socket of their own there while hostd restarts.
+.PP
+After \fBOFFLINE_MAX_FAIL\fR failed offline logins or unlocks in a row (default 5) a user cannot log in offline for \fBOFFLINE_FAIL_LOCK_TIME\fR seconds (default 300), also with the right password; a try while locked does not count.
+An offline login that works, or a new copy saved by an online login, starts the count again.
+See
+.BR otpme.conf (5).
 .PP
 Two timeouts say how long the saved data may be used:
 \fBoffline_expiry\fR counts from the last online login, \fBoffline_unused_expiry\fR from the last use.
@@ -1324,6 +1350,16 @@ The password policy checks this, see
 .BR otpme\-policy (1).
 .br
 Object types: site, unit, user
+.TP
+.B user_sw_bundles \fR(list)
+The software bundles that every new user is put into, see
+.BR otpme\-swbundle (1).
+The values are names of bundles of the same site.
+You can also write one as \f(BIsite\fB/\f(BIname\fR, which is how a bundle is shown.
+.br
+You need the \fBadd:user\fR ACL on every bundle to set this parameter, because the users are added to them later without another check.
+.br
+Object types: site, unit
 .SS Certificates
 Every site has its own CA.
 It issues the certificates of the nodes and hosts of the site, and the certificate of the site itself, which is used for TLS and for RADIUS.
@@ -1478,6 +1514,15 @@ The value is the name of a role that exists, and it must be a role of the same s
 You can also write it as \f(BIsite\fB/\f(BIrole\fR, which is how a role is shown.
 .br
 You need the \fBadd:host\fR ACL on that role to set this parameter, because the hosts are added to it later without another check.
+.br
+Object types: site, unit
+.TP
+.B host_sw_bundles \fR(list)
+The software bundles that every new host is put into, see
+.BR otpme\-swbundle (1).
+The values are names of bundles of the same site, as for \fBuser_sw_bundles\fR.
+.br
+You need the \fBadd:host\fR ACL on every bundle to set this parameter.
 .br
 Object types: site, unit
 .SS Devices
@@ -1646,10 +1691,10 @@ Makes a role usable for SSO device tokens.
 A role without this parameter is not shown in the SSO portal at all, so it works as the opt\-in switch for
 .BR device_token_roles .
 .br
-The value is appended to the token name when the portal registers a device token under this role, with a \fB\-\fR in between: the device \fBiphone\fR under a role whose suffix is \fBwlan\fR becomes the token \fBiphone\-wlan\fR.
+The portal builds the name of a device token as \fBdevice\-\f(BIrealm\fB\-\f(BIsite\fB\-\f(BIdevice\fB\-\f(BIsuffix\fR: the device \fBiphone\fR under a role whose suffix is \fBwlan\fR becomes \fBdevice\-example.org\-berlin\-iphone\-wlan\fR on the portal of the site \fBberlin\fR.
 So the suffix is written without a leading dash.
 .br
-It is what tells two tokens of the same device apart where a user is in more than one of the \fBdevice_token_roles\fR \(em \fBiphone\-wlan\fR and \fBiphone\-vpn\fR.
+It is what tells two tokens of the same device apart where a user is in more than one of the \fBdevice_token_roles\fR \(em \fBdevice\-example.org\-berlin\-iphone\-wlan\fR and \fBdevice\-example.org\-berlin\-iphone\-vpn\fR.
 .br
 Object types: role
 .TP
@@ -1945,7 +1990,7 @@ Without an entry the Settings card is not offered: listing, adding, enabling and
 .IP \(bu 2
 On the user's home site, it lists the portal sites.
 This protects the secrets of the home site's users from other sites.
-The secret and the PIN of a new authenticator app are made on the home site, but they are shown by the portal site, so whoever controls that site can capture them and sign in as the user.
+The secret of a new authenticator app is made on the home site, but it is shown by the portal site, and the PIN the user chooses goes through it, so whoever controls that site can capture both and sign in as the user.
 The home site only accepts such a request from a site in its list.
 It tells the requesting site by the certificate of its node, not by anything the request says.
 .RE
@@ -2186,6 +2231,33 @@ Object types: site, unit, user
 .B tiqr_enrollment_expiry \fR(int, default: 300)
 Seconds an enrollment grant stays valid.
 That is how long the user has to scan the enrollment QR code and finish in the app.
+.br
+Object types: site, unit, user
+.TP
+.B tiqr_require_pin \fR(bool, default: false)
+A tiqr login needs the PIN of the tiqr token.
+.br
+The tiqr app unlocks its secret with a PIN of its own, but that PIN never reaches the server.
+So the server sees only that somebody has the phone.
+A tiqr token can have a PIN of its own as well.
+The user sets it in the SSO portal with the phone's \fBSet PIN\fR button, an administrator with
+.BR "otpme-token pin" .
+With this parameter the portal asks for it right after the phone is enrolled.
+That goes for a phone that becomes the login token too, in a token deploy or an account recovery.
+It is kept as a hash only.
+.br
+A login asks for this PIN after the phone answered, and the node checks it.
+A wrong PIN counts as a failed login, like a wrong password, and can block the user.
+It can be tried again while the answer of the phone is kept, 180 seconds.
+A login with the right PIN has two factors the server saw: its ID tokens carry
+.B pin
+and
+.B mfa
+in
+.BR amr .
+.br
+Without this parameter, a token that has a PIN is still asked for it, and a token without one is not.
+With it, a token without a PIN cannot log in.
 .br
 Object types: site, unit, user
 .TP
@@ -3055,7 +3127,8 @@ If another node is master, clusterd hands the role over in an orderly way.
 It waits until the cluster journal is worked off before it does.
 If the preferred node is master already, nothing happens.
 .br
-The handover is done once after clusterd starts, not again while it runs.
+The handover is done once per start of clusterd: right away, or as soon as the parameter is set.
+It is not done again while the daemon runs, also not after a failover to another node.
 A restart of the daemon makes it check again.
 .br
 Leave it unset to let the normal election pick any node that can take the role.
@@ -3278,9 +3351,17 @@ Object types: site, unit, node, share
 .TP
 .B backup_server \fR(str)
 The node or host that takes the backups of this object.
+Make it a host of its own: a node can be one as well, but should not.
 .br
 It is set by name, and it is shown as the FQDN of that node or host.
 A node or host that does not exist is refused.
+.br
+Object types: site, unit, node, share
+.TP
+.B backup_host_fp \fR(str)
+The SHA256 fingerprint of the certificate of \fBbackup_server\fR, as \fBotpme\-backup get_server_fp\fR shows it.
+Without it no backup, restore or restore share of the object talks to the backup server, and with a wrong one it fails: the site CA signs every host certificate, so TLS alone would take any host for the backup server.
+64 hex characters; colons and upper case, as openssl prints it, are taken as well.
 .br
 Object types: site, unit, node, share
 .TP
@@ -3526,7 +3607,8 @@ Object types: site, unit, user
 .TP
 .B totp_default_pin_len \fR(int, default: 4)
 How many digits the PIN of a new TOTP token has.
-The SSO portal uses it as well when it adds an authenticator app.
+Not in the SSO portal: there the user chooses the PIN, and the PIN policies check it.
+That goes for an authenticator app added in the settings, and for one that becomes the login token in a token deploy or an account recovery.
 .br
 Object types: site, unit, user
 .TP
@@ -3797,6 +3879,7 @@ The settings of one user, e.g. which agent to talk to.
 .BR otpme-share (1),
 .BR otpme-shell (1),
 .BR otpme-site (1),
+.BR otpme-swbundle (1),
 .BR otpme-token (1),
 .BR otpme-tool (1),
 .BR otpme-trash (1),

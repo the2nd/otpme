@@ -73,8 +73,8 @@ be written.
 It is made with **add --restore** *share*, which names the share whose
 backups it shows. That share has to be in your site. Its backups must be
 made with **backup_mode** set to **tree**, and the mount takes
-**backup_server**, **backup_key** and **backup_repo_password** from it,
-see **otpme-backup**(1).
+**backup_server**, **backup_host_fp**, **backup_key** and
+**backup_repo_password** from it, see **otpme-backup**(1).
 
 The restore share takes over what decides who sees what: whether it is a
 home share and of which kind, the mode of the home dirs, the encryption
@@ -546,10 +546,11 @@ those.
 Needs the ACL **view:tokens**.
 
 **list_auto_remove *share***  
-The tokens and roles that leave the share at a set time, and when, from
-all token lists of the share. Only the lists you may see are shown
-(**view:tokens**, **view:roles**, **view:master_password_tokens**,
-**view:root_mount_tokens**, **view:no_mount_tokens**).
+The tokens, roles and hosts that leave the share at a set time, and
+when, from all token lists of the share. Only the lists you may see are
+shown (**view:tokens**, **view:roles**, **view:hosts**,
+**view:master_password_tokens**, **view:root_mount_tokens**,
+**view:no_mount_tokens**).
 
 **add_role** \[**--share-notify**\|**--no-share-notify**\] \[**--persist-mount**\|**--no-persist-mount**\] \[**--auto-remove** *time*\] *share* *role*  
 Add a role to the share. Every token of the role, and of the roles
@@ -626,9 +627,12 @@ Take the limit away again. The lists stay as they are. The hosts are
 told to mount the share, unless it is disabled.  
 Needs the ACL **unlimit_hosts**.
 
-**add_host** \[**--share-notify**\|**--no-share-notify**\] \[**--persist-mount**\|**--no-persist-mount**\] *share* *host*  
+**add_host** \[**--share-notify**\|**--no-share-notify**\] \[**--persist-mount**\|**--no-persist-mount**\] \[**--auto-remove** *time*\] *share* *host*  
 Put a host on the share. On a limited share the host is told to mount
 it, unless the share is disabled.  
+**--auto-remove** *time* takes the host off again at *time*, as with
+**add_token**. The host is then told as by **remove_host** without
+options.  
 Needs the ACL **add:host**.
 
 **remove_host** \[**--share-notify**\|**--no-share-notify**\] \[**--persist-mount**\|**--no-persist-mount**\] *share* *host*  
@@ -702,6 +706,11 @@ lecturer with a root mount token reaches the home dirs of all of them.
 Only a home share that is not encrypted takes one: on an encrypted home
 share every home dir has a key of its own, so a mount of the root could
 read none of them. The token needs no other assignment to the share.
+
+The mount runs with the rights of the user. A user who is not root can
+only enter the home dirs that the file modes allow, for example with
+**home_share_permissions 0o750** and membership in the group of the home
+dir.
 
 **add_root_mount_token** \[**--share-notify**\|**--no-share-notify**\] \[**--persist-mount**\|**--no-persist-mount**\] \[**--auto-remove** *time*\] *share* *token_path*  
 Let the token mount the root directory of the home share. What the token

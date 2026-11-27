@@ -61,10 +61,16 @@ Access groups, clients, policies and the other object types are not in it: a use
 .B USERMANAGER
 Add, change and delete users in a unit, add tokens to them, and see the secret and the PIN of a new token (\fBview:initial_secret\fR, \fBview:initial_pin\fR, see
 .BR otpme\-token (1)).
+Unblock users: on the user (\fBunblock\fR, see
+.BR otpme\-user (1)),
+and on an access group (\fBunblock:user\fR, see
+.BR otpme\-accessgroup (1)),
+which works for users of other sites as well.
+For that the group has to be given on the access groups too, not only on the unit of the users.
 No temporary passwords.
 .TP
 .B USERADMIN
-Everything of \fBUSERMANAGER\fR, and more: edit, enable, disable, rename and move users and tokens, delete tokens, unblock users, their keys, photos and policies, and temporary passwords.
+Everything of \fBUSERMANAGER\fR, and more: edit, enable, disable, rename and move users and tokens, delete tokens, their keys, photos and policies, and temporary passwords.
 .TP
 .B GROUPMANAGER
 Add and delete groups in a unit, and add and remove their members.

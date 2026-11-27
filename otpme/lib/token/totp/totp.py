@@ -384,6 +384,8 @@ class TotpToken(OathToken):
                 'secret',
                 'server_secret',
                 'mode',
+                'pin_hash',
+                'pin_hash_params',
                 ]
 
     def set_variables(self):
@@ -473,8 +475,8 @@ class TotpToken(OathToken):
                 # allow to "emulate" the given token mode (e.g. use in
                 # change_mode())
                 otp_includes_pin = False
-        # In mode2 no PIN verification can be done as the PIN is not
-        # saved on server side.
+        # In mode2 the PIN is not saved, only its hash: it is checked
+        # with check_pin_hash below, not here.
         if mode == "mode2":
             verify_pin = False
 
@@ -532,6 +534,15 @@ class TotpToken(OathToken):
         else:
             _otp = otp
 
+        # In mode2 any PIN gives an OTP secret, so whoever holds
+        # server_secret could pick one: the node checks the PIN against
+        # its hash (set_pin_hash()). Not offline, a host has no hash,
+        # and not when the secret was given (a mode change verifies the
+        # secret itself).
+        check_pin_hash = False
+        if mode == "mode2" and not self.offline and not secret:
+            check_pin_hash = True
+
         # If we got a secret this request is to verify the secret itself
         # (e.g. mode change).
         if not secret:
@@ -550,6 +561,11 @@ class TotpToken(OathToken):
         # Verify OTP.
         totp_status = totp.verify_totp(epoch_time, secret=secret, otp=_otp)
         if totp_status:
+            if check_pin_hash and not self.verify_pin_hash(pin):
+                log_msg = _("Got wrong token PIN: {rel_path}", log=True)[1]
+                log_msg = log_msg.format(rel_path=self.rel_path)
+                logger.debug(log_msg)
+                return None
             # Verify PIN.
             if verify_pin:
                 if not hmac.compare_digest(pin, self.pin):

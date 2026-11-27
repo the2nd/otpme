@@ -385,13 +385,27 @@ def create_clients_conf():
                             value="*",
                             return_type="instance")
     lines = []
-    for client in clients:
+    # One client per address: FreeRADIUS refuses to start with a second
+    # one ("Failed to add duplicate client"), and RADIUS is then gone for
+    # all clients. The first one (by name) keeps it, the others are left
+    # out and logged. Client.add_address() refuses such an address now.
+    seen_addresses = {}
+    logger = config.logger
+    for client in sorted(clients, key=lambda x: x.name):
         if not client.secret:
             continue
         counter = 0
         for address in client.addresses:
             counter += 1
             client_name = f"{client.name}-{counter}"
+            if address in seen_addresses:
+                log_msg = _("RADIUS client '{client_name}' left out: address {address} belongs to client '{other_client}'.", log=True)[1]
+                log_msg = log_msg.format(client_name=client.name,
+                                        address=address,
+                                        other_client=seen_addresses[address])
+                logger.critical(log_msg)
+                continue
+            seen_addresses[address] = client.name
             # IPv6 literal/CIDR -> ipv6addr; else ipv4addr (also works for
             # IPv4 CIDR like '10.0.0.0/8').
             addr_directive = "ipv6addr" if ":" in str(address) else "ipv4addr"

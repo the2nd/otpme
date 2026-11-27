@@ -62,7 +62,7 @@ It is made with
 .B add \-\-restore
 \fIshare\fR, which names the share whose backups it shows.
 That share has to be in your site.
-Its backups must be made with \fBbackup_mode\fR set to \fBtree\fR, and the mount takes \fBbackup_server\fR, \fBbackup_key\fR and \fBbackup_repo_password\fR from it, see
+Its backups must be made with \fBbackup_mode\fR set to \fBtree\fR, and the mount takes \fBbackup_server\fR, \fBbackup_host_fp\fR, \fBbackup_key\fR and \fBbackup_repo_password\fR from it, see
 .BR otpme\-backup (1).
 .PP
 The restore share takes over what decides who sees what: whether it is a home share and of which kind, the mode of the home dirs, the encryption and the forced group.
@@ -527,8 +527,8 @@ The tokens of the roles are not in this list, and neither are the master passwor
 Needs the ACL \fBview:tokens\fR.
 .TP
 .B list_auto_remove \fIshare\fR
-The tokens and roles that leave the share at a set time, and when, from all token lists of the share.
-Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR, \fBview:master_password_tokens\fR, \fBview:root_mount_tokens\fR, \fBview:no_mount_tokens\fR).
+The tokens, roles and hosts that leave the share at a set time, and when, from all token lists of the share.
+Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR, \fBview:hosts\fR, \fBview:master_password_tokens\fR, \fBview:root_mount_tokens\fR, \fBview:no_mount_tokens\fR).
 .TP
 \fBadd_role\fR [\fB\-\-share\-notify\fR|\fB\-\-no\-share\-notify\fR] \fR[\fB\-\-persist\-mount\fR|\fB\-\-no\-persist\-mount\fR] [\fB\-\-auto\-remove\fR \fItime\fR] \fIshare\fR \fIrole\fR
 Add a role to the share.
@@ -604,9 +604,12 @@ The hosts are told to mount the share, unless it is disabled.
 .br
 Needs the ACL \fBunlimit_hosts\fR.
 .TP
-\fBadd_host\fR [\fB\-\-share\-notify\fR|\fB\-\-no\-share\-notify\fR] \fR[\fB\-\-persist\-mount\fR|\fB\-\-no\-persist\-mount\fR] \fIshare\fR \fIhost\fR
+\fBadd_host\fR [\fB\-\-share\-notify\fR|\fB\-\-no\-share\-notify\fR] \fR[\fB\-\-persist\-mount\fR|\fB\-\-no\-persist\-mount\fR] [\fB\-\-auto\-remove\fR \fItime\fR] \fIshare\fR \fIhost\fR
 Put a host on the share.
 On a limited share the host is told to mount it, unless the share is disabled.
+.br
+\fB\-\-auto\-remove\fR \fItime\fR takes the host off again at \fItime\fR, as with \fBadd_token\fR.
+The host is then told as by \fBremove_host\fR without options.
 .br
 Needs the ACL \fBadd:host\fR.
 .TP
@@ -676,6 +679,9 @@ It is made for places like a university: the students each see only their own ho
 .PP
 Only a home share that is not encrypted takes one: on an encrypted home share every home dir has a key of its own, so a mount of the root could read none of them.
 The token needs no other assignment to the share.
+.PP
+The mount runs with the rights of the user.
+A user who is not root can only enter the home dirs that the file modes allow, for example with \fBhome_share_permissions 0o750\fR and membership in the group of the home dir.
 .TP
 \fBadd_root_mount_token\fR [\fB\-\-share\-notify\fR|\fB\-\-no\-share\-notify\fR] \fR[\fB\-\-persist\-mount\fR|\fB\-\-no\-persist\-mount\fR] [\fB\-\-auto\-remove\fR \fItime\fR] \fIshare\fR \fItoken_path\fR
 Let the token mount the root directory of the home share.

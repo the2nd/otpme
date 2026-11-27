@@ -196,6 +196,39 @@ class OTPmeHostP1(OTPmeClient1):
         binary_data = self.connection.send(command, command_args)
         return status, response
 
+    def get_offline_tokens(self, username):
+        """ The offline tokens of <username> without their secrets, for a
+        PAM that runs as the user. Raises when there are none. """
+        command_args = {'username' : username}
+        status, \
+        status_code, \
+        response, \
+        binary_data = self.connection.send("get_offline_tokens", command_args)
+        if not status:
+            raise OTPmeException(response)
+        return response
+
+    def verify_offline_token(self, username, **kwargs):
+        """ Have hostd verify an offline login, see OTPmeHostP1. """
+        command_args = dict(kwargs)
+        command_args['username'] = username
+        status, \
+        status_code, \
+        response, \
+        binary_data = self.connection.send("verify_offline_token", command_args)
+        return status, response
+
+    def offline_token_command(self, command, username):
+        """ show_offline_tokens, pin_offline_token, unpin_offline_token. """
+        command_args = {'username' : username}
+        status, \
+        status_code, \
+        response, \
+        binary_data = self.connection.send(command, command_args)
+        if not status:
+            raise OTPmeException(response)
+        return response
+
     def get_daemon_socket(self, daemon, node_name):
         """ Send command to hostd. """
         command = "get_daemon_socket"

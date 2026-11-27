@@ -71,6 +71,11 @@ class OTPmeConfig(object):
         self.user_configfile_params = []
         self.merge_user_configfile_params = []
         self._post_register_methods = []
+        # The value each config variable of the config file was registered
+        # with, for a parameter that is taken out of the file (see load()).
+        # Before config_var_types: from then on __setattr__() takes only
+        # registered config variables.
+        self.config_var_defaults = {}
         # Valid config variables and their type.
         self.config_var_types = {}
         # Processing mode.
@@ -95,6 +100,9 @@ class OTPmeConfig(object):
         self.register_config_var("_auth_session_id", str, None)
         # Token to impersonate. Needs admin permissions.
         self.register_config_var("impersonate_token", None, None)
+        # The token logged in while auth_token is the impersonated one.
+        # A re-authentication asks for this one.
+        self.register_config_var("org_auth_token", None, None)
         # Audit logger instance.
         self.register_config_var("audit_logger", None, None)
         # Main config file parameters.
@@ -185,6 +193,12 @@ class OTPmeConfig(object):
         self.register_config_var("offline_token_hash_type", str, "Argon2_i",
                                 config_file_parameter="OFFLINE_TOKEN_HASH_TYPE",
                                 user_config_file_parameter="OFFLINE_TOKEN_HASH_TYPE")
+        # Failed offline logins/unlocks of a user before the offline
+        # tokens are locked, and for how long (seconds).
+        self.register_config_var("offline_max_fail", int, 5,
+                                config_file_parameter="OFFLINE_MAX_FAIL")
+        self.register_config_var("offline_fail_lock_time", int, 300,
+                                config_file_parameter="OFFLINE_FAIL_LOCK_TIME")
         # Hash type to derive object export encryption key from password.
         self.register_config_var("object_export_hash_type", str, "Argon2_i",
                                 config_file_parameter="OBJECT_EXPORT_HASH_TYPE",
@@ -521,6 +535,10 @@ class OTPmeConfig(object):
                                 config_file_parameter="BACKUP_EXCLUDES")
         self.register_config_var("backup_includes", list, None,
                                 config_file_parameter="BACKUP_INCLUDES")
+        # The certificate the backup server has to show, see
+        # otpme-backup get_server_fp.
+        self.register_config_var("backup_host_fp", str, None,
+                                config_file_parameter="BACKUP_HOST_FP")
         self.register_config_var("backup_client_cert", str, None,
                                 config_file_parameter="BACKUP_CLIENT_CERT")
         self.register_config_var("backup_client_key", str, None,
@@ -855,6 +873,7 @@ class OTPmeConfig(object):
         self.register_config_var("realm_data_file_path", str, None)
         self.register_config_var("sync_status_file_path", str, None)
         self.register_config_var("offline_dir", str, None)
+        self.register_config_var("offline_token_dir", str, None)
         self.register_config_var("env_dir", str, None)
         self.register_config_var("nsscache_dir", str, None)
         self.register_config_var("sign_key_cache_dir", str, None)
@@ -1396,6 +1415,11 @@ class OTPmeConfig(object):
                 val = self.user_config[parameter]
                 merged_config[parameter] = val
 
+        # Before TRACEBACKS is looked at, which is only read while it is
+        # unset.
+        if self.config_reload:
+            self.reset_removed_parameters(merged_config)
+
         # Try to read index type from config.
         try:
             self.index_type = merged_config['INDEX']
@@ -1543,6 +1567,10 @@ class OTPmeConfig(object):
 
         # Directory to cache user logins (tokens) for offline usage.
         self.offline_dir = os.path.join(self.cache_dir, "offline")
+        # The offline tokens themselves, their used OTPs and counters and
+        # the private keys: for root and the OTPme user only, see
+        # OfflineToken.set_user(). A screen unlock asks hostd.
+        self.offline_token_dir = os.path.join(self.cache_dir, "offline-tokens")
         # Directory to store temporary files for login sessions.
         self.env_dir = os.path.join(self.cache_dir, "env")
         # Directory to cache nsscache(1) files.
@@ -1891,6 +1919,30 @@ class OTPmeConfig(object):
         self.properties.append(name)
         return setattr(OTPmeConfig, name, p)
 
+    def reset_removed_parameters(self, merged_config):
+        """ Put a parameter that is no longer in the config file back to
+        its default, on a reload.
+
+        load() sets only what is in the file. So a parameter that was
+        taken out kept the value it had: removing SSO_SERVER="True" and
+        reloading left the portal running. Now it is as on a fresh
+        start. A command line option stays, it wins over the file
+        anyway. An empty value counts as not there, as load() skips it.
+        """
+        for parameter, var in self.configfile_var_map.items():
+            if var in self.command_line_opts:
+                continue
+            if len(str(merged_config.get(parameter, ""))) > 0:
+                continue
+            if var not in self.config_var_defaults:
+                continue
+            try:
+                setattr(self, var, copy.deepcopy(self.config_var_defaults[var]))
+            except Exception as e:
+                msg = _("Unable to set config parameter: {parameter}: {e}")
+                msg = msg.format(parameter=parameter, e=e)
+                error_message(msg)
+
     def register_config_var(self, name, vtypes,
         default_value=None, config_file_parameter=None,
         user_config_file_parameter=None, force_main_config=False):
@@ -1902,6 +1954,11 @@ class OTPmeConfig(object):
         if not isinstance(vtypes, list):
             vtypes = [vtypes]
         self.config_var_types[name] = vtypes
+        # Only the ones the config file can set are ever put back, see
+        # load(). Copied, so a list that is changed later is not the
+        # default as well.
+        if config_file_parameter:
+            self.config_var_defaults[name] = copy.deepcopy(default_value)
         setattr(self, name, default_value)
         # Register config file parameter.
         if config_file_parameter:
@@ -3320,6 +3377,9 @@ class OTPmeConfig(object):
                     # We write offline tokens to offline dir and thus we need
                     # it world writeable.
                     self.offline_dir : 0o1777,
+                    # The offline tokens themselves: the OTPme user and
+                    # root only, see OfflineToken.set_user().
+                    self.offline_token_dir : 0o700,
                     self.nsscache_dir : 0o775,
                     self.ssh_deploy_dir : 0o750,
                     self.sign_key_cache_dir : 0o775,

@@ -161,7 +161,7 @@ def restore_object(object_data, force=False, callback=default_callback, **kwargs
     x_object = backend.get_object(object_id)
     if not force:
         if x_object:
-            msg = _("Object exists. Overwrite?:")
+            msg = _("Object exists. Overwrite?: ")
             answer = callback.ask(msg)
             if answer.lower() != "y":
                 return False

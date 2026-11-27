@@ -603,7 +603,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_host',
                     'args'              : ['host_name'],
-                    'oargs'             : ['share_notifications', 'persist_mount'],
+                    'oargs'             : ['share_notifications', 'persist_mount', 'auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -1610,7 +1610,8 @@ class Share(OTPmeObject):
         if home_share_uid and not home_share:
             home_share = True
         # Run parent class stuff e.g. verify ACLs.
-        result = self._prepare_add(callback=callback, **kwargs)
+        result = self._prepare_add(verify_acls=verify_acls,
+                                    callback=callback, **kwargs)
         if result is False:
             return callback.error()
         backup_enabled = self.get_config_parameter("backup_enabled")
@@ -1866,7 +1867,7 @@ class Share(OTPmeObject):
             msg = _("No such file or directory: {root_dir}")
             msg = msg.format(root_dir=root_dir)
             return callback.error(msg)
-        msg = _("Change root dir of share '{share_name}' from '{old_dir}' to '{new_dir}'? The data below the old one is not served anymore.: ")
+        msg = _("The data below the old root dir is not served anymore. Change root dir of share '{share_name}' from '{old_dir}' to '{new_dir}'?: ")
         msg = msg.format(share_name=self.name,
                         old_dir=self.root_dir,
                         new_dir=root_dir)
@@ -2377,7 +2378,7 @@ class Share(OTPmeObject):
             msg = msg.format(user_names=",".join(sorted(missing_keys)))
             return callback.error(msg)
 
-        msg = _("Enable SOTP signing for share '{share_name}'? Clients without a sign key cannot access it anymore.: ")
+        msg = _("Clients without a sign key then cannot access the share anymore. Enable SOTP signing for share '{share_name}'?: ")
         msg = msg.format(share_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -2705,7 +2706,7 @@ class Share(OTPmeObject):
         except OTPmeException as e:
             return callback.error(str(e))
 
-        msg = _("Add master password token '{token_path}' to share '{share_name}'? The token may then mount the share with the master password.: ")
+        msg = _("The token may then mount the share with the master password. Add master password token '{token_path}' to share '{share_name}'?: ")
         msg = msg.format(token_path=token_path, share_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -2773,7 +2774,7 @@ class Share(OTPmeObject):
             return callback.error(msg)
 
         if len(self.master_password_tokens) == 1:
-            msg = _("'{token_path}' is the last master password token of share '{share_name}'. Without one the share cannot be mounted with the master password anymore.: ")
+            msg = _("'{token_path}' is the last master password token of share '{share_name}'. Without one the share cannot be mounted with the master password anymore. Remove it?: ")
         else:
             msg = _("Remove master password token '{token_path}' from share '{share_name}'?: ")
         msg = msg.format(token_path=token_path, share_name=self.name)
@@ -2926,7 +2927,7 @@ class Share(OTPmeObject):
         except OTPmeException as e:
             return callback.error(str(e))
 
-        msg = _("Add root mount token '{token_path}' to share '{share_name}'? The token then reaches the home directories of all users.: ")
+        msg = _("The token then reaches the home directories of all users. Add root mount token '{token_path}' to share '{share_name}'?: ")
         msg = msg.format(token_path=token_path, share_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -4116,7 +4117,7 @@ class Share(OTPmeObject):
                 msg = msg.format(error=e)
                 return callback.error(msg)
 
-        msg = _("Remove share key of user '{username}' from share '{share_name}'? The user cannot decrypt the shares data anymore.: ")
+        msg = _("The user then cannot decrypt the data of the share anymore. Remove share key of user '{username}' from share '{share_name}'?: ")
         msg = msg.format(username=username, share_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -4495,11 +4496,15 @@ class Share(OTPmeObject):
         """ Adds a host to this share. """
         if not host_uuid and host_name:
             host_uuid = self.get_host_uuid(host_name)
+        # A host that is in already only gets a new --auto-remove time.
+        was_member = host_uuid in self.hosts
         # Try to add host via parent class.
         result = super().add_host(*args, host_name=host_name,
                                 host_uuid=host_uuid,
                                 callback=callback, **kwargs)
         if not result:
+            return result
+        if was_member:
             return result
 
         if not self.limit_by_hosts:
@@ -4589,13 +4594,14 @@ class Share(OTPmeObject):
                 result = "\n".join(result)
             return callback.ok(result)
 
-        result = super().get_nodes(return_type=return_type,
-                                    skip_disabled=skip_disabled,
-                                    include_pools=include_pools,
-                                    callback=callback,
-                                    _caller=_caller)
-
-        return callback.ok(result)
+        # The parent sends the list itself and gives back what
+        # callback.ok() gives, in a job True. Handing that to
+        # callback.ok() again printed "True" after the nodes.
+        return super().get_nodes(return_type=return_type,
+                                skip_disabled=skip_disabled,
+                                include_pools=include_pools,
+                                callback=callback,
+                                _caller=_caller)
 
     @cli.check_rapi_opts()
     @check_acls(acls=['view:pools'])
@@ -4679,7 +4685,7 @@ class Share(OTPmeObject):
         if self.limit_by_hosts:
             return callback.error(_("Share access already limited."))
 
-        msg = _("Limit access to share '{share_name}' to the assigned hosts? The share gets unmounted on all other hosts.: ")
+        msg = _("The share gets unmounted on all other hosts. Limit access to share '{share_name}' to the assigned hosts?: ")
         msg = msg.format(share_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -4725,7 +4731,7 @@ class Share(OTPmeObject):
         if not self.limit_by_hosts:
             return callback.error(_("Share access already unlimited."))
 
-        msg = _("Unlimit access to share '{share_name}'? The share may then be mounted on any host.: ")
+        msg = _("The share may then be mounted on any host. Unlimit access to share '{share_name}'?: ")
         msg = msg.format(share_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()

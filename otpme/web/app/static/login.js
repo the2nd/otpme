@@ -224,6 +224,12 @@
                     expired();
                     return;
                 }
+                // The phone answered, the PIN of the token comes next.
+                if (resp.ok && result.status === 'pin-required') {
+                    stopTiqrPolling();
+                    showTiqrPinForm();
+                    return;
+                }
             } catch (e) {
                 // One failed poll is not worth aborting the login over;
                 // the next tick tries again.
@@ -269,6 +275,12 @@
                 throw new Error(parsed.error);
             }
             stopTiqrPolling();
+            // The typed code stands in for the phone: the PIN follows.
+            if (parsed.body.status === 'pin-required') {
+                statusEl.textContent = '';
+                showTiqrPinForm();
+                return;
+            }
             statusEl.textContent = i18n.labelLoginSuccess || 'Login successful! Redirecting...';
             window.location.href = parsed.body.redirect;
         } catch (e) {
@@ -279,11 +291,96 @@
         }
     }
 
+    // The PIN of the token, once the phone answered or the code was
+    // typed. The QR and the code field have done their job then.
+    function showTiqrPinForm() {
+        const i18n = getI18n();
+        const statusEl = document.getElementById('fido2Status');
+        const errorEl = document.getElementById('fido2Error');
+        if (errorEl) errorEl.textContent = '';
+        if (statusEl) {
+            statusEl.textContent = i18n.labelTiqrPinHint
+                    || 'Your phone answered. Please enter the PIN of this tiqr token.';
+        }
+        const qr = document.querySelector('#tiqrBox .qr-container');
+        if (qr) qr.classList.add('is-hidden');
+        const hint = document.getElementById('tiqrHint');
+        if (hint) hint.classList.add('is-hidden');
+        const otpForm = document.getElementById('tiqrOtpForm');
+        if (otpForm) otpForm.classList.add('is-hidden');
+        for (const id of ['tiqrOpenBtn', 'tiqrManualBtn']) {
+            const el = document.getElementById(id);
+            if (el) el.classList.add('is-hidden');
+        }
+        const form = document.getElementById('tiqrPinForm');
+        if (form) form.classList.remove('is-hidden');
+        const input = document.getElementById('tiqrPin');
+        if (input) {
+            input.value = '';
+            input.focus();
+        }
+    }
+
+    async function tiqrSubmitPin() {
+        const pageData = document.getElementById('page-data').dataset;
+        const i18n = getI18n();
+        const statusEl = document.getElementById('fido2Status');
+        const errorEl = document.getElementById('fido2Error');
+        const input = document.getElementById('tiqrPin');
+        const pin = input.value.trim();
+        errorEl.textContent = '';
+        if (!pin) {
+            errorEl.textContent = i18n.labelTiqrPinRequired || 'Please enter your PIN.';
+            return;
+        }
+        const btn = document.getElementById('tiqrPinBtn');
+        btn.disabled = true;
+        statusEl.textContent = i18n.labelVerifying || 'Verifying...';
+        try {
+            const resp = await fetchJSON(pageData.urlTiqrPin, {
+                method: 'POST',
+                body: JSON.stringify({pin: pin}),
+            });
+            const parsed = await window.readJsonResponse(
+                resp,
+                i18n.labelAuthFailed || 'Authentication failed.');
+            if (parsed.error) {
+                throw new Error(parsed.error);
+            }
+            if (parsed.body.status === 'challenge-expired') {
+                cancelTiqrLogin();
+                errorEl.textContent = i18n.labelTiqrExpired || 'The code expired. Please try again.';
+                return;
+            }
+            statusEl.textContent = i18n.labelLoginSuccess || 'Login successful! Redirecting...';
+            window.location.href = parsed.body.redirect;
+        } catch (e) {
+            // A wrong PIN may be tried again: the form stays.
+            errorEl.textContent = e.message || i18n.labelAuthFailed || 'Authentication failed.';
+            statusEl.textContent = '';
+            input.value = '';
+            input.focus();
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
     function cancelTiqrLogin() {
         stopTiqrPolling();
         showTiqrBox(false);
         const statusEl = document.getElementById('fido2Status');
         if (statusEl) statusEl.textContent = '';
+        // Back to how a new login starts.
+        const pinForm = document.getElementById('tiqrPinForm');
+        if (pinForm) pinForm.classList.add('is-hidden');
+        const qr = document.querySelector('#tiqrBox .qr-container');
+        if (qr) qr.classList.remove('is-hidden');
+        const hint = document.getElementById('tiqrHint');
+        if (hint) hint.classList.remove('is-hidden');
+        for (const id of ['tiqrOpenBtn', 'tiqrManualBtn']) {
+            const el = document.getElementById(id);
+            if (el) el.classList.remove('is-hidden');
+        }
     }
 
     document.addEventListener('DOMContentLoaded', function () {
@@ -299,5 +396,16 @@
         if (otpBtn) otpBtn.addEventListener('click', tiqrSubmitOtp);
         const cancelBtn = document.getElementById('tiqrCancelBtn');
         if (cancelBtn) cancelBtn.addEventListener('click', cancelTiqrLogin);
+        const pinBtn = document.getElementById('tiqrPinBtn');
+        if (pinBtn) pinBtn.addEventListener('click', tiqrSubmitPin);
+        const pinInput = document.getElementById('tiqrPin');
+        if (pinInput) {
+            pinInput.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    tiqrSubmitPin();
+                }
+            });
+        }
     });
 })();

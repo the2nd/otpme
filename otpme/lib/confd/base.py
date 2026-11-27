@@ -171,6 +171,43 @@ class ConfJobHandler(object):
                 raise OTPmeException(msg)
         return list(values)
 
+    def get_install_packages(self, args, max_len=128):
+        """ The packages of an install job that are meant for this host.
+
+        An entry may carry a version and a system, see sw_packages.py:
+        the node puts the software bundles of a user or host into one
+        list for every target, and each host takes its own part. What
+        comes back is what the package manager takes, <name> or
+        <name>=<version>. It may be empty: the job had nothing for this
+        system. """
+        from otpme.lib import sw_packages
+        from otpme.lib.confd import get_os_ids
+        from otpme.lib.confd import get_os_info
+        entries = args.get("packages")
+        if isinstance(entries, str):
+            entries = [entries]
+        if not isinstance(entries, list) or not entries:
+            msg = _("Job misses argument: {name}")
+            msg = msg.format(name="packages")
+            raise OTPmeException(msg)
+        if len(entries) > max_len:
+            msg = _("Too many values for job argument: {name}")
+            msg = msg.format(name="packages")
+            raise OTPmeException(msg)
+        for x_entry in entries:
+            try:
+                sw_packages.split_package(x_entry)
+            except ValueError as e:
+                msg = _("Invalid value for job argument '{name}': {value}")
+                msg = msg.format(name="packages", value=x_entry)
+                raise OTPmeException(msg) from e
+        os_ids = get_os_ids()
+        os_id = None
+        if os_ids:
+            os_id = os_ids[0]
+        os_version = get_os_info()[1]
+        return sw_packages.filter_packages(entries, os_id, os_version)
+
     def get_bool_arg(self, args, name, default=False):
         """ A yes or no argument of a job. Written as a word, because
         that is what fits on a command line. """

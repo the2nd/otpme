@@ -249,7 +249,8 @@ The node that already holds the role is refused: "Node already the master node".
 There is a second way to say which node should hold the role, and it is not this command:
 .B preferred_master_node
 on the site.
-\fBclusterd\fR hands the role to that node once, when the daemon has started and the site has a quorum, and never again while it runs.
+\fBclusterd\fR hands the role to that node once per start of the daemon, when the site has a quorum: right away, or as soon as the parameter is set.
+It does not take the role back while it runs, also not after a failover to another node.
 Use it for the node that should have the role after a restart, and use \fBmaster_failover\fR for right now.
 See
 .BR otpme (7).

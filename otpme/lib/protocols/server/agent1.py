@@ -39,7 +39,23 @@ REGISTER_BEFORE = []
 REGISTER_AFTER = []
 PROTOCOL_VERSION = "OTPme-agent-1.0"
 
+# Commands that give an agent new state to keep. Refused while it shuts
+# down, see OTPmeAgentP1.process().
+AGENT_SHUTDOWN_REFUSED = [
+                        "add_session",
+                        "add_rsp",
+                        "mount_shares",
+                        "set_login_token",
+                        "add_ssh_key_pass",
+                        "add_private_key",
+                        "add_acl",
+                        ]
+
 SESSION_LOCK_TYPE = "agent.session"
+
+# How long send_command() waits for the agent before it asks whether the
+# agent is still there, in seconds.
+SEND_COMMAND_STEP = 1
 
 # The PIV commands that use the private key, with the arguments they
 # pass on to the agent and their defaults.
@@ -112,6 +128,12 @@ class OTPmeAgentP1(object):
 
         # Shared dict for sessions we hold.
         self.login_sessions = handler_args['login_sessions']
+
+        # Set by the agent when it goes down (shared bool).
+        self.agent_shutdown = handler_args.get('shutdown')
+
+        # The agent process that answers send_command().
+        self.agent_pid = handler_args.get('agent_pid')
 
         # Daemons the agent can proxy commands to.
         self.supported_daemons = [ 'mgmtd', 'authd', 'fsd' ]
@@ -207,14 +229,40 @@ class OTPmeAgentP1(object):
         return cached_key['private_key']
 
     def send_command(self, command, request, timeout=None):
-        """ Send request to agent parent process. """
+        """ Send request to agent parent process.
+
+        Waited for without a timeout before, and an agent process that
+        was gone (killed, or ended without stopping its listener) left
+        the handler waiting for good: found on host1, client processes
+        of an agent two days old. There is no time to wait for that
+        fits every command -- a PIV command waits for the PIN and a
+        confirmation, a proxied command for a daemon -- so this waits
+        in steps and asks after each whether the agent is still there.
+        <timeout> is still the most it waits in all.
+        """
         # Send request to parent process.
         self.comm_handler.send(recipient="conn_proxy",
                                 command=command,
                                 data=request,
                                 timeout=timeout)
         # Receive response.
-        sender, command, response = self.comm_handler.recv(timeout=timeout)
+        deadline = None
+        if timeout is not None:
+            deadline = time.monotonic() + timeout
+        while True:
+            step = SEND_COMMAND_STEP
+            if deadline is not None:
+                step = min(step, max(deadline - time.monotonic(), 0))
+            try:
+                sender, command, response = self.comm_handler.recv(timeout=step)
+                break
+            except TimeoutReached:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise
+                if self.agent_pid and not stuff.check_pid(self.agent_pid):
+                    msg = _("otpme-agent is gone, no answer to: {command}")
+                    msg = msg.format(command=command)
+                    raise OTPmeException(msg) from None
         message = response['message']
         status_code = response['status_code']
         status = None
@@ -249,6 +297,16 @@ class OTPmeAgentP1(object):
                     break
         except Exception:
             pass
+
+    def agent_is_shutting_down(self):
+        """ Has the agent set its shutdown flag? A flag it closed already
+        (mmap gone) means it is on its way out as well. """
+        if self.agent_shutdown is None:
+            return False
+        try:
+            return self.agent_shutdown.value
+        except ValueError:
+            return True
 
     def get_login_pid(self, pid):
         """ Check if a session exists for the given PID and return login PID. """
@@ -400,6 +458,18 @@ class OTPmeAgentP1(object):
             message = message.format(command=command)
             status = False
             return self.build_response(status, message)
+
+        # An agent on its way down takes nothing new. It has logged its
+        # sessions out and unmounted their shares already: a login right
+        # after the logout got its session and its shares from it, and
+        # the shares stayed mounted when it was gone (nobody knew them).
+        # Refused, that login fails instead. PAM waits for the agent to
+        # end on logout (close_session), so it does not come here.
+        if command in AGENT_SHUTDOWN_REFUSED:
+            if self.agent_is_shutting_down():
+                message = _("otpme-agent is shutting down.")
+                status = False
+                return self.build_response(status, message)
 
         # Return protocol we support.
         if command == "get_proto":

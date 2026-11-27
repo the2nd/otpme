@@ -139,6 +139,8 @@ When it is not set, \fBuse_ssh_agent=true\fR and \fBfalse\fR set it to the same.
 .TP
 .B unlock_via_offline_token
 On a screen unlock, check the password against the offline copy of the login token, if this host has one, and ask no node.
+The unlock runs as the user, so hostd checks the copy, see \fBOFFLINE AUTHENTICATION\fR in
+.BR otpme (7).
 .TP
 \fBdo_dot1x=\f(BIauto|force|false\fR
 Log the network port in with 802.1X at login, through a NetworkManager connection (default: \fBfalse\fR).
@@ -331,14 +333,20 @@ Where pam_otpme logs to, see PAM LOGGING in
 The log with \fBPAM_USE_LOGFILE\fR, see \fBPAM_LOGFILE\fR in
 .BR otpme.conf (5).
 .TP
+.I /var/cache/otpme/offline\-tokens/<user uuid>/
+The offline copies of the tokens of a user, see \fBcache_login_tokens\fR, their used OTPs and counters, and the private keys of the user.
+Only root and the OTPme user can read them, see \fBOFFLINE AUTHENTICATION\fR in
+.BR otpme (7).
+.TP
 .I /var/cache/otpme/offline/<user uuid>/
-The offline copies of the tokens of a user, see \fBcache_login_tokens\fR, and the login session kept with them, see \fBenable_session_keep\fR in
-.BR otpme\-token (1).
+The login session kept with the offline copies, see \fBenable_session_keep\fR in
+.BR otpme\-token (1),
+and the scripts and the key mode otpme\-agent needs.
 .TP
 .I /var/cache/otpme/env/<user>/
 What a login of the user leaves for later, e.g. for the SSH agent when the session ends.
 .PP
-The two directories in \fI/var/cache/otpme/\fR move with \fBCACHE_DIR\fR in
+The directories in \fI/var/cache/otpme/\fR move with \fBCACHE_DIR\fR in
 .BR otpme.conf (5).
 .SH SEE ALSO
 .BR otpme\-token (1),

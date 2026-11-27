@@ -142,6 +142,12 @@ An aborted disable starts its services again.
 .PP
 \fB\-\-offline\fR leaves the node alone, for one that cannot be reached any more.
 .PP
+A node can be enabled and disabled while the site is in maintenance, see
+.BR otpme\-site (1).
+That is how a site gets out of it when a node is offline: disable the node, run
+.BR "otpme\-site upgrade" ,
+and enable the node again once it runs the new code.
+.PP
 A disabled node takes no part in the election, votes that it cannot be master, and refuses the connections of its peers.
 It does not count towards the quorum either, because the quorum is counted from the enabled nodes.
 .PP
@@ -404,6 +410,8 @@ Leaving the realm revokes the certificate of the node, drops its public key and 
 .B enable_jotp \fInode\fR
 Allow joining with the JOTP, and print it.
 It is allowed by default.
+A node that has joined and is enabled gets no JOTP here and nothing is printed, because a join with \-f and a JOTP takes the place of the machine.
+It gets a new one when it leaves, or from \fBgen_jotp\fR after you disable it.
 .TP
 .B disable_jotp \fInode\fR
 Refuse the JOTP.
@@ -421,6 +429,7 @@ Leaving then needs an admin login.
 Print the new JOTP to the machine that is leaving.
 Whoever leaves the realm can then join again without an admin login.
 It is off by default.
+A node that has joined and is enabled gets no JOTP from this command, leaving makes it.
 .TP
 .B disable_jotp_rejoin \fInode\fR
 Keep the new JOTP to yourself.
@@ -780,6 +789,7 @@ writes a list of excludes to start from, and switches the backup on where the un
 .BR backup_includes ,
 .BR backup_exclude_special ,
 .BR backup_server ,
+.BR backup_host_fp ,
 .BR backup_time ,
 .BR backup_interval ,
 .BR backup_retry_interval ,

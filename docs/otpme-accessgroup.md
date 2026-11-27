@@ -218,8 +218,9 @@ The tokens of the roles are not in this list, see **list_roles**.
 Needs the ACL **view:tokens**.
 
 **list_auto_remove *accessgroup***  
-The tokens and roles that leave the group at a set time, and when. Only
-the lists you may see are shown (**view:tokens**, **view:roles**).
+The tokens, roles, hosts and devices that leave the group at a set time,
+and when. Only the lists you may see are shown (**view:tokens**,
+**view:roles**, **view:hosts**, **view:devices**).
 
 **add_role** \[**--auto-remove** *time*\] *accessgroup* *role*  
 Add a role to the group. Every token of the role, and of the roles
@@ -257,10 +258,12 @@ with **hosts_accessgroup** and **devices_accessgroup**. Setting those
 needs **add:host** on the named group, because what follows are hosts
 added to it without anybody being asked again (see **otpme**(7)).
 
-**add_host *accessgroup* *host***  
+**add_host** \[**--auto-remove** *time*\] *accessgroup* *host*  
 Add a host to the group. Host names are unique in the realm, so the host
-is given by its name alone, whatever site it is in. Needs the ACL
-**add:host**.
+is given by its name alone, whatever site it is in.  
+**--auto-remove** *time* takes the host out again at *time*, as with
+**add_token**.  
+Needs the ACL **add:host**.
 
 **remove_host *accessgroup* *host***  
 Remove the host again. Needs the ACL **remove:host**.
@@ -268,8 +271,11 @@ Remove the host again. Needs the ACL **remove:host**.
 **list_hosts *accessgroup***  
 List the hosts in the group. Needs the ACL **view:hosts**.
 
-**add_device *accessgroup* *device***  
-Add a device to the group. Needs the ACL **add:device**.
+**add_device** \[**--auto-remove** *time*\] *accessgroup* *device*  
+Add a device to the group.  
+**--auto-remove** *time* takes the device out again at *time*, as with
+**add_token**.  
+Needs the ACL **add:device**.
 
 **remove_device *accessgroup* *device***  
 Remove the device again. A UUID is taken as well. Needs the ACL
@@ -348,6 +354,12 @@ Needs the ACL **edit:max_fail**.
 After how long without another failed login the lock is lifted and the
 counter thrown away. Default **0**, which never.  
 Needs the ACL **edit:max_fail_reset**.
+
+**unblock *accessgroup* *user***  
+Lift the lock of a user in this group now, and throw the counter away.
+It works for users of other sites as well: their failed logins are
+counted on the site of this group.  
+Needs the ACL **unblock:user**.
 
 ## Child Groups
 
@@ -699,6 +711,12 @@ unblock *user* \[*accessgroup*\]** lifts it now, for one group or for
 all of them (see **otpme-user**(1)). With **max_fail_reset** at **0**
 only the second one does.
 
+Failed logins are counted on the site of the group, where the login ran.
+For a user of another site, that is not the user's own site, but
+**otpme-user unblock** runs on the user's site and does not reach them.
+So such a user is unblocked on the site of the group, with
+**otpme-accessgroup unblock *accessgroup*** ***user***.
+
 A user whose **failed_pass_history** is smaller than the **max_fail** of
 a group keeps as many as that group needs, and says so in the log: a
 counter that is thrown away too early would be a lock that never comes.
@@ -951,7 +969,7 @@ in brackets:
 > disable_timeout_pass_on, enable_force_sotp_signing, enable_sessions,
 > enable_sotp_signing, enable_timeout_pass_on, remove_child_group,
 > remove_child_session, remove_token, set_config_parameter (config),
-> update_sign_public_keys.
+> unblock_user (unblock), update_sign_public_keys.
 
 # SEE ALSO
 

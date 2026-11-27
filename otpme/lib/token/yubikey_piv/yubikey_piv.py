@@ -417,11 +417,13 @@ class YubikeypivToken(Token):
                                             'var_name'      : 'encrypt_public_key',
                                             'type'          : str,
                                             'required'      : False,
-            'ENCRYPT_KEY_TYPE'             : {
+                                        },
+            # Was inside ENCRYPT_PUBLIC_KEY, so the type was never stored
+            # and came back as None on the next load.
+            'ENCRYPT_KEY_TYPE'          : {
                                             'var_name'      : 'encrypt_key_type',
                                             'type'          : str,
                                             'required'      : False,
-                                        },
                                         },
             'SSH_PUBLIC_KEY'            : {
                                             'var_name'      : 'ssh_public_key',
@@ -855,7 +857,6 @@ class YubikeypivToken(Token):
         self.sign_public_key = sign_public_key
         self.sign_key_type = sign_key_type
         self.encrypt_public_key = encrypt_public_key
-        self.sign_key_type = sign_key_type
         self.encrypt_key_type = encrypt_key_type
         if add_user_key:
             owner = self.owner

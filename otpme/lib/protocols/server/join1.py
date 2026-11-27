@@ -53,6 +53,11 @@ class OTPmeJoinP1(OTPmeServer1):
         self.encrypt_session = False
         # The accessgroup we authenticate users against.
         self.access_group = config.join_access_group
+        # Who may join or leave is said by the ACLs of the access group.
+        # The login limits of the host are about who may log in on it: a
+        # user who joined a host, which then limits its logins, could not
+        # make it leave again.
+        self.check_host_logins = False
         # Indicates parent class to require a client certificate.
         self.require_client_cert = False
         # Host types we support.
@@ -1390,6 +1395,24 @@ class OTPmeJoinP1(OTPmeServer1):
                 # when joining node from other site because checksums
                 # are not updated for objects from other sites.
                 cache.clear(site.oid)
+                # The object has the cert now, the ssl dir of this node
+                # not: the sync of a master node takes the certs of other
+                # sites only when asked for (they are pinned), so nobody
+                # wrote it, and no sync connection to the new site worked.
+                # Replaced if there: this is the first node of that site,
+                # and a site added anew under an old name has a new cert.
+                if status:
+                    from otpme.lib import host as _host
+                    try:
+                        owner, group, mode = _host.get_file_owner_group(config.ssl_site_cert_file)
+                        _host.write_site_certs([{'name'  : site.name,
+                                                'realm' : site.realm,
+                                                'cert'  : cert}],
+                                                True, owner, group, mode)
+                    except Exception as e:
+                        log_msg = _("Failed to write site certificate: {site}: {error}", log=True)[1]
+                        log_msg = log_msg.format(site=site.name, error=e)
+                        self.logger.warning(log_msg)
 
             return self.build_response(status, message)
 

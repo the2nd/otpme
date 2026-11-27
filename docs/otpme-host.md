@@ -83,6 +83,10 @@ For reading with something other than your eyes: **--raw** leaves the
 header and the borders out, **--csv** prints one row per line with **;**
 between the columns, and **--csv-sep** uses another separator.
 
+With a host named, this prints the host itself, one value per line.
+**SW_BUNDLES** names the software bundles of the host, see
+**otpme-swbundle**(1).
+
 <!-- -->
 
 **show_oid** \[**--full**\] *host*  
@@ -208,8 +212,9 @@ the lists you may see are shown (**view:tokens**, **view:roles**).
 **add_role** \[**--auto-remove** *time*\] *host* *role*  
 Add a role to the host. Its tokens may then log in here, with the
 interfaces and options they were given in the role, and the users the
-role syncs are synced to this host. The dynamic groups of the role, and
-of the roles in it, are added to everybody who logs in here.  
+role syncs are synced to this host. The tokens in the role get its
+dynamic groups, and those of the roles in it, when they log in here.
+Other users who log in here do not get them.  
 **--auto-remove** *time* takes the role away again at *time*, as with
 **add_token**.  
 Putting the host into a role is the other way round and another thing:
@@ -519,7 +524,11 @@ host, drops its public key and makes a new JOTP, so the machine can come
 back.
 
 **enable_jotp *host***  
-Allow joining with the JOTP, and print it. It is allowed by default.
+Allow joining with the JOTP, and print it. It is allowed by default. A
+host that has joined and is enabled gets no JOTP here and nothing is
+printed, because a join with -f and a JOTP takes the place of the
+machine. It gets a new one when it leaves, or from **gen_jotp** after
+you disable it.
 
 **disable_jotp *host***  
 Refuse the JOTP. A join then needs an admin login.
@@ -533,6 +542,8 @@ Refuse the LOTP. Leaving then needs an admin login.
 **enable_jotp_rejoin *host***  
 Print the new JOTP to the machine that is leaving. Whoever leaves the
 realm can then join again without an admin login. It is off by default.
+A host that has joined and is enabled gets no JOTP from this command,
+leaving makes it.
 
 **disable_jotp_rejoin *host***  
 Keep the new JOTP to yourself. The JOTP that was printed stops working.

@@ -602,8 +602,8 @@ def is_available(write=True):
     return True
 
 def exists():
-    """ Check if index exists. """
-    if not os.path.exists(INDEX_DIR):
+    """ Check if the DB was made (mysql_install_db), see postgres.exists(). """
+    if not os.path.isdir(os.path.join(INDEX_DIR, "mysql")):
         return False
     return True
 

@@ -90,8 +90,11 @@
     }
 
     function formatValue(attribute, value) {
-        if (TIMESTAMP_ATTRIBUTES.includes(attribute) && /^\d+$/.test(value)) {
-            return new Date(parseInt(value, 10) * 1000).toLocaleString();
+        // GeneralizedTime in UTC, e.g. 20261124173701Z.
+        const m = TIMESTAMP_ATTRIBUTES.includes(attribute)
+            && /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/.exec(value);
+        if (m) {
+            return new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])).toLocaleString();
         }
         return value;
     }

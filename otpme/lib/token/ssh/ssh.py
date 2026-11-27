@@ -934,7 +934,23 @@ class SshToken(Token):
         """ Add a token. """
         return_message = None
         if public_key:
+            # As change_ssh_public_key(): a pasted openssh line is cut down
+            # to the bare key, and the type comes from the key. The line was
+            # stored as given, key_type stayed rsa, and the authorized_keys
+            # line got the type twice.
+            public_key = ssh.normalize_ssh_public_key(public_key)
+            try:
+                key_type = ssh.get_ssh_key_type(public_key)
+            except OTPmeException as e:
+                return callback.error(str(e))
+            if key_type not in self.valid_key_types:
+                msg = _("Unsupported key type: {key_type} (supported: {valid})")
+                msg = msg.format(key_type=key_type,
+                                valid=", ".join(self.valid_key_types))
+                return callback.error(msg)
             self.ssh_public_key = public_key
+            self.key_type = key_type
+            self.offline_challenge = stuff.gen_sha256(public_key)
         else:
             return_message = _("NOTE: You have to add an SSH public key to this token to make it usable.")
 

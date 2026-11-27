@@ -138,11 +138,20 @@ cmd_help = {
                                 },
                 },
 
+    'list_auto_remove'   : {
+                    '_cmd_usage_help' : _('Usage: otpme-pass list_auto_remove {password}'),
+                    'cmd'   :   '<|object|>',
+                    '_help' :   {
+                                    'cmd'                   : _('List the members that are removed at a set time.'),
+                                },
+                },
+
     'add_host'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-pass add_host {password} {host}'),
-                    'cmd'   :   '<|object|> <"host_name">',
+                    '_cmd_usage_help' : _('Usage: otpme-pass add_host [--auto-remove <time>] {password} {host}'),
+                    'cmd'   :   '--auto-remove :"auto_remove": <|object|> <"host_name">',
                     '_help' :   {
                                     'cmd'                   : _('Add host to password object.'),
+                                    '--auto-remove <time>'  : _('Remove the host again at <time>, e.g. +1D; 0 keeps it.'),
                                 },
                 },
 
@@ -155,10 +164,11 @@ cmd_help = {
                 },
 
     'add_device'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-pass add_device {password} {device}'),
-                    'cmd'   :   '<|object|> <"device_name">',
+                    '_cmd_usage_help' : _('Usage: otpme-pass add_device [--auto-remove <time>] {password} {device}'),
+                    'cmd'   :   '--auto-remove :"auto_remove": <|object|> <"device_name">',
                     '_help' :   {
                                     'cmd'                   : _('Add device to password object.'),
+                                    '--auto-remove <time>'  : _('Remove the device again at <time>, e.g. +1D; 0 keeps it.'),
                                 },
                 },
 

@@ -136,13 +136,21 @@ class OfflineToken(object):
         return token_files
 
     def init(self):
-        """ Create offline base dir. """
-        if os.path.exists(self.offline_dir):
+        """ Create offline base dirs. """
+        if not os.path.exists(self.offline_dir):
+            filetools.create_dir(path=self.offline_dir,
+                                user=self.username,
+                                mode=0o700,
+                                user_acls=self.dir_acls)
+        if self.can_access_tokens():
+            self._create_protected_dir(self.token_base_dir)
+
+    def check_token_access(self):
+        """ Refuse to touch the offline tokens without the rights to. """
+        if self.can_access_tokens():
             return
-        filetools.create_dir(path=self.offline_dir,
-                            user=self.username,
-                            mode=0o700,
-                            user_acls=self.dir_acls)
+        msg = _("Offline tokens are only accessible to root and hostd.")
+        raise PermissionDenied(msg)
 
     def status(self):
         """ Return True if there are any cached offline tokens. """
@@ -195,8 +203,18 @@ class OfflineToken(object):
                         f"u:{config.user}:rwx",
                         ]
 
-        # Users offline cache dir.
+        # Users offline cache dir. What the user and its otpme-agent
+        # need: the login sessions, the scripts, the key mode.
         self.offline_dir = f"{config.offline_dir}/{self.user_uuid}"
+        # The offline tokens, their used OTPs and counters and the
+        # private keys: in a tree of their own, for root and the OTPme
+        # user only. An offline token of a token in mode2 carries its
+        # server secret, and whatever runs as the user could read it and
+        # empty the list of used OTPs. Not below offline_dir: the user
+        # could rename a directory there and put one of their own in
+        # its place. A screen unlock, which runs as the user, asks hostd
+        # (verify_offline_token).
+        self.token_base_dir = f"{config.offline_token_dir}/{self.user_uuid}"
         # Offline token lock file.
         self.lock_file = f"{self.offline_dir}/.lock"
         # Users OTPme session dir.
@@ -206,20 +224,50 @@ class OfflineToken(object):
         # Users script dir.
         self.script_dir = f"{self.offline_dir}/scripts"
         # Users used OTP dir.
-        self.used_dir = f"{self.offline_dir}/used"
+        self.used_dir = f"{self.token_base_dir}/used"
         # Users offline token dir.
-        self.token_cache_dir = f"{self.offline_dir}/token"
+        self.token_cache_dir = f"{self.token_base_dir}/token"
         # Login token UUID file.
         self.login_token_uuid_file = f"{self.token_cache_dir}/.login_token"
         # Indicates that offline tokens are pinned.
         self.offline_token_pinned_file = f"{self.token_cache_dir}/.pin"
+        # Failed offline logins, see register_fail().
+        self.fail_file = f"{self.token_base_dir}/fail"
+        # Whether the offline tokens are encrypted: what otpme-agent
+        # needs to save a login session, which it cannot read from the
+        # tokens. See save_rsp().
+        self.encryption_flag_file = f"{self.offline_dir}/offline_encryption"
         # Key mode file.
         self.key_mode_file = f"{self.offline_dir}/key_mode"
         self.key_cache_time_file = f"{self.offline_dir}/key_cache_time"
         # Where the users private keys go, one file per role. They are
         # here as the user stored them, wrapped with the key password,
         # see save_private_key().
-        self.private_key_dir = f"{self.offline_dir}/keys"
+        self.private_key_dir = f"{self.token_base_dir}/keys"
+
+    @staticmethod
+    def can_access_tokens():
+        """ Whether this process may read and write the offline tokens:
+        root and the OTPme user (hostd). """
+        if os.geteuid() == 0:
+            return True
+        return config.system_user() == config.user
+
+    def _create_protected_dir(self, path):
+        """ A directory of the token tree: the OTPme user, nobody else. """
+        if os.path.exists(path):
+            return
+        filetools.create_dir(path=path, user=config.user, group=config.group,
+                            mode=0o700)
+
+    def _write_protected_file(self, path, data):
+        """ A data file of the token tree, see _create_protected_dir(). """
+        self._create_protected_dir(os.path.dirname(path))
+        filetools.write_data_file(path, data,
+                                full_data_update=True,
+                                user=config.user,
+                                group=config.group,
+                                mode=0o600)
 
     def set_login_token(self, uuid, session_uuid, token_owns_keys=False):
         """ Write login token UUID to cache file. """
@@ -235,19 +283,11 @@ class OfflineToken(object):
                         'token_owns_keys'   : token_owns_keys,
                     }
 
-        login_token_uuid_dir = os.path.dirname(self.login_token_uuid_file)
-        if not os.path.exists(login_token_uuid_dir):
-            filetools.create_dir(path=login_token_uuid_dir,
-                                user=self.username, mode=0o700,
-                                user_acls=self.dir_acls)
+        self.check_token_access()
         # Write login token file.
         try:
-            filetools.write_data_file(self.login_token_uuid_file,
-                                    login_config,
-                                    full_data_update=True,
-                                    user=self.username,
-                                    mode=0o600,
-                                    user_acls=self.file_acls)
+            self._write_protected_file(self.login_token_uuid_file,
+                                        login_config)
         except Exception as e:
             config.raise_exception()
             msg = _("Error writing login file: {error}")
@@ -262,6 +302,7 @@ class OfflineToken(object):
 
     def pin(self):
         """ Pin offline tokens. """
+        self.check_token_access()
         if os.path.exists(self.offline_token_pinned_file):
             msg = _("Offline tokens already pinned.")
             raise OTPmeException(msg)
@@ -274,17 +315,13 @@ class OfflineToken(object):
                 continue
             msg = f"Token not pinnable: {token.oid}"
             raise OTPmeException(msg)
-        offline_token_pinned_dir = os.path.dirname(self.offline_token_pinned_file)
-        if not os.path.exists(offline_token_pinned_dir):
-            filetools.create_dir(path=offline_token_pinned_dir,
-                                user=self.username, mode=0o700,
-                                user_acls=self.dir_acls)
+        self._create_protected_dir(os.path.dirname(self.offline_token_pinned_file))
         # Write offline token pinned file.
         try:
             filetools.touch(self.offline_token_pinned_file,
-                                    user=self.username,
-                                    mode=0o600,
-                                    user_acls=self.file_acls)
+                                    user=config.user,
+                                    group=config.group,
+                                    mode=0o600)
         except Exception as e:
             config.raise_exception()
             msg = _("Error writing pinned file: {error}")
@@ -293,6 +330,7 @@ class OfflineToken(object):
 
     def unpin(self):
         """ Unpin offline tokens. """
+        self.check_token_access()
         if not self.pinned:
             msg = _("Offline tokens not pinned.")
             raise OTPmeException(msg)
@@ -636,6 +674,8 @@ class OfflineToken(object):
 
     def load(self):
         """ Load offline tokens from disk. """
+        # As the user they are out of reach, see set_user().
+        self.check_token_access()
         # Get list with cached offline token files.
         token_files = self.get_token_files()
 
@@ -795,6 +835,26 @@ class OfflineToken(object):
             log_msg = _("Cached token '{token_path}' for offline logins.", log=True)[1]
             log_msg = log_msg.format(token_path=instance.rel_path)
             self.logger.info(log_msg)
+        # What otpme-agent needs to save a login session, see save_rsp().
+        try:
+            filetools.create_file(self.encryption_flag_file,
+                                str(bool(self.need_encryption)),
+                                user=self.username,
+                                mode=0o600,
+                                user_acls=self.file_acls)
+        except Exception as e:
+            msg = _("Error writing offline encryption flag: {error}")
+            msg = msg.format(error=e)
+            raise OTPmeException(msg) from e
+
+    def read_encryption_flag(self):
+        """ Whether the offline tokens are encrypted, as save() noted it
+        for those who cannot read them. """
+        try:
+            flag = filetools.read_file(self.encryption_flag_file)
+        except Exception:
+            return None
+        return flag.strip() == "True"
 
     def save_rsp(self, session_id, realm, site, rsp, slp, session_key=None,
         login_time=None, session_timeout=None, session_unused_timeout=None,
@@ -818,7 +878,10 @@ class OfflineToken(object):
                 msg = msg.format(cur_session_id=cur_session_id, session_id=session_id)
                 raise OTPmeException(msg)
 
-        # Check for encryption.
+        # Check for encryption. otpme-agent cannot load the tokens and
+        # reads what save() noted.
+        if self.need_encryption is None:
+            self.need_encryption = self.read_encryption_flag()
         if not self.need_encryption:
             msg = _("Cannot save RSP without encrypted offline token.")
             raise OTPmeException(msg)
@@ -1302,8 +1365,9 @@ class OfflineToken(object):
     def save_private_key(self, key_role, private_key):
         """ Keep the private key of one role.
 
-        Readable by the user and nobody else, like everything in here.
-        The point of holding it is a login that works without the
+        In the token tree, for root and the OTPme user: the offline
+        login (root) hands it to otpme-agent. The point of holding it is
+        a login that works without the
         servers, and a key script that does not ask them once per
         signature.
         """
@@ -1311,17 +1375,14 @@ class OfflineToken(object):
         if not private_key:
             self.remove_private_key(key_role)
             return
-        if not os.path.exists(self.private_key_dir):
-            filetools.create_dir(path=self.private_key_dir,
-                                user=self.username,
-                                mode=0o700,
-                                user_acls=self.dir_acls)
+        self.check_token_access()
+        self._create_protected_dir(self.private_key_dir)
         try:
             filetools.create_file(private_key_file,
                                 private_key,
-                                user=self.username,
-                                mode=0o600,
-                                user_acls=self.file_acls)
+                                user=config.user,
+                                group=config.group,
+                                mode=0o600)
         except Exception as e:
             msg = _("Error writing private key file: {error}")
             msg = msg.format(error=e)
@@ -1554,11 +1615,9 @@ class OfflineToken(object):
         config_dir = self.get_config_paths(object_id)['config_dir']
         config_file = self.get_config_paths(object_id)['config_file']
 
-        if not os.path.exists(config_dir):
-            filetools.create_dir(path=config_dir,
-                                user=self.username,
-                                mode=0o700,
-                                user_acls=self.dir_acls)
+        # Tokens, used OTPs and counters: all in the token tree.
+        self.check_token_access()
+        self._create_protected_dir(config_dir)
         # Get object type.
         object_type = object_id.object_type
 
@@ -1634,12 +1693,7 @@ class OfflineToken(object):
 
         # Write config file.
         try:
-            filetools.write_data_file(config_file,
-                                    object_config,
-                                    full_data_update=True,
-                                    user=self.username,
-                                    mode=0o600,
-                                    user_acls=self.file_acls)
+            self._write_protected_file(config_file, object_config)
         except Exception as e:
             config.raise_exception()
             msg = _("Error writing cache file for: {object_id}: {error}")
@@ -1783,14 +1837,145 @@ class OfflineToken(object):
 
     def clear(self):
         """ Remove cached offline tokens and login session file. """
-        if not os.path.exists(self.offline_dir):
-            return
-        # Remove offline tokens dir.
+        remove_dirs = [self.offline_dir]
+        if self.can_access_tokens():
+            remove_dirs.append(self.token_base_dir)
+        for x_dir in remove_dirs:
+            if not os.path.exists(x_dir):
+                continue
+            try:
+                shutil.rmtree(x_dir)
+            except Exception as e:
+                msg, log_msg = _("Error removing offline token directory: {error}", log=True)
+                msg = msg.format(error=e)
+                log_msg = log_msg.format(error=e)
+                self.logger.critical(log_msg)
+                raise OTPmeException(msg) from e
+
+    @staticmethod
+    def list_user_uuids():
+        """ The users that have offline data on this host, in either tree. """
+        user_uuids = []
+        for x_dir in (config.offline_dir, config.offline_token_dir):
+            try:
+                names = os.listdir(x_dir)
+            except Exception:
+                continue
+            for x in names:
+                if not stuff.is_uuid(x):
+                    continue
+                if not os.path.isdir(os.path.join(x_dir, x)):
+                    continue
+                if x in user_uuids:
+                    continue
+                user_uuids.append(x)
+        return user_uuids
+
+    # Failed offline logins. Before, whoever was the user could try their
+    # offline token without end: it was their file. Now it is hostd that
+    # tries, for whoever asks it, and the offline login of root counts
+    # the same way.
+    def _read_fail(self):
         try:
-            shutil.rmtree(self.offline_dir)
-        except Exception as e:
-            msg, log_msg = _("Error removing offline token directory: {error}", log=True)
-            msg = msg.format(error=e)
-            log_msg = log_msg.format(error=e)
-            self.logger.critical(log_msg)
-            raise OTPmeException(msg) from e
+            return filetools.read_data_file(self.fail_file)
+        except Exception:
+            return {'count': 0, 'last': 0}
+
+    def is_locked(self):
+        """ Whether too many offline logins failed a short time ago. """
+        fail = self._read_fail()
+        if fail.get('count', 0) < config.offline_max_fail:
+            return False
+        return time.time() - fail.get('last', 0) < config.offline_fail_lock_time
+
+    def register_fail(self):
+        """ Count a failed offline login. A lock that ran out starts the
+        count again. """
+        self.check_token_access()
+        fail = self._read_fail()
+        count = fail.get('count', 0)
+        if count >= config.offline_max_fail and not self.is_locked():
+            count = 0
+        fail = {'count': count + 1, 'last': time.time()}
+        self._write_protected_file(self.fail_file, fail)
+        return fail['count']
+
+    def reset_fail(self):
+        """ A successful offline login clears the count. """
+        self.check_token_access()
+        if os.path.exists(self.fail_file):
+            os.remove(self.fail_file)
+
+    # Secrets never leave the token tree. Whatever the token type marks
+    # for encryption on disk is a secret, and so is everything OTPme
+    # adds to an offline token of its own.
+    _PUBLIC_DROP_KEYS = (
+                        'SECRET',
+                        'SERVER_SECRET',
+                        'PIN',
+                        'PIN_HASH',
+                        'PASSWORD_HASH',
+                        'NT_HASH',
+                        'TEMP_PASSWORD_HASH',
+                        'TEMP_NT_HASH',
+                        'SSH_PRIVATE_KEY',
+                        'OFFLINE_CHALLENGE',
+                        'KEY',
+                        'USED_OTP_SALT',
+                        )
+
+    def get_public_tokens(self):
+        """ The offline tokens without their secrets, for a screen unlock
+        that runs as the user (hostd get_offline_tokens).
+
+        What it needs to know is what it asks for and how it builds the
+        passphrase (pass type, PIN length, second factor, the SSH public
+        key, the encryption challenge); what it must not have is what
+        would make an OTP or open the tokens. """
+        self.load()
+        tokens = []
+        for object_id in self.offline_tokens:
+            instance = self.offline_tokens[object_id]['instance']
+            drop_keys = set(self._PUBLIC_DROP_KEYS)
+            for key, key_def in instance._get_object_config().items():
+                if key_def.get('encryption'):
+                    drop_keys.add(key)
+            config_file = self.get_config_paths(object_id)['config_file']
+            raw_config = filetools.read_data_file(config_file)
+            public_config = {}
+            for key in raw_config:
+                if key in drop_keys:
+                    continue
+                if key.startswith("OTPME_"):
+                    continue
+                public_config[key] = raw_config[key]
+            token_oid = os.path.basename(config_file).replace(":", "/")
+            tokens.append({
+                        'oid'               : token_oid,
+                        'config'            : public_config,
+                        'has_private_key'   : bool(getattr(instance, "ssh_private_key", None)),
+                        })
+        info = {
+                'login_token_uuid'  : self.login_token_uuid,
+                'session_uuid'      : self.session_uuid,
+                'need_encryption'   : bool(self.need_encryption),
+                'enc_challenge'     : self.enc_challenge,
+                'tokens'            : tokens,
+                'locked'            : self.is_locked(),
+                }
+        return info
+
+    def load_public_tokens(self, info):
+        """ Set up the tokens get_public_tokens() gave, in memory only.
+
+        read_config() takes them from here when there is no file to
+        read, which there is not for the user. """
+        self.login_token_uuid = info['login_token_uuid']
+        self.session_uuid = info['session_uuid']
+        self.need_encryption = info['need_encryption']
+        self.enc_challenge = info['enc_challenge']
+        self.public_private_keys = {}
+        for x in info['tokens']:
+            token_oid = oid.get(object_id=x['oid'])
+            self.add(object_id=token_oid, object_config=x['config'])
+            self.public_private_keys[token_oid.read_oid] = x['has_private_key']

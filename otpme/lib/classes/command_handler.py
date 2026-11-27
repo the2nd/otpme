@@ -740,9 +740,11 @@ class CommandHandler(object):
             config.realm_init = True
             # Disable locking on realm init.
             config.locking_enabled = False
-            # Make sure index is ready.
+            # Make sure index is ready. A socket dir that is left over
+            # makes it look available while there is no DB, see
+            # postgres.exists().
             _index = config.get_index_module()
-            if not _index.is_available():
+            if not _index.is_available() or not _index.exists():
                 _index.command("init")
             if not _index.status():
                 _index.start()
@@ -866,6 +868,9 @@ class CommandHandler(object):
             if command == "aclgroup":
                 register_module('otpme.lib.classes.aclgroup')
                 register_module('otpme.lib.cli.aclgroup')
+            if command == "swbundle":
+                register_module('otpme.lib.classes.swbundle')
+                register_module('otpme.lib.cli.swbundle')
             if command == "pass":
                 register_module('otpme.lib.classes.otpme_password')
                 register_module('otpme.lib.cli.otpme_password')
@@ -1401,7 +1406,7 @@ class CommandHandler(object):
         from otpme.lib import nsscache
         from otpme.lib import filetools
         _index = config.get_index_module()
-        if not _index.is_available():
+        if not _index.is_available() or not _index.exists():
             _index.command("init")
         backend.init(init_file_dir_perms=True)
         done = 0
@@ -1506,6 +1511,8 @@ class CommandHandler(object):
         from datetime import timedelta
         from otpme.lib import filetools
 
+        # As it was given (30d), for the message at the end.
+        original_older_than = older_than
         msg = _("Unknown time delta: {older_than}")
         msg = msg.format(older_than=older_than)
         if older_than.endswith("m"):
@@ -1551,6 +1558,9 @@ class CommandHandler(object):
 
         now = datetime.now()
         backup_dirs = filetools.list_dir(backup_dir, sort_by="ctime")
+        # Without a line when nothing was old enough, a dry run said
+        # nothing at all, and that read like it had not looked.
+        found = False
         for x_dir in backup_dirs:
             x_path = os.path.join(backup_dir, x_dir)
             if not os.path.isdir(x_path):
@@ -1562,6 +1572,7 @@ class CommandHandler(object):
             diff = now - date_obj
             if diff < delta:
                 continue
+            found = True
             if dry_run:
                 msg = _("Would remove: {x_path}")
                 msg = msg.format(x_path=x_path)
@@ -1571,13 +1582,39 @@ class CommandHandler(object):
             msg = _("Removed: {x_path}")
             msg = msg.format(x_path=x_path)
             message(msg)
+        if not found:
+            msg = _("No backup in {backup_dir} is older than {older_than}.")
+            msg = msg.format(backup_dir=backup_dir, older_than=original_older_than)
+            message(msg)
 
-    def get_backupd_conn(self, host):
+    def get_backupd_conn(self, host, server_fp=None, check_fp=True,
+        backup_object=None):
+        """ Connection to the backupd of <host>.
+
+        Its certificate has to be the one <server_fp> names (see
+        backup_host_fp in otpme(7) and BACKUP_HOST_FP in
+        otpme.conf(5)): without one nothing is sent, and a wrong one
+        fails. check_fp=False is for get_server_fp, which is how one
+        learns it.
+        """
         from otpme.lib import filetools
+        from otpme.lib.classes.backup import verify_server_fp
+        from otpme.lib.classes.backup import normalize_server_fp
+        if check_fp:
+            if not server_fp:
+                msg = _("No backup host fingerprint configured for object: {backup_object}: run 'otpme-backup get_server_fp {backup_object}'")
+                msg = msg.format(backup_object=backup_object)
+                raise OTPmeException(msg)
+            normalize_server_fp(server_fp)
         cert = None
         key = None
         ca_data = None
+        # A machine outside of OTPme has no host key to authenticate
+        # with, and no objects to check the server against: it has the
+        # fingerprint alone.
+        require_host_auth = True
         if config.backup_client_cert:
+            require_host_auth = False
             if not config.backup_client_key:
                 msg = _("Missing backup client cert.")
                 raise OTPmeException(msg)
@@ -1610,6 +1647,7 @@ class CommandHandler(object):
                                         auto_preauth=True,
                                         encrypt_session=False,
                                         verify_preauth=False,
+                                        require_host_auth=require_host_auth,
                                         interactive=False,
                                         key=key,
                                         cert=cert,
@@ -1618,6 +1656,12 @@ class CommandHandler(object):
             msg = _("Failed to get backup connection: {host_name}: {e}")
             msg = msg.format(host_name=host, e=e)
             raise OTPmeException(msg) from e
+        if check_fp:
+            try:
+                verify_server_fp(backupd_conn, server_fp, host)
+            except Exception:
+                backupd_conn.close()
+                raise
         return backupd_conn
 
     def load_backup_object(self, backup_object):
@@ -1645,6 +1689,7 @@ class CommandHandler(object):
             backup_includes = config.backup_includes
             backup_repo_password = config.backup_repo_pass
             backup_exclude_special = config.backup_exclude_special
+            backup_host_fp = config.backup_host_fp
             backup_enabled = True
         else:
             try:
@@ -1703,6 +1748,7 @@ class CommandHandler(object):
             backup_excludes = o.get_config_parameter("backup_excludes")
             backup_includes = o.get_config_parameter("backup_includes")
             backup_exclude_special = o.get_config_parameter("backup_exclude_special")
+            backup_host_fp = o.get_config_parameter("backup_host_fp")
         if not backup_server:
             msg = _("No backup server configured for object: {backup_object}")
             msg = msg.format(backup_object=backup_object)
@@ -1730,7 +1776,8 @@ class CommandHandler(object):
                 backup_includes,
                 backup_exclude_special,
                 backup_enabled,
-                backup_mode)
+                backup_mode,
+                backup_host_fp)
 
     def handle_backup_command(self, command, subcommand, command_line):
         """ Handle backup command. """
@@ -1800,6 +1847,13 @@ class CommandHandler(object):
                                     dry_run=dry_run)
         if subcommand == "status":
             return self.list_running_backups()
+
+        if subcommand == "get_server_fp":
+            try:
+                backup_object = command_args['backup_object']
+            except KeyError:
+                return self.get_help()
+            return self.get_backup_server_fp(backup_object)
 
         if subcommand == "list":
             try:
@@ -1883,7 +1937,8 @@ class CommandHandler(object):
         backup_includes, \
         backup_exclude_special, \
         backup_enabled, \
-        backup_mode = self.load_backup_object(backup_object)
+        backup_mode, \
+        backup_host_fp = self.load_backup_object(backup_object)
         if not backup_enabled:
             if not config.force:
                 msg = _("Backups disabled for object: {backup_object}")
@@ -1900,7 +1955,9 @@ class CommandHandler(object):
         if skip_special is None:
             if backup_exclude_special:
                 special_files = False
-        backupd_conn = self.get_backupd_conn(backup_server)
+        backupd_conn = self.get_backupd_conn(backup_server,
+                                            server_fp=backup_host_fp,
+                                            backup_object=backup_object)
         backupd_conn.open_repository(repository=repository,
                                     password=repo_pass,
                                     write=True)
@@ -1986,6 +2043,25 @@ class CommandHandler(object):
             backup_object = urllib.parse.unquote(backup_object)
             print(backup_object, f"(running since {backup_start})")
 
+    def get_backup_server_fp(self, backup_object):
+        """ The fingerprint of the certificate of the backup server of
+        <backup_object>, to be set as BACKUP_HOST_FP or backup_host_fp.
+
+        The server proves its host key first (except for a machine
+        outside of OTPme, which has nothing to check it against), so
+        what is printed is the cert of the host the realm knows by that
+        name.
+        """
+        from otpme.lib.classes.backup import get_server_fp
+        load_result = self.load_backup_object(backup_object)
+        backup_server = load_result[2]
+        backupd_conn = self.get_backupd_conn(backup_server, check_fp=False)
+        try:
+            server_fp = get_server_fp(backupd_conn)
+        finally:
+            backupd_conn.close()
+        return server_fp
+
     def list_backup_snapshots(self, backup_object):
         from otpme.lib.classes.backup import _format_size
         repository, \
@@ -1997,8 +2073,11 @@ class CommandHandler(object):
         backup_includes, \
         backup_exclude_special, \
         backup_enabled, \
-        backup_mode = self.load_backup_object(backup_object)
-        backupd_conn = self.get_backupd_conn(backup_server)
+        backup_mode, \
+        backup_host_fp = self.load_backup_object(backup_object)
+        backupd_conn = self.get_backupd_conn(backup_server,
+                                            server_fp=backup_host_fp,
+                                            backup_object=backup_object)
         backupd_conn.open_repository(repository=repository, password=repo_pass)
         snaps = backupd_conn.list_snapshots()
         if not snaps:
@@ -2039,8 +2118,11 @@ class CommandHandler(object):
         backup_includes, \
         backup_exclude_special, \
         backup_enabled, \
-        backup_mode = self.load_backup_object(backup_object)
-        backupd_conn = self.get_backupd_conn(backup_server)
+        backup_mode, \
+        backup_host_fp = self.load_backup_object(backup_object)
+        backupd_conn = self.get_backupd_conn(backup_server,
+                                            server_fp=backup_host_fp,
+                                            backup_object=backup_object)
         backupd_conn.open_repository(repository=repository, password=repo_pass)
         client = BackupClient(server=backupd_conn, key=aes_key)
         client.print_contents(snap_name, path, full_path=full_path, recursive=recursive)
@@ -2057,8 +2139,11 @@ class CommandHandler(object):
         backup_includes, \
         backup_exclude_special, \
         backup_enabled, \
-        backup_mode = self.load_backup_object(backup_object)
-        backupd_conn = self.get_backupd_conn(backup_server)
+        backup_mode, \
+        backup_host_fp = self.load_backup_object(backup_object)
+        backupd_conn = self.get_backupd_conn(backup_server,
+                                            server_fp=backup_host_fp,
+                                            backup_object=backup_object)
         backupd_conn.open_repository(repository=repository, password=repo_pass)
         backupd_conn.start_restore()
         if snap_name is None:
@@ -2822,12 +2907,30 @@ class CommandHandler(object):
             except IndexError:
                 print(usage_help)
                 return
+            # What the two libraries raise came out as it was: pyrad's
+            # Timeout, a TimeoutError, or "ValueError: Stage 2 : the server
+            # doesn't respond as expected" for a password that was refused.
+            # No answer at all is most often a wrong secret: FreeRADIUS
+            # drops a request it cannot verify without a word.
+            no_answer_msg = _("No answer from the RADIUS server on {host}. Is FreeRADIUS running, and is the secret the one of the client with this address?")
+            no_answer_msg = no_answer_msg.format(host=radius_host)
             if mschap:
                 msg = _("Sending MSCHAP radius request.")
                 print(msg)
                 r = RADIUS(radius_host, radius_secret, radius_nas_ip, radius_nas_id, eap=True)
-                status = r.is_credential_valid(username, password)
+                try:
+                    status = r.is_credential_valid(username, password)
+                except TimeoutError as e:
+                    raise OTPmeException(no_answer_msg) from e
+                except ValueError:
+                    # The EAP exchange did not end in a success: the
+                    # server said no somewhere on the way.
+                    status = False
+                except OSError as e:
+                    msg = _("Radius request failed: {error}")
+                    raise OTPmeException(msg.format(error=e)) from e
             else:
+                from pyrad.client import Timeout as RadiusTimeout
                 msg = _("Sending radius request.")
                 print(msg)
                 radius_dict = os.path.join(config.config_dir, "radius", "dictionary")
@@ -2841,7 +2944,13 @@ class CommandHandler(object):
                 						   NAS_Identifier=radius_nas_id)
                 req["User-Password"] = req.PwCrypt(password)
                 # Send request.
-                response = srv.SendPacket(req)
+                try:
+                    response = srv.SendPacket(req)
+                except RadiusTimeout as e:
+                    raise OTPmeException(no_answer_msg) from e
+                except OSError as e:
+                    msg = _("Radius request failed: {error}")
+                    raise OTPmeException(msg.format(error=e)) from e
                 status = False
                 if response.code == pyrad.packet.AccessAccept:
                     status = True
@@ -2908,6 +3017,28 @@ class CommandHandler(object):
         # Get search command.
         search_command = command_line[0:]
         return self.search(command=search_command)
+
+    def read_one_time_pass(self, value, prompt, next_stdin_pass=False):
+        """ A JOTP or LOTP given as "-": read it instead.
+
+        On the command line it is in the process list, where every user
+        of the machine can read it, and a JOTP joins from anywhere.
+        With --stdin-pass it is the line read from stdin; next_stdin_pass
+        reads the next line for what --stdin-pass gives otherwise (the
+        master password of join).
+        """
+        if value != "-":
+            return value
+        if config.read_stdin_pass:
+            value = config.stdin_pass
+            if next_stdin_pass:
+                config.stdin_pass = sys.stdin.readline().replace("\n", "")
+        else:
+            value = cli.read_pass(prompt=prompt)
+        if not value:
+            msg = _("Got no one-time password.")
+            raise OTPmeException(msg)
+        return value
 
     def handle_join_command(self, object_identifier, command_args):
         """ Handle realm join command. """
@@ -3026,6 +3157,9 @@ class CommandHandler(object):
 
         if isinstance(jotp, int) or isinstance(jotp, float):
             jotp = str(jotp)
+        # With --stdin-pass the JOTP is the first line and the master
+        # password the second.
+        jotp = self.read_one_time_pass(jotp, _("JOTP: "), next_stdin_pass=True)
 
         # Join realm.
         result = self.join_realm(host_type,
@@ -3132,6 +3266,7 @@ class CommandHandler(object):
 
         if isinstance(lotp, int) or isinstance(lotp, float):
             lotp = str(lotp)
+        lotp = self.read_one_time_pass(lotp, _("LOTP: "))
 
         if not config.uuid:
             msg = "Host is not a realm member."
@@ -3636,6 +3771,9 @@ class CommandHandler(object):
         register_module("otpme.lib.classes.host")
         register_module("otpme.lib.classes.node")
         self.init(use_backend=True)
+        if not config.uuid:
+            msg = _("Host is not a realm member.")
+            raise OTPmeException(msg)
         # A node first: switching the parameter on would change nothing
         # there.
         if config.host_data['type'] != "host":
@@ -3773,6 +3911,9 @@ class CommandHandler(object):
         register_module("otpme.lib.classes.node")
         register_module("otpme.lib.classes.user")
         self.init(use_backend=True)
+        if not config.uuid:
+            msg = _("Host is not a realm member.")
+            raise OTPmeException(msg)
         # A node first, see update_host_keys.
         if config.host_data['type'] != "host":
             msg = _("User keys are pinned on hosts only.")
@@ -4053,6 +4194,10 @@ class CommandHandler(object):
         """ Handle get sync status command. """
         register_module('otpme.lib.host')
         self.init()
+        # Not joined there is no host data: it ended in KeyError: 'type'.
+        if not config.uuid:
+            msg = _("Host is not a realm member.")
+            raise OTPmeException(msg)
         response = []
         host_type = config.host_data['type']
         sync_status = self.get_sync_status()
@@ -4387,6 +4532,14 @@ class CommandHandler(object):
         """
         from otpme.lib.offline_token import OfflineToken
         username = config.system_user()
+        # As the user the offline tokens are out of reach: hostd lists
+        # them, and what a token keeps is for root alone.
+        if not OfflineToken.can_access_tokens():
+            if token_id:
+                msg = _("Only root may show what an offline token keeps.")
+                raise OTPmeException(msg)
+            offline_data = self.offline_token_via_hostd("show_offline_tokens")
+            return pprint.pformat(offline_data)
         offline_token = OfflineToken()
         try:
             offline_token.set_user(user=username)
@@ -4416,8 +4569,18 @@ class CommandHandler(object):
             offline_data[key] = offline_tokens[key].rel_path
         return pprint.pformat(offline_data)
 
+    def offline_token_via_hostd(self, command):
+        """ An offline token command of the user, done by hostd. """
+        hostd_conn = connections.get("hostd")
+        try:
+            return hostd_conn.offline_token_command(command, config.system_user())
+        finally:
+            hostd_conn.close()
+
     def pin_offline_token(self):
         from otpme.lib.offline_token import OfflineToken
+        if not OfflineToken.can_access_tokens():
+            return self.offline_token_via_hostd("pin_offline_token")
         username = config.system_user()
         offline_token = OfflineToken()
         try:
@@ -4438,6 +4601,8 @@ class CommandHandler(object):
 
     def unpin_offline_token(self):
         from otpme.lib.offline_token import OfflineToken
+        if not OfflineToken.can_access_tokens():
+            return self.offline_token_via_hostd("unpin_offline_token")
         username = config.system_user()
         offline_token = OfflineToken()
         try:
@@ -6589,9 +6754,10 @@ class CommandHandler(object):
         """ Get online users. """
         self.init()
         try:
+            # Preauth, see idle.notify_host().
             idled_conn = connections.get("idled",
                                          auto_auth=False,
-                                         auto_preauth=False,
+                                         auto_preauth=True,
                                          handle_host_auth=False,
                                          handle_user_auth=False,
                                          encrypt_session=False)
@@ -6669,9 +6835,10 @@ class CommandHandler(object):
         """
         self.init()
         try:
+            # Preauth, see idle.notify_host().
             idled_conn = connections.get("idled",
                                         auto_auth=False,
-                                        auto_preauth=False,
+                                        auto_preauth=True,
                                         handle_host_auth=False,
                                         handle_user_auth=False,
                                         encrypt_session=False)
@@ -8699,6 +8866,10 @@ class CommandHandler(object):
         # Init otpme.
         self.init()
 
+        # Without a join there is no host data to read the type from.
+        if not config.uuid:
+            msg = _("Host is not a realm member.")
+            raise OTPmeException(msg)
         if config.host_data['type'] == "host":
             msg = "This is not a cluster node."
             raise OTPmeException(msg)

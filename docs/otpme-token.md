@@ -87,7 +87,11 @@ the site settings (**tiqr_secret**, **sso_allow_tiqr_deploy**,
 **tiqr_challenge_expiry**) and **otpme-user**(1) for
 **default_sso_token_name**. Note that tiqr is not phishing resistant:
 nothing binds the response to the browser that asked, so a relayed
-challenge yields the attacker a session. Use FIDO2 where that matters.
+challenge yields the attacker a session. Use FIDO2 where that matters.  
+The PIN of the tiqr app never reaches the server. A tiqr token can have
+a PIN of its own, which a login asks after the phone answered: the user
+sets it in the SSO portal, an administrator with **pin**.
+**tiqr_require_pin** in **otpme**(7) makes it a must.
 
 **otp_push**  
 A one-time password OTPme makes and pushes to the user, e.g. by mail or
@@ -133,7 +137,10 @@ The type decides which arguments and options **add** takes, so OTPme
 reads **--type** before the rest of the line. It may stand anywhere on
 the line; this page puts it in front. **-r** replaces a token of that
 name and keeps its UUID, which is what a setup run does when it runs
-again.  
+again. The new token keeps the ACLs and config parameters of the old
+one. An ACL the new token does not support is left out, and OTPme names
+it, e.g. **generate:otp** of an **hotp** token for a **password**
+token.  
 An **hotp**, **totp** or **motp** token shows its new secret and PIN, a
 **password** or **otp_push** token the password it made up. You only see
 them with the right ACLs on the new token. The secret and the password
@@ -166,8 +173,9 @@ The other types take nothing beyond the token path.
 --mode mode  
 Token mode. Defaults to **mode2**. In **mode2** neither the OTP secret
 nor the PIN are stored in the token object; the effective OTP secret is
-derived from the server-side secret together with the PIN. This mode is
-compatible with the SSO portal, but changing the PIN requires
+derived from the server-side secret together with the PIN. The nodes
+keep a hash of the PIN and check it at login, see **mode** below. This
+mode is compatible with the SSO portal, but changing the PIN requires
 redeploying the token (a new QR code must be scanned). In **mode1** the
 OTP secret is stored directly in the token object, so PIN changes do not
 require redeployment.
@@ -617,7 +625,12 @@ RSA.
 
 **--sign-algo *algo***  
 Algorithm for the sign slot 9A: **rsa** (default) or **ed25519**.
-Ed25519 needs YubiKey firmware 5.7 or newer.
+Ed25519 needs YubiKey firmware 5.7 or newer.  
+The SSH key of the token is the key of this slot. **ssh-add** loads it
+from the card through PKCS#11, and not every OpenSSH and OpenSC can do
+that with Ed25519: OpenSSH 9.2 cannot. Then OTPme logins still work, but
+SSH with the token does not. deploy warns about it, also with **-n** on
+a card that has an Ed25519 key.
 
 **--encrypt-algo *algo***  
 Algorithm for the encrypt slot 9D: **rsa** (default) or **x25519**.
@@ -950,10 +963,13 @@ secret cannot be read without it.
 
 **pin** \[**--generate**\] *token* \[*pin*\]  
 Set the PIN the user types in front of the OTP. **--generate** makes
-one.
+one.  
+For a **tiqr** token it is the PIN a login asks after the phone
+answered. It is kept as a hash only, see **tiqr_require_pin** in
+**otpme**(7).
 
 **show_pin *token***  
-Show the PIN. Not in **mode2**: it is not stored there.
+Show the PIN. Not in **mode2**: only its hash is stored there.
 
 **enable_pin *token* / **disable_pin** *token***  
 Ask for a PIN, or stop asking. **hotp** and **totp** only, and not in
@@ -978,10 +994,25 @@ In **mode1** OTPme holds the whole secret. A PIN is optional, and OTPme
 checks it itself.
 
 In **mode2** OTPme holds half of it. The secret of the token is made
-from what OTPme holds and the PIN, so the PIN is needed and is stored
-nowhere. A wrong PIN gives a wrong OTP, and OTPme cannot tell the two
-apart — it sees a wrong OTP and nothing more. It also cannot make an OTP
-or show the secret without being given the PIN.
+from what OTPme holds and the PIN, so the PIN is needed and is not
+stored. A wrong PIN gives a wrong OTP. OTPme cannot make an OTP or show
+the secret without being given the PIN.
+
+Whoever has the half OTPme holds can pick a PIN of their own and make a
+secret from both; an offline token on a host carries that half. Only
+that host takes an OTP made that way, offline: the nodes keep a hash of
+the PIN (**default_pw_hash_type**, Argon2 by default, with a salt of its
+own) and check it after the OTP. With the real PIN as well, e.g. read
+off a login on a host where root was taken over, it is the whole token,
+also online. The hash never goes to a host: not with the objects a host
+gets, not in an offline token, as a short PIN would be found by trying
+them all. An offline login on a host therefore checks no PIN of its own;
+the PIN only goes into the secret there.
+
+**add**, **pin** and a change to **mode2** set the hash. A token in
+**mode2** without one, e.g. one switched with the global option **-f**,
+logs nobody in until **pin** sets a new PIN, and with it a new secret
+the token has to get.
 
 ## HOTP only
 
@@ -1072,7 +1103,7 @@ Set the password of the token. See the password token above for
 **--weak-password**.
 
 **get_sign_data** \[**--tags** *tag1,tag2*\] *token*  
-The bytes that have to be signed, for signing somewhere else.
+Show the data a signature covers, the SSH public key.
 
 An SSH token can be signed, so it also takes **sign**, **resign**,
 **verify_sign**, **get_sign**, **add_sign** and **del_sign**. See
@@ -1215,13 +1246,16 @@ signature covers has changed.
 Check the signatures of the token.
 
 **get_sign *token***  
-Show them.
+Show them, one per line as *user_uuid*:*signature*.
 
 **get_sign_data** \[**--tags** *tag1,tag2*\] *token*  
-The bytes that have to be signed, for signing somewhere else.
+Show the data a signature covers, the SSH public key.
 
 **add_sign *token* *signature***  
-Add a signature that was made somewhere else, from those bytes.
+Add a signature as **get_sign** shows it, with or without the
+*user_uuid* in front. It must be your own, for this token, and for its
+data as it is now. A deleted signature is revoked, so it cannot be added
+again.
 
 **del_sign *token* *signature***  
 Remove a signature.

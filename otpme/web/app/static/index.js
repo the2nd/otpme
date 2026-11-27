@@ -6,8 +6,66 @@
         return el ? el.dataset : {};
     }
 
-    function openTabAndSendPost(sso_url, data) {
+    // A tab opened while the click still counts: the SOTP takes a few
+    // seconds, and a tab opened only once it is there may be taken for
+    // a popup and blocked (Chrome lets about five seconds pass). It
+    // says that it is loading until the form for the helper goes in.
+    //
+    // The blank tab takes the Content-Security-Policy of the portal
+    // (style-src 'self'), so no inline style: the loading overlay of
+    // the portal's own stylesheet, linked in.
+    function openLoadingTab(label) {
         const newTab = window.open('', '_blank');
+        if (!newTab) {
+            return null;
+        }
+        const doc = newTab.document;
+        doc.title = label;
+        const css = document.querySelector('link[rel="stylesheet"][href*="otpme.css"]');
+        if (css) {
+            const link = doc.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = css.href;
+            doc.head.appendChild(link);
+        }
+        const overlay = doc.createElement('div');
+        overlay.className = 'page-loading';
+        const box = doc.createElement('div');
+        box.className = 'page-loading-box';
+        const spin = doc.createElement('div');
+        spin.className = 'page-loading-spinner';
+        const text = doc.createElement('div');
+        text.id = 'otpme-loading-text';
+        text.textContent = label;
+        box.appendChild(spin);
+        box.appendChild(text);
+        overlay.appendChild(box);
+        doc.body.appendChild(overlay);
+        return newTab;
+    }
+
+    // What went wrong, in the tab that waited for it.
+    function showTabError(tab, message) {
+        try {
+            const spin = tab.document.querySelector('.page-loading-spinner');
+            if (spin) {
+                spin.remove();
+            }
+            const text = tab.document.getElementById('otpme-loading-text');
+            if (text) {
+                text.textContent = message;
+            }
+        } catch (e) { /* closed meanwhile */ }
+    }
+
+    // Into <tab>, the one openLoadingTab() opened. Closed meanwhile,
+    // the user gave up and nothing is opened. Without one (the browser
+    // blocked it) a tab is opened now, as it was done before.
+    function openTabAndSendPost(sso_url, data, tab) {
+        if (tab && tab.closed) {
+            return;
+        }
+        const newTab = tab ? tab : window.open('', '_blank');
         if (newTab) {
             const form = newTab.document.createElement('form');
             form.method = 'POST';
@@ -87,6 +145,23 @@
                         return;
                     }
                     openButton.textContent = i18n.labelOpen || 'Open';
+                    // Getting the SOTP takes a few seconds, and nothing
+                    // on the page moved until the new tab came up. The
+                    // button says so meanwhile, and a second click does
+                    // not ask for a second SOTP.
+                    function setLoading(loading) {
+                        openButton.disabled = loading;
+                        openButton.textContent = '';
+                        if (loading) {
+                            const spinner = document.createElement('span');
+                            spinner.classList.add('btn-spinner');
+                            spinner.setAttribute('aria-hidden', 'true');
+                            openButton.appendChild(spinner);
+                            openButton.appendChild(document.createTextNode(i18n.labelLoading || 'Loading...'));
+                        } else {
+                            openButton.textContent = i18n.labelOpen || 'Open';
+                        }
+                    }
                     openButton.addEventListener('click', () => {
                         // OIDC RPs handle SSO themselves -- the browser
                         // just needs to land on the RP, which then
@@ -96,6 +171,8 @@
                             window.open(item.login_url, '_blank');
                             return;
                         }
+                        setLoading(true);
+                        const loadingTab = openLoadingTab(i18n.labelLoading || 'Loading...');
                         fetchJSON(sotpUrl, {
                                 method: 'POST',
                                 body: JSON.stringify({access_group: item.app_ag}),
@@ -104,6 +181,12 @@
                                 const data = await response.json();
                                 if (!response.ok) {
                                     if (data && data.redirect) {
+                                        // The session is gone: the portal
+                                        // goes to the login, the waiting
+                                        // tab has nothing left to show.
+                                        if (loadingTab) {
+                                            loadingTab.close();
+                                        }
                                         window.location.href = data.redirect;
                                         return null;
                                     }
@@ -120,10 +203,16 @@
                                     sso_popup: item.sso_popup,
                                     app_name: item.app_name,
                                 };
-                                openTabAndSendPost(item.helper_url, login_data);
+                                openTabAndSendPost(item.helper_url, login_data, loadingTab);
                             })
                             .catch(error => {
                                 console.error('Error fetching SOTP:', error);
+                                if (loadingTab) {
+                                    showTabError(loadingTab, error.message || i18n.labelFailedSotp || 'Failed to get SOTP.');
+                                }
+                            })
+                            .finally(() => {
+                                setLoading(false);
                             });
                     });
                     tile.appendChild(openButton);

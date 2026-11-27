@@ -487,6 +487,14 @@ def is_base64(s):
     except binascii.Error:
         return False
 
+def get_one_iter_hash(username, password, quiet=False):
+    """ Get (insecure) one iteration password hash. """
+    from otpme.lib import otpme_pass
+    x_hash = otpme_pass.gen_one_iter_hash(username,
+                                        password,
+                                        quiet=quiet)
+    return x_hash
+
 def copy_object(d):
     """ Deepcopy alternative (faster). """
     #import pickle
@@ -2092,9 +2100,8 @@ def pkey_decrypt(username, data, key_mode, reason=None, encode=True,
     return decrypted_share_key
 
 def sign_sotp(username, sotp, key_mode, share=None,
-    daemon=None, encode=True, disable_ctrl_c=False):
+    daemon=None, encode=True, disable_ctrl_c=False, no_server=False):
     import base64
-    from otpme.lib import config
     # Make sure sotp is bytes.
     if isinstance(sotp, str):
         sotp = sotp.encode()
@@ -2112,11 +2119,13 @@ def sign_sotp(username, sotp, key_mode, share=None,
         reason = f"Daemon auth: {daemon}"
         script_command.append("--reason")
         script_command.append(reason)
-    # Inside otpme-agent this runs while the connection lock of the
-    # session is held, and a connection of the script would go through
-    # the agent that is waiting for it. Nothing it needs is on the
-    # servers anyway, see run_key_script().
-    no_server = config.daemon_mode and config.daemon_name == "agent"
+    # no_server: otpme-agent signs while it holds the connection lock of
+    # the session, and a connection of the script would go through the
+    # agent that is waiting for it, see run_key_script(). Only the agent
+    # knows that, so it says so. It cannot be told from config: the
+    # mounts of the shares are children of the agent and carry its
+    # daemon name, but they hold no lock, and a key that is not in the
+    # agent (key mode client) must come from the servers there.
     # Run key script.
     proc = run_key_script(username=username,
                         call=False,

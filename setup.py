@@ -245,6 +245,7 @@ data_files = [
                         "otpme/man/otpme-user.1",
                         "otpme/man/otpme-vlan.1",
                         "otpme/man/otpme-aclgroup.1",
+                        "otpme/man/otpme-swbundle.1",
                         "otpme/man/local-backup.1",
                     ]
                 ),

@@ -66,11 +66,17 @@ def get_site_cert_files():
         try:
             with open(x_file, "r") as fd:
                 cert_cn = get_cn(fd.read())
-            site, realm = cert_cn.split(".", 1)
         except Exception:
             continue
-        if get_cert_file(realm=realm, site=site) == x_file:
-            site_cert_files.append(x_file)
+        # The CN is <site>.<realm>, and a sub site has a dot in its name
+        # (berlin.files): try every place the two may be split at.
+        parts = cert_cn.split(".")
+        for i in range(1, len(parts)):
+            site = ".".join(parts[:i])
+            realm = ".".join(parts[i:])
+            if get_cert_file(realm=realm, site=site) == x_file:
+                site_cert_files.append(x_file)
+                break
     return site_cert_files
 
 def get_ssl_file_perms():
@@ -147,6 +153,38 @@ def set_ssl_file_perms():
         file_owner, file_group, file_mode = get_file_owner_group(file)
         filetools.set_fs_ownership(path=file, user=file_owner, group=file_group)
         filetools.set_fs_permissions(path=file, mode=file_mode)
+
+def write_site_certs(site_certs, force_site_certs,
+    file_owner, file_group, file_mode):
+    """ Write the site certs to the ssl dir. """
+    for x in  site_certs:
+        site = x['name']
+        realm = x['realm']
+        cert = x['cert']
+        site_cert_file = get_cert_file(realm=realm, site=site)
+        # A site that has no certificate yet (a new site before its
+        # first node joined) gives nothing to write. An empty file
+        # would be pinned below, and the site would never get one.
+        if not cert:
+            continue
+        # A site cert we already have is pinned: it stays whatever a
+        # sync brings, and is only ever replaced when somebody asks
+        # for it (otpme-tool sync --request-site-cert). Not compared
+        # with what arrived either -- a cert that differs is exactly
+        # the case this is here for. An empty file is no cert we have.
+        if not force_site_certs:
+            if os.path.exists(site_cert_file) \
+            and os.path.getsize(site_cert_file) > 0:
+                continue
+        try:
+            filetools.create_file(path=site_cert_file,
+                                    content=cert,
+                                    user=file_owner,
+                                    group=file_group,
+                                    mode=file_mode)
+        except IOError as e:
+            if e.errno != e.errno.EACCES:
+                raise
 
 def update_ssl_files(host_cert=None, host_key=None,
     ca_data=None, site_certs=None, force_site_certs=False,
@@ -250,28 +288,8 @@ def update_ssl_files(host_cert=None, host_key=None,
             except IOError as e:
                 if e.errno != e.errno.EACCES:
                     raise
-        for x in  site_certs:
-            site = x['name']
-            realm = x['realm']
-            cert = x['cert']
-            site_cert_file = get_cert_file(realm=realm, site=site)
-            # A site cert we already have is pinned: it stays whatever a
-            # sync brings, and is only ever replaced when somebody asks
-            # for it (otpme-tool sync --request-site-cert). Not compared
-            # with what arrived either -- a cert that differs is exactly
-            # the case this is here for.
-            if not force_site_certs:
-                if os.path.exists(site_cert_file):
-                    continue
-            try:
-                filetools.create_file(path=site_cert_file,
-                                        content=cert,
-                                        user=file_owner,
-                                        group=file_group,
-                                        mode=file_mode)
-            except IOError as e:
-                if e.errno != e.errno.EACCES:
-                    raise
+        write_site_certs(site_certs, force_site_certs,
+                        file_owner, file_group, file_mode)
 
     # Create host key file if it does not exist.
     if host_auth_key:

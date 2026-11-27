@@ -175,8 +175,12 @@ Runs on: nodes and hosts.
 RADIUS logins, for example for WLAN and VPN. OTPme comes with a
 FreeRADIUS module (rlm_python) that sends the RADIUS requests to authd.
 FreeRADIUS can also use the command **otpme-auth** instead of ntlm_auth.
-Every application that supports RADIUS (for example with
-pam_radius_auth) can use OTPme for logins.
+Its log is */var/log/freeradius/radius.log* with the module, and
+*/var/log/otpme/radius.log* with **otpme-auth**, see
+**FREERADIUS_LOG_DIR** and **USE_RADIUS_MOD** in **otpme.conf**(5). A
+request FreeRADIUS drops, for example for a wrong secret, gets no answer
+at all; the log says why. Every application that supports RADIUS (for
+example with pam_radius_auth) can use OTPme for logins.
 
 **LDAP**  
 **ldapd** is an LDAP server. Services like Nextcloud or a mail server
@@ -768,7 +772,10 @@ host, node, scope, VLAN or share for a while only. **--auto-remove**
 again: relative from now, e.g. **+8h**, **+1D**, **+2W**, or a date with
 a time, e.g. **"31.12.2026 14:00"**. A time that is over is refused. The
 token lists of a share take it as well: **add_root_mount_token**,
-**add_master_password_token** and **add_no_mount_token**.
+**add_master_password_token** and **add_no_mount_token**. So do
+**add_host** and **add_device**, wherever an object takes hosts or
+devices: a role, group, access group, VLAN, share, password or software
+bundle.
 
 > **otpme-role add_token --auto-remove +1D *helpdesk* alice/login**
 
@@ -793,9 +800,42 @@ At an online login the host saves the token and the session, encrypted.
 The key for it comes from the password, the PIN or the answer of the
 smartcard of the user (Argon2i).
 
+The node sends the tokens sealed for the host key of the host the login
+comes from (*/etc/otpme/ssl/hostkey.pem*). The node has its public half
+on the host object. A node cannot tell which process logs in: it may be
+one of the user, like a screen unlock or **otpme-tool login** as the
+user. Only root and the OTPme user can read the host key, so only root
+opens the seal and saves the tokens. The key of the TLS certificate
+would not do: all users of the realm can read it. A host without a
+public key gets no offline tokens.
+
 While the server can not be reached, the host checks logins against this
 saved data. It notes which OTPs were used, so an OTP can not be used a
 second time.
+
+The saved tokens, the OTPs used and the counters, and the private keys
+of the user are in */var/cache/otpme/offline-tokens/*, which only root
+and the OTPme user can read. The user cannot: a saved token can carry
+what makes its OTPs (the server part of the secret of a token in
+**mode2**), and whatever runs as the user could otherwise read it, or
+empty the list of used OTPs. What the user and otpme-agent need, the
+login sessions, the scripts and the key mode, stays in
+*/var/cache/otpme/offline/*.
+
+A login as root (login, sshd, a display manager) checks the saved data
+itself. A screen unlock runs as the user and asks hostd instead: it
+sends what the user typed, hostd opens the saved tokens with it, checks
+them and only says yes or no. hostd does that only for the user who
+asks, or for root. The other way round, PAM talks only to a hostd that
+runs as root or as the OTPme user. The sockets directory is writable for
+everybody, so a user could put a socket of their own there while hostd
+restarts.
+
+After **OFFLINE_MAX_FAIL** failed offline logins or unlocks in a row
+(default 5) a user cannot log in offline for **OFFLINE_FAIL_LOCK_TIME**
+seconds (default 300), also with the right password; a try while locked
+does not count. An offline login that works, or a new copy saved by an
+online login, starts the count again. See **otpme.conf**(5).
 
 Two timeouts say how long the saved data may be used: **offline_expiry**
 counts from the last online login, **offline_unused_expiry** from the
@@ -1364,6 +1404,15 @@ Which characters a password may have. Ranges like **0-9** are allowed.
 The password policy checks this, see **otpme-policy**(1).  
 Object types: site, unit, user
 
+**user_sw_bundles (list)**  
+The software bundles that every new user is put into, see
+**otpme-swbundle**(1). The values are names of bundles of the same site.
+You can also write one as ***site*/*name***, which is how a bundle is
+shown.  
+You need the **add:user** ACL on every bundle to set this parameter,
+because the users are added to them later without another check.  
+Object types: site, unit
+
 ## Certificates
 
 Every site has its own CA. It issues the certificates of the nodes and
@@ -1506,6 +1555,13 @@ role that exists, and it must be a role of the same site. You can also
 write it as ***site*/*role***, which is how a role is shown.  
 You need the **add:host** ACL on that role to set this parameter,
 because the hosts are added to it later without another check.  
+Object types: site, unit
+
+**host_sw_bundles (list)**  
+The software bundles that every new host is put into, see
+**otpme-swbundle**(1). The values are names of bundles of the same site,
+as for **user_sw_bundles**.  
+You need the **add:host** ACL on every bundle to set this parameter.  
 Object types: site, unit
 
 ## Devices
@@ -1660,13 +1716,15 @@ Object types: site
 Makes a role usable for SSO device tokens. A role without this parameter
 is not shown in the SSO portal at all, so it works as the opt-in switch
 for **device_token_roles**.  
-The value is appended to the token name when the portal registers a
-device token under this role, with a **-** in between: the device
-**iphone** under a role whose suffix is **wlan** becomes the token
-**iphone-wlan**. So the suffix is written without a leading dash.  
+The portal builds the name of a device token as
+**device-*realm*-*site*-*device*-*suffix***: the device **iphone** under
+a role whose suffix is **wlan** becomes
+**device-example.org-berlin-iphone-wlan** on the portal of the site
+**berlin**. So the suffix is written without a leading dash.  
 It is what tells two tokens of the same device apart where a user is in
-more than one of the **device_token_roles** — **iphone-wlan** and
-**iphone-vpn**.  
+more than one of the **device_token_roles** —
+**device-example.org-berlin-iphone-wlan** and
+**device-example.org-berlin-iphone-vpn**.  
 Object types: role
 
 **device_token_types (list)**  
@@ -1931,12 +1989,13 @@ its own list, because the parameter is not synced to other sites.
     listing, adding, enabling and disabling authenticator apps.
 
 -   On the user's home site, it lists the portal sites. This protects
-    the secrets of the home site's users from other sites. The secret
-    and the PIN of a new authenticator app are made on the home site,
-    but they are shown by the portal site, so whoever controls that site
-    can capture them and sign in as the user. The home site only accepts
-    such a request from a site in its list. It tells the requesting site
-    by the certificate of its node, not by anything the request says.
+    the secrets of the home site's users from other sites. The secret of
+    a new authenticator app is made on the home site, but it is shown by
+    the portal site, and the PIN the user chooses goes through it, so
+    whoever controls that site can capture both and sign in as the user.
+    The home site only accepts such a request from a site in its list.
+    It tells the requesting site by the certificate of its node, not by
+    anything the request says.
 
 Neither side can make the other's decision. The home site protects the
 secrets of its users, the portal site protects its backend and access
@@ -2134,6 +2193,26 @@ Object types: site, unit, user
 **tiqr_enrollment_expiry (int, default: 300)**  
 Seconds an enrollment grant stays valid. That is how long the user has
 to scan the enrollment QR code and finish in the app.  
+Object types: site, unit, user
+
+**tiqr_require_pin (bool, default: false)**  
+A tiqr login needs the PIN of the tiqr token.  
+The tiqr app unlocks its secret with a PIN of its own, but that PIN
+never reaches the server. So the server sees only that somebody has the
+phone. A tiqr token can have a PIN of its own as well. The user sets it
+in the SSO portal with the phone's **Set PIN** button, an administrator
+with **otpme-token pin**. With this parameter the portal asks for it
+right after the phone is enrolled. That goes for a phone that becomes
+the login token too, in a token deploy or an account recovery. It is
+kept as a hash only.  
+A login asks for this PIN after the phone answered, and the node checks
+it. A wrong PIN counts as a failed login, like a wrong password, and can
+block the user. It can be tried again while the answer of the phone is
+kept, 180 seconds. A login with the right PIN has two factors the server
+saw: its ID tokens carry **pin** and **mfa** in **amr**.  
+Without this parameter, a token that has a PIN is still asked for it,
+and a token without one is not. With it, a token without a PIN cannot
+log in.  
 Object types: site, unit, user
 
 **tiqr_service_display_name (str)**  
@@ -2868,8 +2947,10 @@ as soon as that node is up and the cluster has quorum.
 If another node is master, clusterd hands the role over in an orderly
 way. It waits until the cluster journal is worked off before it does. If
 the preferred node is master already, nothing happens.  
-The handover is done once after clusterd starts, not again while it
-runs. A restart of the daemon makes it check again.  
+The handover is done once per start of clusterd: right away, or as soon
+as the parameter is set. It is not done again while the daemon runs,
+also not after a failover to another node. A restart of the daemon makes
+it check again.  
 Leave it unset to let the normal election pick any node that can take
 the role.  
 Object types: site
@@ -3075,9 +3156,19 @@ data behind a device.
 Object types: site, unit, node, share
 
 **backup_server (str)**  
-The node or host that takes the backups of this object.  
+The node or host that takes the backups of this object. Make it a host
+of its own: a node can be one as well, but should not.  
 It is set by name, and it is shown as the FQDN of that node or host. A
 node or host that does not exist is refused.  
+Object types: site, unit, node, share
+
+**backup_host_fp (str)**  
+The SHA256 fingerprint of the certificate of **backup_server**, as
+**otpme-backup get_server_fp** shows it. Without it no backup, restore
+or restore share of the object talks to the backup server, and with a
+wrong one it fails: the site CA signs every host certificate, so TLS
+alone would take any host for the backup server. 64 hex characters;
+colons and upper case, as openssl prints it, are taken as well.  
 Object types: site, unit, node, share
 
 **backup_time (str)**  
@@ -3283,8 +3374,10 @@ Object types: site, unit, user
 ## TOTP Tokens
 
 **totp_default_pin_len (int, default: 4)**  
-How many digits the PIN of a new TOTP token has. The SSO portal uses it
-as well when it adds an authenticator app.  
+How many digits the PIN of a new TOTP token has. Not in the SSO portal:
+there the user chooses the PIN, and the PIN policies check it. That goes
+for an authenticator app added in the settings, and for one that becomes
+the login token in a token deploy or an account recovery.  
 Object types: site, unit, user
 
 **totp_secret_len (int, default: 10)**  
@@ -3515,8 +3608,9 @@ The settings of one user, e.g. which agent to talk to.
 **otpme-pool**(1), **otpme-realm**(1), **otpme-resolver**(1),
 **otpme-role**(1), **otpme-scope**(1), **otpme-script**(1),
 **otpme-share**(1), **otpme-shell**(1), **otpme-site**(1),
-**otpme-token**(1), **otpme-tool**(1), **otpme-trash**(1),
-**otpme-unit**(1), **otpme-user**(1), **otpme-vlan**(1)
+**otpme-swbundle**(1), **otpme-token**(1), **otpme-tool**(1),
+**otpme-trash**(1), **otpme-unit**(1), **otpme-user**(1),
+**otpme-vlan**(1)
 
 # AUTHOR
 

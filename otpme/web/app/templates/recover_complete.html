@@ -36,6 +36,9 @@
      data-placeholder-key-name="{{ gettext('e.g. my security key') }}"
      data-label-checking-phone="{{ gettext('Checking your phone...') }}"
      data-label-accept-terms="{{ gettext('Please accept the terms of use first.') }}"
+     data-label-need-pin="{{ gettext('Please enter your PIN.') }}"
+     data-label-pins-mismatch="{{ gettext('New PINs do not match.') }}"
+     data-label-pin-numerical="{{ gettext('PIN must be numerical.') }}"
      class="is-hidden"></div>
 <div class="login-wrapper">
   <div class="deploy-card">
@@ -127,6 +130,14 @@
         <img id="tiqrDeployQrcodeImg" src="" alt="{{ gettext('tiqr enrollment code') }}">
       </div>
       <p class="deploy-hint">{{ gettext("Scan the code with the tiqr app. You need the code on a different screen from the phone: the app only takes it through its own scanner. Then come back here and continue.") }}</p>
+      <!-- Where a login needs the PIN of the token (tiqr_require_pin),
+           sent with the button. -->
+      <div class="is-hidden" id="tiqrDeployPinBox">
+        <label for="tiqrDeployPin">{{ gettext("Choose a PIN") }}</label>
+        <input type="password" id="tiqrDeployPin" autocomplete="new-password" inputmode="numeric">
+        <label for="tiqrDeployPinConfirm">{{ gettext("Confirm PIN") }}</label>
+        <input type="password" id="tiqrDeployPinConfirm" autocomplete="new-password" inputmode="numeric">
+      </div>
       <button type="button" id="tiqrDeployDoneBtn" class="btn btn-primary w-full">{{ gettext("I have added the account") }}</button>
     </div>
 
@@ -135,15 +146,18 @@
       <div class="qr-container"><img id="qrcodeImg" src="" alt="{{ gettext('QR Code') }}" class="img-pixelated"></div>
       <div class="deploy-info">
         <div class="info-row">
-          <span class="info-label">{{ gettext("PIN:") }}</span>
-          <code class="info-value" id="pinDisplay"></code>
-        </div>
-        <div class="info-row">
           <span class="info-label">{{ gettext("Secret:") }}</span>
           <code class="info-value info-secret" id="secretDisplay"></code>
         </div>
       </div>
       <p class="deploy-hint">{{ gettext("Scan the QR code with your authenticator app (e.g. Google Authenticator, Authy). Then enter the OTP shown in your app to verify.") }}</p>
+
+      <!-- The PIN is the user's own, chosen with the first code. -->
+      <label for="deployPin">{{ gettext("Choose a PIN") }}</label>
+      <input type="password" id="deployPin" autocomplete="new-password" inputmode="numeric">
+      <label for="deployPinConfirm">{{ gettext("Confirm PIN") }}</label>
+      <input type="password" id="deployPinConfirm" autocomplete="new-password" inputmode="numeric">
+      <p class="deploy-hint">{{ gettext("You sign in with this PIN followed by the code from the app.") }}</p>
 
       <label for="otpInput">{{ gettext("One-Time Password") }}</label>
       <input type="text" id="otpInput" maxlength="10" autocomplete="one-time-code" placeholder="{{ gettext('Enter OTP from app') }}">

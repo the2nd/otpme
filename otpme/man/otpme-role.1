@@ -251,8 +251,8 @@ narrows it to those types, for example \fBhotp,totp\fR.
 Disabled tokens are listed as well.
 .TP
 .B list_auto_remove \fIrole\fR
-The tokens and roles that leave the role at a set time, and when.
-Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR).
+The tokens, roles, hosts and devices that leave the role at a set time, and when.
+Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR, \fBview:hosts\fR, \fBview:devices\fR).
 .TP
 \fBlist_users\fR [\fB\-\-return\-type\fR \fItype\fR] \fIrole\fR
 The users those tokens belong to.
@@ -397,9 +397,11 @@ A device is a machine that cannot authenticate itself, a printer or an IP phone,
 See
 .BR otpme\-device (1).
 .TP
-.B add_host \fIrole\fR \fIhost\fR
+\fBadd_host\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIrole\fR \fIhost\fR
 Put a host into the role.
 Host names are unique in the realm, so the host is given by its name alone, whatever site it is in.
+.br
+\fB\-\-auto\-remove\fR \fItime\fR takes the host out again at \fItime\fR, as with \fBadd_token\fR.
 .TP
 .B remove_host \fIrole\fR \fIhost\fR
 Take it out again.
@@ -407,8 +409,10 @@ Take it out again.
 .B list_hosts \fIrole\fR
 The hosts in this role.
 .TP
-.B add_device \fIrole\fR \fIdevice\fR
+\fBadd_device\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIrole\fR \fIdevice\fR
 Put a device into the role.
+.br
+\fB\-\-auto\-remove\fR \fItime\fR takes the device out again at \fItime\fR, as with \fBadd_token\fR.
 .TP
 .B remove_device \fIrole\fR \fIdevice\fR
 Take it out again.
@@ -787,7 +791,7 @@ The user makes it in the SSO portal, so nobody has to hand out a password for it
 .TP
 .B otpme-role config wlan\-users device_token_suffix wlan
 This is the switch: without a suffix the role is not offered in the portal at all.
-A token of the device \fBiphone\fR is then called \fBiphone\-wlan\fR.
+A token of the device \fBiphone\fR is then called \fBdevice\-example.org\-berlin\-iphone\-wlan\fR, with the realm and the site of the portal in front.
 .TP
 .B otpme-role config wlan\-users device_token_mschap True
 WLAN with PEAP/MSCHAPv2 needs it.

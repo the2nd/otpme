@@ -603,8 +603,8 @@ below the unit, and **post_add\_\<type\>** after it, e.g.
 **pre_add_user**. *\<type\>* is one of:
 
 > accessgroup, aclgroup, ca, client, device, dictionary, group, host,
-> node, pass, policy, pool, resolver, role, scope, script, share, unit,
-> user, vlan.
+> node, pass, policy, pool, resolver, role, scope, script, share,
+> swbundle, unit, user, vlan.
 
 # FILES
 

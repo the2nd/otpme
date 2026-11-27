@@ -108,13 +108,20 @@
                 document.getElementById('tiqrDeployQrcodeImg').src = result.qrcode_img;
                 // The code only. enroll_url is deliberately not put
                 // into a link -- see the comment in deploy.html.
-                statusEl.textContent = i18n.labelWaitingPhone || 'Waiting for your phone...';
-                pollTiqrDeploy();
+                if (result.pin_required) {
+                    // The PIN is chosen here and sent with the button
+                    // once the phone is done, see tiqrDeployWithPin().
+                    statusEl.textContent = '';
+                    document.getElementById('tiqrDeployPinBox').classList.remove('is-hidden');
+                    document.getElementById('tiqrDeployPin').focus();
+                } else {
+                    statusEl.textContent = i18n.labelWaitingPhone || 'Waiting for your phone...';
+                    pollTiqrDeploy();
+                }
             } else {
                 document.getElementById('step-start').classList.add('is-hidden');
                 document.getElementById('step-qrcode').classList.remove('is-hidden');
                 document.getElementById('qrcodeImg').src = result.qrcode_img;
-                document.getElementById('pinDisplay').textContent = result.pin;
                 document.getElementById('secretDisplay').textContent = result.secret;
                 statusEl.textContent = i18n.labelScanQr || 'Scan the QR code, then enter the OTP below.';
             }
@@ -248,6 +255,64 @@
         setTimeout(tick, 2000);
     }
 
+    // The PIN the user chose in the two fields <pinId> and
+    // <pinId>Confirm. Returns it, or null after showing what is wrong.
+    // The server checks it again, with the PIN policies.
+    function readChosenPin(pinId) {
+        const i18n = getI18n();
+        const errorEl = document.getElementById('deployError');
+        const pin = (document.getElementById(pinId).value || '').trim();
+        const confirmPin = (document.getElementById(pinId + 'Confirm').value || '').trim();
+        if (!pin) {
+            errorEl.textContent = i18n.labelNeedPin || 'Please enter your PIN.';
+            return null;
+        }
+        if (pin !== confirmPin) {
+            errorEl.textContent = i18n.labelPinsMismatch || 'New PINs do not match.';
+            return null;
+        }
+        if (!/^[0-9]+$/.test(pin)) {
+            errorEl.textContent = i18n.labelPinNumerical || 'PIN must be numerical.';
+            return null;
+        }
+        return pin;
+    }
+
+    // tiqr with a PIN: one verify per tap, no polling. The server
+    // answers 'Phone not enrolled yet.' while the app is not done.
+    async function tiqrDeployWithPin() {
+        const urls = getUrls();
+        const i18n = getI18n();
+        const statusEl = document.getElementById('deployStatus');
+        const errorEl = document.getElementById('deployError');
+        statusEl.textContent = '';
+        errorEl.textContent = '';
+        const pin = readChosenPin('tiqrDeployPin');
+        if (pin === null) return;
+        const btn = document.getElementById('tiqrDeployPinBtn');
+        btn.disabled = true;
+        statusEl.textContent = i18n.labelCheckingPhone || 'Checking your phone...';
+        try {
+            const resp = await fetchJSON(urls.urlDeployVerify, {
+                method: 'POST',
+                body: JSON.stringify(withTerms({token_type: 'tiqr', pin: pin})),
+            });
+            const result = await resp.json();
+            if (!resp.ok) {
+                throw new Error(result.error || i18n.labelVerifyFailed || 'Verification failed.');
+            }
+            statusEl.textContent = (result.message || '') + ' Redirecting...';
+            document.getElementById('step-tiqr').classList.add('is-hidden');
+            setTimeout(() => {
+                window.location.href = result.redirect;
+            }, 1500);
+        } catch (e) {
+            errorEl.textContent = e.message || i18n.labelVerifyFailed || 'Verification failed.';
+            statusEl.textContent = '';
+            btn.disabled = false;
+        }
+    }
+
     async function verifyOtp() {
         const urls = getUrls();
         const i18n = getI18n();
@@ -256,6 +321,8 @@
         statusEl.textContent = '';
         errorEl.textContent = '';
 
+        const pin = readChosenPin('deployPin');
+        if (pin === null) return;
         const otp = document.getElementById('otpInput').value.trim();
         if (!otp) {
             errorEl.textContent = i18n.labelNeedOtp || 'Please enter the OTP from your authenticator app.';
@@ -269,7 +336,7 @@
         try {
             const resp = await fetchJSON(urls.urlDeployVerify, {
                 method: 'POST',
-                    body: JSON.stringify(withTerms({otp: otp})),
+                    body: JSON.stringify(withTerms({otp: otp, pin: pin})),
             });
             const result = await resp.json();
             if (!resp.ok) {
@@ -317,6 +384,16 @@
         const verifyBtn = document.getElementById('verifyBtn');
         if (verifyBtn) {
             verifyBtn.addEventListener('click', verifyOtp);
+        }
+        const tiqrPinBtn = document.getElementById('tiqrDeployPinBtn');
+        if (tiqrPinBtn) {
+            tiqrPinBtn.addEventListener('click', tiqrDeployWithPin);
+        }
+        const tiqrPinConfirm = document.getElementById('tiqrDeployPinConfirm');
+        if (tiqrPinConfirm) {
+            tiqrPinConfirm.addEventListener('keypress', function (e) {
+                if (e.key === 'Enter') tiqrDeployWithPin();
+            });
         }
         const otpInput = document.getElementById('otpInput');
         if (otpInput) {

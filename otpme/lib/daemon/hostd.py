@@ -3,6 +3,7 @@
 import os
 import sys
 import time
+import shutil
 import signal
 import datetime
 import setproctitle
@@ -24,7 +25,6 @@ from otpme.lib import ssh
 from otpme.lib import host
 from otpme.lib import json
 from otpme.lib import cache
-from otpme.lib import stuff
 from otpme.lib import config
 from otpme.lib import backend
 from otpme.lib import locking
@@ -259,9 +259,11 @@ class HostDaemon(OTPmeDaemon):
 
             idled_conn = None
             try:
+                # Preauth, see idle.notify_host(): the events we get
+                # here start syncs and jobs.
                 idled_conn = connections.get("idled",
                                         auto_auth=False,
-                                        auto_preauth=False,
+                                        auto_preauth=True,
                                         handle_host_auth=False,
                                         handle_user_auth=False,
                                         encrypt_session=False)
@@ -796,6 +798,7 @@ class HostDaemon(OTPmeDaemon):
         sync_sites = []
         site_certs = []
         failed_sites = []
+        answered_sites = []
         added_objects = 0
         updated_objects = 0
         removed_objects = 0
@@ -839,6 +842,8 @@ class HostDaemon(OTPmeDaemon):
 
             # Close sync connection.
             sync_conn.close()
+            # The site told us its sites: see the sub sites below.
+            answered_sites.append(site)
 
             callback = config.get_callback()
             callback.disable()
@@ -959,6 +964,16 @@ class HostDaemon(OTPmeDaemon):
                         if config.realm_master_node:
                             if sub_site:
                                 continue
+                        # Nor our own sub sites from the master site: we
+                        # added them and hold them whole, the master site
+                        # has the reduced copy. Taking it, the parent site
+                        # lost what makes it the parent (SUB).
+                        # The sites send their units and CA too.
+                        if self.host_type == "node":
+                            if object_type == "site":
+                                if site.uuid != config.site_uuid:
+                                    if cur_object.sub == config.site_uuid:
+                                        continue
                         # Update sync checksum of object.
                         object_config['SYNC_CHECKSUM'] = object_checksum
                         updated_objects += 1
@@ -1008,6 +1023,37 @@ class HostDaemon(OTPmeDaemon):
                                             'realm' : new_object.realm,
                                             'cert'  : new_object.cert,
                                         })
+
+        # A sub site is added and deleted on its parent site, and the
+        # realm master site keeps a copy of it that nobody else would
+        # remove. Whatever sub site its parent site no longer names is
+        # gone: the parent names its disabled ones too (get_sites).
+        # Only after the parent answered, else a site that is not
+        # reachable for a moment would lose its sub sites.
+        if config.realm_master_node:
+            local_sites = backend.search(object_type="site",
+                                        attribute="uuid",
+                                        value="*",
+                                        return_type="instance")
+            answered_uuids = [x.uuid for x in answered_sites]
+            for x_site in local_sites:
+                if not x_site.sub:
+                    continue
+                if x_site.sub not in answered_uuids:
+                    continue
+                if x_site.oid in sync_sites:
+                    continue
+                log_msg = _("Removing sub site deleted on its parent site: {site}", log=True)[1]
+                log_msg = log_msg.format(site=x_site.oid)
+                self.logger.info(log_msg)
+                try:
+                    x_site.delete(force=True, verify_acls=False)
+                except Exception as e:
+                    log_msg = _("Failed to remove sub site: {site}: {error}", log=True)[1]
+                    log_msg = log_msg.format(site=x_site.oid, error=e)
+                    self.logger.critical(log_msg)
+                    continue
+                removed_objects += 1
 
         # Update realm CA data which reloads daemons.
         if update_realm_ca_data:
@@ -1279,16 +1325,14 @@ class HostDaemon(OTPmeDaemon):
                     sync_sites.remove(site_uuid)
 
         if offline:
-            if os.path.exists(config.offline_dir):
-                for uuid in os.listdir(config.offline_dir):
-                    if not stuff.is_uuid(uuid):
-                        continue
-                    user = backend.get_object(uuid=uuid)
-                    if not user:
-                        continue
-                    if user.site_uuid in sync_sites:
-                        continue
-                    sync_sites.append(user.site_uuid)
+            from otpme.lib.offline_token import OfflineToken
+            for uuid in OfflineToken.list_user_uuids():
+                user = backend.get_object(uuid=uuid)
+                if not user:
+                    continue
+                if user.site_uuid in sync_sites:
+                    continue
+                sync_sites.append(user.site_uuid)
 
         # Start sync child processes.
         for site_uuid in sync_sites:
@@ -2126,18 +2170,26 @@ class HostDaemon(OTPmeDaemon):
         multiprocessing.atfork(exit_on_signal=True)
         # Setup logger.
         self.logger = log.setup_logger(pid=True)
-        try:
-            user_uuids = os.listdir(config.offline_dir)
-        except Exception:
-            user_uuids = []
+        user_uuids = OfflineToken.list_user_uuids()
 
         for uuid in user_uuids:
-            # Ignore files etc.
-            if not os.path.isdir(os.path.join(config.offline_dir, uuid)):
-                continue
-            # Ignore non-uuid dirs.
-            if not stuff.is_uuid(uuid):
-                continue
+            # The offline tokens used to be in the directory of the user,
+            # where whatever ran as the user could read and change them.
+            # Now they are in a tree of their own (OfflineToken.set_user()),
+            # and what is left there goes.
+            for x in ("token", "used", "keys"):
+                old_dir = os.path.join(config.offline_dir, uuid, x)
+                if not os.path.isdir(old_dir):
+                    continue
+                try:
+                    shutil.rmtree(old_dir)
+                    log_msg = _("Removed offline data from the user directory: {old_dir}", log=True)[1]
+                    log_msg = log_msg.format(old_dir=old_dir)
+                    self.logger.info(log_msg)
+                except Exception as e:
+                    log_msg = _("Cannot remove old offline data: {old_dir}: {error}", log=True)[1]
+                    log_msg = log_msg.format(old_dir=old_dir, error=e)
+                    self.logger.warning(log_msg)
             # Ignore unknown UUIDs.
             if not backend.get_oid(object_type="user", uuid=uuid):
                 continue

@@ -38,7 +38,13 @@ They only count when the token is added, so the role does not see the
 secret later. The ACL group **USERMANAGER** holds both, see
 **otpme-aclgroup**(1). Without them, give the user a way in with a
 temporary password, see **temp_password** in **otpme-token**(1). More in
-**otpme-token**(1) under **add**.
+**otpme-token**(1) under **add**.  
+A user of the system with the same name, e.g. **www-data** in
+**/etc/passwd**, wins on a host: there the OTPme user is not exported,
+and the uid, home and shell of the system user count. add and rename
+warn when the node has such a user. Other hosts may have other system
+users. The admin user **root** is no reason to warn: every system has
+it.
 
 **del** \[**--no-trash**\] *user* \[*user* ...\]  
 Delete one or more user accounts. The user and their tokens go to the
@@ -47,10 +53,11 @@ deletes them right away instead.
 
 **show** \[*user*\]  
 Display user information. Without arguments, shows all users.  
-With a user it shows the fields of the user and a table of its tokens. A
-field you may not see shows **-**. The tokens are shown as with
-**otpme-token show**: what you see of each token depends on your ACLs on
-it, and a token you have no ACL on is left out.
+With a user it shows the fields of the user and a table of its tokens.
+**sw-bundles** names the software bundles of the user, see
+**otpme-swbundle**(1). A field you may not see shows **-**. The tokens
+are shown as with **otpme-token show**: what you see of each token
+depends on your ACLs on it, and a token you have no ACL on is left out.
 
 <!-- -->
 
@@ -254,7 +261,9 @@ Undo **enable_disabled_login**.
 
 **unblock *user* \[*accessgroup*\]**  
 Unblock the user for the given accessgroup, or for all accessgroups if
-none is given.
+none is given. Only accessgroups of the user's site: failed logins at
+another site are counted there, see **unblock** in
+**otpme-accessgroup**(1).
 
 **show_sso_terms *user***  
 Show the terms of use the user accepted at the SSO portals: per site of
@@ -1196,7 +1205,7 @@ See **Auth On Action Policy** in **otpme-policy**(1). A user has the
 hooks every object type has, and these; a command of another name is in
 brackets:
 
-> add_photo (photo), add_token, change_agent_script (agent_script),
+> add_photo (photo), change_agent_script (agent_script),
 > change_auth_script (auth_script), change_encrypt_private_key
 > (encrypt_private_key), change_encrypt_public_key (encrypt_public_key),
 > change_group (group), change_key_cache_time (key_cache_time),

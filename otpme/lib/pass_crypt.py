@@ -263,7 +263,7 @@ def ask_password(get_password):
         print(_("Sorry, passwords do not match."))
 
 def handle_request(request, unwrap_key, get_password, local_args=None,
-    check_members=verify_members, check_keys=None):
+    check_members=verify_members, check_keys=None, confirm=None):
     """ Handle a PASS_CRYPT request of mgmtd.
 
     <unwrap_key> decrypts an encrypted Fernet key (the key script),
@@ -271,8 +271,10 @@ def handle_request(request, unwrap_key, get_password, local_args=None,
     a valid signature names (verify_members()). <check_keys> holds the
     keys mgmtd sends to the ones written down on this host, see
     user_key_pins.check_keys(); without it the keys are taken as they
-    come (PIN_USER_KEYS off). Returns the answer for mgmtd and what is
-    to be shown here.
+    come (PIN_USER_KEYS off). <confirm> asks the user before an entry
+    is deleted, which takes its password for good, and says no with
+    False; without it nobody is asked. Returns the answer for mgmtd and
+    what is to be shown here.
     """
     if local_args is None:
         local_args = local_request
@@ -311,9 +313,6 @@ def handle_request(request, unwrap_key, get_password, local_args=None,
         if changed:
             x_line = _("Key changed, no key until otpme-tool update_user_keys: {users}")
             lines.append(x_line.format(users=", ".join(sorted(changed))))
-    output = None
-    if lines:
-        output = "\n".join(lines)
     key_users = set(x_object['key_users'])
     rotate = False
     if x_object['fernet_key']:
@@ -339,11 +338,21 @@ def handle_request(request, unwrap_key, get_password, local_args=None,
         # Before the password is asked for, see check_change().
         check_change(entries, action, entry_name, fields=fields,
                     new_password=new_password)
+        if action == "del_entry" and confirm is not None:
+            msg = _("The password of the entry is gone afterwards. Delete entry '{entry}' of password '{object_name}'?: ")
+            msg = msg.format(entry=entry_name, object_name=x_object['name'])
+            if not confirm(msg):
+                msg = _("Command aborted")
+                raise OTPmeException(msg)
         password = None
         if new_password:
             password = ask_password(get_password)
         entries = apply_change(entries, action, entry_name,
                                 fields=fields, password=password)
+        if action == "del_entry":
+            x_line = _("Entry deleted: {object_name}/{entry}")
+            lines.append(x_line.format(object_name=x_object['name'],
+                                        entry=entry_name))
 
     if rotate:
         if not recipients:
@@ -364,6 +373,9 @@ def handle_request(request, unwrap_key, get_password, local_args=None,
             'fernet_keys'   : fernet_keys,
             'rotated'       : rotate,
             }
+    output = None
+    if lines:
+        output = "\n".join(lines)
     return response, output
 
 def read_entries(action, objects, entry_name, unwrap_key):

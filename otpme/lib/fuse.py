@@ -224,6 +224,17 @@ def init_cryptfs(path, block_size, hash_params):
 # still being established. Anything but "hang until we are connected".
 NOT_CONNECTED_ERRNO = errno.ENOENT
 
+def fs_errno(response_code):
+    """ The errno for a failed request. fsd answers with an errno, but a
+    check before the filesystem operation, e.g. of a disabled share,
+    answers with a status code of the protocol. Handed on as it is, "ls"
+    printed "Unknown error 405". """
+    if response_code in errno.errorcode:
+        return response_code
+    if response_code == status_codes.PERMISSION_DENIED:
+        return errno.EACCES
+    return errno.EIO
+
 # Connect to the share in a thread and let the filesystem requests that
 # arrive meanwhile fail with NOT_CONNECTED_ERRNO instead of waiting for
 # it. Set to False to connect in the calling thread again, which is what
@@ -602,7 +613,7 @@ class OTPmeFS(fuse.Operations):
             except KeyError:
                 remote_command = None
             if remote_command == "home_dir_enc":
-                description = _("Enter new password for encrypting you home share. Use a secure password and save it in a safe place.")
+                description = _("Enter new password for encrypting your home share. Use a secure password and save it in a safe place.")
                 agent_conn = connections.get(daemon="agent")
                 try:
                     try:
@@ -882,6 +893,8 @@ class OTPmeFS(fuse.Operations):
                 continue
             self.connection_use_time = time.time()
             break
+        if status is not True:
+            response_code = fs_errno(response_code)
         return status, response_code, response, binary_data
 
     def check_connection(self):

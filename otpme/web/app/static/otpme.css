@@ -526,9 +526,22 @@ a.navbar-user:hover {
 @keyframes page-loading-spin {
   to { transform: rotate(360deg); }
 }
+/* In a button while it waits, e.g. for the SOTP of a portal app. */
+.btn-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: .5em;
+  vertical-align: -.15em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: page-loading-spin 0.8s linear infinite;
+}
 /* Somebody who prefers no motion still gets the overlay, just still. */
 @media (prefers-reduced-motion: reduce) {
   .page-loading-spinner { animation: none; }
+  .btn-spinner { animation: none; }
 }
 /* Set by settings.js for as long as the overlay is up. Without it the
    page behind the overlay still scrolls on a wheel or a touch drag. */

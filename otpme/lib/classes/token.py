@@ -3971,6 +3971,48 @@ class Token(OTPmeObject):
 
         return self._cache(callback=callback)
 
+    def set_pin_hash(self, pin: str):
+        """ Keep a PIN as hash with a salt of its own, made like a
+        password hash (default_pw_hash_type, Argon2_i by default).
+
+        For tokens whose PIN the server checks without needing it in
+        the clear: TOTP/HOTP in mode2, where whoever has server_secret
+        (an offline token on a host carries it) could otherwise log in
+        with any PIN, and tiqr, whose PIN is asked after the phone
+        answered. The hash stays on the nodes: a host never gets it
+        (sync fields, offline config), as a hash of a short PIN is
+        found by trying them all. The token class declares PIN_HASH and
+        PIN_HASH_PARAMS in its object config.
+        """
+        hash_args = self.get_hash_args()
+        result = otpme_pass.gen_pass_hash(username=self.owner,
+                                        password=pin,
+                                        hash_args=[hash_args])
+        self.pin_hash = result['hash']
+        self.pin_hash_params = result['hash_args']
+
+    def clear_pin_hash(self):
+        self.pin_hash = None
+        self.pin_hash_params = None
+
+    def verify_pin_hash(self, pin: Union[str,None]):
+        """ Check a PIN against the hash. A token without one is
+        refused: its PIN can no longer be checked, set a new one with
+        change_pin. """
+        import hmac
+        if not getattr(self, "pin_hash", None) \
+        or not getattr(self, "pin_hash_params", None):
+            log_msg = _("Token has no PIN hash, set a new PIN: {rel_path}", log=True)[1]
+            log_msg = log_msg.format(rel_path=self.rel_path)
+            logger.warning(log_msg)
+            return False
+        if not pin:
+            return False
+        result = otpme_pass.gen_pass_hash(username=self.owner,
+                                        password=pin,
+                                        hash_args=self.pin_hash_params)
+        return hmac.compare_digest(result['hash'], self.pin_hash)
+
     def check_pin(
         self,
         pin: str,
@@ -4564,13 +4606,16 @@ class Token(OTPmeObject):
             if not del_status:
                 return del_status
 
-        # Remove token from old owner. The move ACL above decides that.
+        # Remove token from old owner. The move ACL above decides that, and
+        # the move ran its policies already: the del_token ones would ask
+        # for a reauth a second time.
         try:
             del_result = owner.del_token(token_name=self.name,
                                         force=True,
                                         keep_token=True,
                                         remove_default_token=True,
                                         verify_acls=False,
+                                        run_policies=False,
                                         _caller=_caller,
                                         callback=callback)
         except Exception as e:

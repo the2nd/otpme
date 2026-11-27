@@ -49,7 +49,11 @@ the machine.
 
 **Who may join.** With **--jotp** nobody logs in: the JOTP is the
 one-time password that **otpme-host add** or **otpme-node add** printed,
-and the object has to exist.  
+and the object has to exist. On the command line the JOTP is in the
+process list, where every user of the machine can read it, and it joins
+from any machine. **--jotp -** asks for it instead. With the global
+option **--stdin-pass** it is the first line of stdin, and the master
+password the second.  
 Without it you log in as a user: the one of the global option **-u**,
 else root. The user needs the ACL **join:host** or **join:node** on the
 access group **JOIN**. An object that is not there yet is made in
@@ -81,6 +85,13 @@ of the site it connects to and asks whether to trust it.
 **openssl x509 -fingerprint** are fine. **--trust-site-cert** trusts any
 certificate.
 
+**The master password.** join asks for a new master password, which
+protects the key of this machine. With **--jotp** the global option
+**--stdin-pass** reads it from stdin instead, as for **otpme-realm
+init**; with **--jotp -** it is the second line. Without **--jotp** that
+line is the password of the user who logs in, and the master password is
+asked for.
+
 At the end join starts the OTPme daemons, unless **--no-daemon-start**.
 It prints the LOTP that **leave** takes, where the host or node has
 LOTPs enabled.  
@@ -97,10 +108,12 @@ removes the data of the realm from this machine: its objects,
 certificate and its key, and the auth key.
 
 With **--lotp** nobody logs in: the LOTP is the one join printed.
-Without it you log in as a user: the one of the global option **-u**,
-else the one logged in to **otpme-agent**, else root. The user needs
-**leave:host** or **leave:node** on the access group **JOIN**. Either
-way the realm checks the certificate of this machine.
+**--lotp -** asks for it, so it is not in the process list; with the
+global option **--stdin-pass** it is read from stdin. Without it you log
+in as a user: the one of the global option **-u**, else the one logged
+in to **otpme-agent**, else root. The user needs **leave:host** or
+**leave:node** on the access group **JOIN**. Either way the realm checks
+the certificate of this machine.
 
 On the realm a host is kept by default: its certificate is revoked and
 it is disabled, and it can join again. A node is deleted.
@@ -309,8 +322,10 @@ or site only. They work with the sync type objects only.
 host keeps the cert of every site in */etc/otpme/ssl/*, and a sync does
 not replace it. After a **renew_cert** of a site, run **sync
 --request-site-cert sites** on the hosts and nodes of the realm. The
-cert is taken only if it is the cert of that site and the CA of the site
-issued it and did not revoke it. It works with the sync type sites only.
+same after a site was deleted and added again under its name: the cert
+of the old site stays. The cert is taken only if it is the cert of that
+site and the CA of the site issued it and did not revoke it. It works
+with the sync type sites only.
 
 **resync** \[**--realm** *realm*\] \[**--site** *site*\] **objects**\|**nsscache**  
 Like **sync**, but full: **objects** compares every object with the
@@ -611,7 +626,9 @@ question, and **--list** only shows and changes nothing.
 After a login a host keeps a copy of the login token, and of its second
 factor token, so the user can log in again when no node can be reached,
 see **pam_otpme**(8). These commands work on that cache of the user who
-runs them.
+runs them. Only root and the OTPme user can read the cache itself, see
+**OFFLINE AUTHENTICATION** in **otpme**(7); for any other user hostd
+does what these commands ask, and only for that user.
 
 **show_offline_token** \[**--show-secret**\] \[*token_id*\]  
 List the cached tokens: **login_token** and the UUIDs of the others,
@@ -619,9 +636,9 @@ with their path, and whether the cache is pinned.
 
 With *token_id*, **login_token** or a UUID, show what the token keeps
 for an offline login: the secret of an HOTP token, the password hash of
-a password token. The values are hidden unless **--show-secret** is
-given, because a secret on the screen ends up in a scrollback or a
-screenshot.
+a password token. That is for root only. The values are hidden unless
+**--show-secret** is given, because a secret on the screen ends up in a
+scrollback or a screenshot.
 
 **pin_offline_token**  
 Pin the cache. A login no longer replaces it with the tokens the node
@@ -772,7 +789,16 @@ hostd.
 
 **test** \[**--mschap**\] *username password nas_id secret*  
 Send a request to freeradius here and say whether it was accepted; with
-**--mschap** as EAP-MSCHAPv2. The password shows in the process list.
+**--mschap** as EAP-MSCHAPv2. The password shows in the process list.  
+**--mschap** sends *nas_id* as NAS-Identifier only with the fork of the
+Python package **radius-eap-mschapv2-client** at
+*https://github.com/the2nd/RADIUS-EAP-MSCHAPv2-Python-client*. The
+release on PyPI that **otpme\[node\]** brings does not send it yet.
+Install the fork after OTPme. It is version 1.0.4, which
+**otpme\[node\]** accepts, so a later install keeps it. **pip3 install
+--upgrade** puts the newer release back.
+
+    pip3 install git+https://github.com/the2nd/RADIUS-EAP-MSCHAPv2-Python-client
 
 ## Private Keys in otpme-agent
 
@@ -857,9 +883,11 @@ Write all objects of this node into a new directory
 *backup_dir*/YYYY-mm-dd_HH:MM:SS. There is one JSON file per object, in
 one directory per object type. The object configs stay encrypted, as
 they are on disk. So a restore needs the same master key (see
-**regen_master_key**). Share data and the index are not part of the
-backup. Directories are created with mode 0700. At the end, failed
-objects are listed and the exit code is 1. Needs root.
+**regen_master_key**). Each node has a master key of its own
+(*/etc/otpme/otpme.key*), so only the node that wrote a backup can read
+it. Share data and the index are not part of the backup. Directories are
+created with mode 0700. At the end, failed objects are listed and the
+exit code is 1. Needs root.
 
 **--remove-older-than** *time*  
 Write no backup. Remove the backup directories in *backup_dir* that are
@@ -889,7 +917,9 @@ Restore one object from its backup file, through the management daemon.
 Only an object of this realm and site, and the realm and its sites
 themselves; the objects of another site are restored on that site, or
 all at once with **-d**. If the object exists, you are asked before it
-is written over. Needs admin rights.
+is written over. It runs on the master node, and the file has to come
+from a backup of that node, see **backup** above; a backup of another
+node ends in **Failed to decrypt object config**. Needs admin rights.
 
 ## Benchmark
 
@@ -948,9 +978,9 @@ The examples use the site **berlin** of the realm **example.org**.
 
 ## Taking this machine into the realm
 
-**otpme-tool join --jotp 12345678**  
-Run on the machine itself, with the JOTP that **otpme-host add** (or
-**otpme-node add**) printed. See **otpme-host**(1).
+**otpme-tool join --jotp -**  
+Run on the machine itself. It asks for the JOTP that **otpme-host add**
+(or **otpme-node add**) printed. See **otpme-host**(1).
 
 ## Logging in and out
 

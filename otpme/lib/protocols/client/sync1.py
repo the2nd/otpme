@@ -2528,13 +2528,8 @@ class OTPmeSyncP1(OTPmeClient1):
         log_msg = log_msg.format(log_name=log_name)
         self.logger.info(log_msg)
 
-        try:
-            user_uuids = []
-            for uuid in os.listdir(config.offline_dir):
-                if not stuff.is_uuid(uuid):
-                    continue
-                user_uuids.append(uuid)
-        except Exception:
+        user_uuids = OfflineToken.list_user_uuids()
+        if not user_uuids:
             log_msg = _("No offline tokens found.", log=True)[1]
             self.logger.debug(log_msg)
             return True

@@ -13,11 +13,13 @@ try:
 except Exception:
     pass
 
+from zope.interface import implementer
+from twisted.internet.interfaces import IOpenSSLContextFactory
+
 from otpme.lib import log
 from otpme.lib import stuff
 from otpme.lib import config
 from otpme.lib import backend
-from otpme.lib import filetools
 from otpme.lib import multiprocessing
 from otpme.lib.ldap.server import set_cache
 from otpme.lib.ldap.server import LDAPServer
@@ -47,6 +49,62 @@ def register():
     """ Register OTPme daemon. """
     config.register_otpme_daemon("ldapd")
 
+@implementer(IOpenSSLContextFactory)
+class MgmtCertContextFactory(object):
+    """ The TLS context of ldapd, built from the management certificate
+    of the site in memory.
+
+    It says it is an IOpenSSLContextFactory: Twisted 26.4 warns for every
+    connection of a factory that says nothing (LegacyContextFactoryWarning,
+    "does not explicitly provide any OpenSSL connection-creator Server
+    interface").
+
+    Twisted asks getContext() for every new connection, so a context
+    that update() swapped in is the one the next client gets. ldapd read
+    the certificate only when it started: after otpme-site mgmt_fqdn the
+    LDAP port showed the old one until a restart. With the pair in
+    memory there are no key files on disk either. """
+    def __init__(self, cert, key):
+        self._context = None
+        self.cert = None
+        self.key = None
+        self.update(cert, key)
+
+    @staticmethod
+    def build_context(cert, key):
+        """ A server context for <cert> and <key> in PEM format. A pair
+        that does not fit each other raises. """
+        from OpenSSL import SSL
+        from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
+        if isinstance(cert, str):
+            cert = cert.encode("utf-8")
+        if isinstance(key, str):
+            key = key.encode("utf-8")
+        x509_cert = x509.load_pem_x509_certificate(cert)
+        private_key = serialization.load_pem_private_key(key, password=None)
+        # As twisted's DefaultOpenSSLContextFactory does it.
+        ctx = SSL.Context(SSL.TLS_METHOD)
+        ctx.set_options(SSL.OP_NO_SSLv2)
+        ctx.use_certificate(x509_cert)
+        ctx.use_privatekey(private_key)
+        ctx.check_privatekey()
+        return ctx
+
+    def update(self, cert, key):
+        """ Take a new pair. False when it is the one we have. A pair that
+        does not fit raises and leaves us with the one we had. """
+        if cert == self.cert and key == self.key:
+            return False
+        self._context = self.build_context(cert, key)
+        self.cert = cert
+        self.key = key
+        return True
+
+    def getContext(self):
+        """ The context for a new connection. """
+        return self._context
+
 class LdapDaemon(OTPmeDaemon):
     """ LdapDaemon """
     def __init__(self, *args, **kwargs):
@@ -57,6 +115,7 @@ class LdapDaemon(OTPmeDaemon):
         self.worker_sockets = []
         self.workers_shutdown = False
         self.watch_thread = None
+        self.ssl_context = None
 
     def _run(self, **kwargs):
         """ Start daemon loop. """
@@ -72,94 +131,13 @@ class LdapDaemon(OTPmeDaemon):
         if not "interactive" in config.ignore_policy_tags:
             config.ignore_policy_tags.append("interactive")
 
-        # Create cert/key files for twisted/ldaptor.
-        try:
-            # FIXME: Twisted does not support password protected key files!?
-            # http://twistedmatrix.com/documents/13.1.0/api/twisted.internet.ssl.DefaultOpenSSLContextFactory.html
-            ## Encrypt cert private key with password if supported by python SSL.
-            #passphrase = stuff.gen_secret(len=32)
-            #_cert = SSLCert(key=ssl_key)
-            #ssl_key = _cert.encrypt_key(key=ssl_key, algo="blowfish", passphrase=passphrase)
-
-            #ssl_cert = config.host_data['cert']
-            #ssl_key = config.host_data['key']
-
-            own_site = backend.get_object(uuid=config.site_uuid)
-            ssl_cert = own_site.mgmt_cert
-            ssl_key = own_site.mgmt_key
-
-            # Materialise cert and key in a per-daemon subdir under
-            # run_dir that is owner-only (0o700). Previously these went
-            # to /tmp (config.tmp_dir), which is world-traversable; any
-            # local uid could read the TLS private key during the window
-            # between write and unlink. The 0o700 parent closes that
-            # window even if the file itself is briefly created with
-            # umask-defaults. The os.open(O_CREAT|O_EXCL, 0o600) below
-            # additionally pins the file mode atomically. An in-memory
-            # SSLContext.wrap_socket() would let us drop the on-disk
-            # path entirely, but twisted/ldaptor still wants paths.
-            ldapd_tmpdir = os.path.join(config.run_dir, "ldapd")
-            if not os.path.exists(ldapd_tmpdir):
-                filetools.create_dir(ldapd_tmpdir,
-                                    user=self.user,
-                                    group=self.group,
-                                    mode=0o700)
-            else:
-                # Defensive: a pre-fix install may have created this
-                # dir with looser perms.
-                filetools.set_fs_permissions(path=ldapd_tmpdir,
-                                            mode=0o700)
-                if self.user or self.group:
-                    filetools.set_fs_ownership(path=ldapd_tmpdir,
-                                            user=self.user,
-                                            group=self.group,
-                                            recursive=False)
-
-            self.cert_file = os.path.join(ldapd_tmpdir, f"{stuff.gen_secret(32)}-cert.pem")
-            self.key_file = os.path.join(ldapd_tmpdir, f"{stuff.gen_secret(32)}-key.pem")
-
-            # Build dict with all temp files to create.
-            tmp_files = {}
-            tmp_files[self.cert_file] = ssl_cert
-            tmp_files[self.key_file] = ssl_key
-
-            # Create all needed temp files.
-            for tmp_file, file_content in tmp_files.items():
-                # O_CREAT|O_EXCL refuses to follow a stale symlink or
-                # reuse an attacker-placed inode; mode 0o600 is set
-                # atomically by os.open, removing the umask-controlled
-                # window between open() and a follow-up chmod.
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                fd = os.open(tmp_file, flags, 0o600)
-                try:
-                    if isinstance(file_content, str):
-                        file_content = file_content.encode("utf-8")
-                    os.write(fd, file_content)
-                finally:
-                    os.close(fd)
-                if self.user or self.group:
-                    filetools.set_fs_ownership(path=tmp_file,
-                                            user=self.user,
-                                            group=self.group,
-                                            recursive=False)
-
-            # Build the SSL context here, not in the workers: it reads
-            # cert and key, so doing it once lets us take both off disk
-            # right away instead of leaving them there until the last
-            # worker got up.
-            from twisted.internet import ssl
-            ssl_context = ssl.DefaultOpenSSLContextFactory(
-                                            privateKeyFileName=self.key_file,
-                                            certificateFileName=self.cert_file)
-
-            # Using SSLContext.wrap_socket() with newer python versions it's
-            # possible to remove cert/key files after socket initialization.
-            if os.path.exists(self.cert_file):
-                os.remove(self.cert_file)
-            if os.path.exists(self.key_file):
-                os.remove(self.key_file)
-        except Exception:
-            raise
+        # The TLS context, from the management certificate of the site,
+        # in memory: a reload swaps it, see reload_ssl_context(). Built
+        # before the workers fork, each of them gets its own copy.
+        own_site = backend.get_object(uuid=config.site_uuid)
+        ssl_context = MgmtCertContextFactory(own_site.mgmt_cert,
+                                            own_site.mgmt_key)
+        self.ssl_context = ssl_context
 
         self.ldapd_processes = self.get_ldapd_processes()
 
@@ -369,6 +347,27 @@ class LdapDaemon(OTPmeDaemon):
     def worker_reload(self, _signal, frame):
         """ Drop our caches on our parents request. """
         clear_caches()
+        # The certificate comes from the backend, which is no place for a
+        # signal handler: the reactor does it when it is back in its loop.
+        from twisted.internet import reactor
+        reactor.callFromThread(self.reload_ssl_context)
+
+    def reload_ssl_context(self):
+        """ Take a new management certificate of the site, e.g. after
+        otpme-site mgmt_fqdn. Connections that are open keep theirs. """
+        try:
+            own_site = backend.get_object(uuid=config.site_uuid)
+            changed = self.ssl_context.update(own_site.mgmt_cert,
+                                            own_site.mgmt_key)
+        except Exception as e:
+            log_msg = _("Keeping the management certificate we have, the new one cannot be used: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            self.logger.critical(log_msg)
+            return False
+        if changed:
+            log_msg = _("Loaded the new management certificate of the site.", log=True)[1]
+            self.logger.info(log_msg)
+        return changed
 
     def cleanup(self):
         """ Take our workers with us when we go down. """
@@ -483,6 +482,7 @@ class LdapDaemon(OTPmeDaemon):
                         self.reload_workers()
                     else:
                         clear_caches()
+                        self.reload_ssl_context()
                     self.comm_handler.send("controld", command="reload_done")
             except (KeyboardInterrupt, SystemExit):
                 pass

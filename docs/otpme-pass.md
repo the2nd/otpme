@@ -295,7 +295,8 @@ nothing is changed and it says so.
 Needs **edit:entry** and a key.
 
 **del_entry *password* *entry***  
-Delete the entry.  
+Delete the entry. Its password is gone afterwards, so OTPme asks first.
+With **-f** it does not ask.  
 Needs **delete:entry** and a key.
 
 ## Keys
@@ -331,16 +332,25 @@ password keeps its UUID until **remove_orphans**.
 The password belongs to this node of the site, or no longer.  
 Needs **add:node** or **remove:node**.
 
-**add_host *password* *host***  
+**add_host** \[**--auto-remove** *time*\] *password* *host*  
 **remove_host *password* *host***  
 The password belongs to this host, of any site of the realm, or no
 longer. **remove_host** also takes the UUID of a host that is gone.  
+**--auto-remove** *time* takes the host out again at *time*: **+1D**
+from now, or a date like **"31.12.2026 14:00"**. **0** keeps a host that
+is in already, see **Members That Leave on Their Own** in
+**otpme**(7).  
 Needs **add:host** or **remove:host**.
 
-**add_device *password* *device***  
+**add_device** \[**--auto-remove** *time*\] *password* *device*  
 **remove_device *password* *device***  
 The password belongs to this device of the realm, or no longer.  
+**--auto-remove** *time* as with **add_host**.  
 Needs **add:device** or **remove:device**.
+
+**list_auto_remove *password***  
+The hosts and devices that leave the password at a set time, and when.
+Only the lists you may see are shown (**view:hosts**, **view:devices**).
 
 **add_client *password* *client***  
 **remove_client *password* *client***  

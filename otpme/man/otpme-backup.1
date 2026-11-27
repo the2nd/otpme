@@ -15,9 +15,16 @@ A backup is encrypted before it leaves the machine, with \fBbackup_key\fR, the n
 The backup server keeps what it gets, and only once: a block that is in the repository already is not stored again.
 So every snapshot is a whole backup, and the space it takes is what changed.
 .PP
-The backup server is a node or a host with \fBBACKUP_SERVER\fR, see
+The backup server is a host of the realm with \fBBACKUP_SERVER\fR, see
 .BR otpme.conf (5).
+Make it a host of its own: a node can be one as well, but should not.
 It keeps a repository per object in \fBBACKUP_DIR\fR, and asks for its password, \fBbackup_repo_password\fR.
+.PP
+The backup server has to show the certificate you named: its SHA256 fingerprint is \fBbackup_host_fp\fR for a node or share, and \fBBACKUP_HOST_FP\fR in \fIotpme.conf\fR for a host.
+Without it no command talks to the backup server, and with a wrong one the command fails before the password is sent.
+\fBget_server_fp\fR shows it.
+The site CA signs every host certificate, so without this any host of the realm could pose as the backup server.
+On top of that the backup server has to prove its host key, as a node or host of the realm; a machine outside of OTPme (\fBBACKUP_CLIENT_CERT\fR) has the fingerprint alone.
 .PP
 The backup daemon starts the backups of nodes and shares by itself, within \fBbackup_time\fR and no sooner than \fBbackup_interval\fR after the last one: a node backs itself up, and the shares of a site are backed up by its master node.
 It applies the retention after each of them, and sends the report mail, see \fBCONFIG PARAMETERS\fR.
@@ -95,6 +102,8 @@ The backup server starts a job for that, and the backup does not wait for it.
 Restore a snapshot into \fIdirectory\fR on this machine.
 Without \fB\-\-snapshot\fR it is the newest one.
 \fB\-\-path\fR restores only that file or directory, as a path below what was backed up; \fB/etc/otpme\fR and \fBetc/otpme\fR are the same.
+What is in a directory ends up directly in \fIdirectory\fR.
+A file goes into \fIdirectory\fR by its name; if \fIdirectory\fR does not exist, it is the new name of the file.
 \fB\-\-dry\-run\fR shows what would be restored and writes nothing.
 .TP
 .B list \fIbackup_object\fR
@@ -104,6 +113,12 @@ List the snapshots of the object: their name, the number of files, the data and 
 List what a snapshot holds below \fIpath\fR, or below what was backed up; \fB/etc\fR and \fBetc\fR are the same.
 Without \fB\-\-recursive\fR only what is directly in it.
 \fB\-\-full\-path\fR shows each entry with its whole path.
+.TP
+.B get_server_fp \fIbackup_object\fR
+Show the SHA256 fingerprint of the certificate of the backup server of the object, as 64 hex characters.
+Set it as \fBbackup_host_fp\fR, or as \fBBACKUP_HOST_FP\fR for \fBlocalhost\fR.
+The backup server proves its host key first, so the fingerprint is that of the node or host the realm knows by that name.
+Compare it with the one on the backup server, \fBopenssl x509 \-in /etc/otpme/ssl/cert.pem \-noout \-fingerprint \-sha256\fR, before you set it.
 .TP
 .B status
 List the backups running on this machine, with the time each one started.
@@ -131,6 +146,11 @@ Whether the object is backed up at all; without it \fBstart\fR is refused and no
 .TP
 .B backup_server \fR(str)
 The node or host that keeps the backups, set by name.
+.TP
+.B backup_host_fp \fR(str)
+The SHA256 fingerprint of the certificate of \fBbackup_server\fR, from \fBget_server_fp\fR; with colons and in upper case as openssl prints it is taken as well.
+Without it no backup, restore or listing of the object runs, a wrong one fails.
+A restore share needs it as well.
 .TP
 .B backup_key \fR(str)
 The AES key the backups are encrypted with, 64 hex characters.
@@ -184,16 +204,22 @@ Each of them applies to the site, units, nodes and shares, where it does not say
 .nh
 .SS Backing up a share every night
 .TP
-.B otpme-share config data backup_server node2
-The node \fBnode2\fR keeps the backups of the share \fBdata\fR.
+.B otpme-share config data backup_server backuphost1
+The host \fBbackuphost1\fR keeps the backups of the share \fBdata\fR.
 .TP
 .B otpme-share config data backup_repo_password 'a long secret'
-The password \fBnode2\fR asks for.
-The first backup creates the repository there with it, where \fBnode2\fR allows new repositories (\fBALLOW_NEW_BACKUP_REPOS\fR, see
+The password \fBbackuphost1\fR asks for.
+The first backup creates the repository there with it, where \fBbackuphost1\fR allows new repositories (\fBALLOW_NEW_BACKUP_REPOS\fR, see
 .BR otpme.conf (5)).
 .TP
 .B otpme-share config data backup_key
 Let OTPme make the key the backups of the share are encrypted with.
+.TP
+.B otpme-backup get_server_fp share:data
+The fingerprint of the certificate of \fBbackuphost1\fR.
+.TP
+.B otpme-share config data backup_host_fp \fIfingerprint\fR
+Only \fBbackuphost1\fR with that certificate gets the backups.
 .TP
 .B otpme-share config data backup_time 02:00\-03:00
 A backup may start between 2 and 3 at night.

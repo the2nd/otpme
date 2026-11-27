@@ -231,21 +231,39 @@ def _get_signers(signer_type, username=None):
 
     return drop_disabled_signers(signers)
 
-def get_signature_info(signature):
-    """ Describe the given signature for a log message. """
+def label_tags(tags, signature, object_label=None):
+    """ The tags of a signature for a log message, the tag of the signed
+    object by <object_label> where the caller gave one: on a host that
+    tag stays a UUID when the object is not synced there (a script). """
+    if not object_label:
+        return list(tags)
+    own_refs = {str(x) for x in (getattr(signature, "sign_ref", None),
+                                getattr(signature, "sign_obj", None)) if x}
+    return [object_label if str(x) in own_refs else x for x in tags]
+
+def get_signature_info(signature, object_label=None):
+    """ Describe the given signature for a log message.
+
+    <object_label> names the signed object where the caller knows it: on
+    a host the UUID of an object that is not synced there (a script)
+    cannot be resolved, and the message said only the UUID. """
     try:
         sign_info = signature.get_sign_info()
     except Exception:
         # Without the signer/object OIDs the UUIDs have to do.
+        if object_label:
+            return f"{signature.signer_oid} for {object_label}"
         return signature.signer_oid
-    tags = ",".join(sign_info['tags'])
+    tags = ",".join(label_tags(sign_info['tags'], signature, object_label))
     signer_oid = sign_info['signer_uuid']
     sign_ref = sign_info['sign_ref']
+    if object_label:
+        sign_ref = object_label
     return f"{signer_oid} for {sign_ref} (tags: {tags})"
 
 def verify_signatures(signer_type, signers, signatures, sign_data,
     tags=None, login_interface=None, stop_on_fist_match=False,
-    quiet=False):
+    quiet=False, object_label=None):
     """
     Verify given signatures/data with the signers configured for this host.
 
@@ -256,6 +274,9 @@ def verify_signatures(signer_type, signers, signatures, sign_data,
     beyond what the last run said. Nothing that goes wrong is kept
     quiet: a signature that does not verify is logged either way, and
     so is the refusal at the end.
+
+    <object_label> names the signed object in what goes wrong, see
+    get_signature_info().
     """
     found_valid_signature = False
     # Signatures we actually verified (e.g. signed by a signer we know).
@@ -284,7 +305,8 @@ def verify_signatures(signer_type, signers, signatures, sign_data,
                                             sign_data=sign_data,
                                             tags=tags,
                                             login_interface=login_interface,
-                                            quiet=quiet)
+                                            quiet=quiet,
+                                            object_label=object_label)
                 except (VerificationFailed,
                         SignatureRevoked,
                         FaultySignature,
@@ -294,7 +316,7 @@ def verify_signatures(signer_type, signers, signatures, sign_data,
                     # a bug, so no raise_exception() as below.
                     # Resolved in the error paths only: it costs a lookup
                     # per signature and only a failure needs the details.
-                    sign_info = get_signature_info(sig)
+                    sign_info = get_signature_info(sig, object_label)
                     log_msg = _("Failed to verify signature: {sign_info}: {e}", log=True)[1]
                     log_msg = log_msg.format(sign_info=sign_info, e=e)
                     logger.warning(log_msg)
@@ -304,7 +326,7 @@ def verify_signatures(signer_type, signers, signatures, sign_data,
                     # A signature that does not match the tags we ask for
                     # is the normal case for an object with more than one
                     # signature.
-                    sign_info = get_signature_info(sig)
+                    sign_info = get_signature_info(sig, object_label)
                     log_msg = _("Ignoring signature: {sign_info}: {e}", log=True)[1]
                     log_msg = log_msg.format(sign_info=sign_info, e=e)
                     logger.debug(log_msg)
@@ -312,7 +334,7 @@ def verify_signatures(signer_type, signers, signatures, sign_data,
                     continue
                 except Exception as e:
                     config.raise_exception()
-                    sign_info = get_signature_info(sig)
+                    sign_info = get_signature_info(sig, object_label)
                     log_msg = _("Error verifying signature: {sign_info}: {e}", log=True)[1]
                     log_msg = log_msg.format(sign_info=sign_info, e=e)
                     logger.warning(log_msg)
@@ -765,12 +787,13 @@ class OTPmeSigner(object):
         return role_members
 
     def verify_signature(self, signature, sign_data,
-        tags=None, login_interface=None, quiet=False):
+        tags=None, login_interface=None, quiet=False, object_label=None):
         """ Verify signature.
 
         <quiet> leaves out the two lines below, for a caller that
         verifies the same thing again on every run, see
-        verify_signatures().
+        verify_signatures(). <object_label> names the signed object in
+        them, see label_tags().
         """
         if signature.signer_uuid not in self.signers:
             msg = _("Signature not singed by this signer.")
@@ -801,7 +824,7 @@ class OTPmeSigner(object):
                     continue
                 check_tags.append(x)
 
-        tags = resolve_tags(signature.tags)
+        tags = label_tags(resolve_tags(signature.tags), signature, object_label)
         tags_str = ", ".join(tags)
         if not quiet:
             log_msg = _("Verifying signature: {oid} ({tags})", log=True)[1]

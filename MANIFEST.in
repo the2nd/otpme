@@ -15,6 +15,10 @@ recursive-include deploy/schema *
 recursive-include otpme/web/app/templates *
 recursive-include otpme/web/app/static *
 recursive-include otpme/web/app/translations *.po *.mo
+# The page /certs of the portal.
+recursive-include otpme/web/certs/static *
+# The helper of the SSO portal, for the web server of an application.
+include otpme/web/sso.php
 
 # Include manpages.
 recursive-include otpme/man *.1 *.7

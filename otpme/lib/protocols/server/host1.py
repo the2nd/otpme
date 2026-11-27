@@ -135,6 +135,152 @@ class OTPmeHostP1(OTPmeServer1):
         # Check token role/group policies.
         myhost.authorize_token(token, login_interface=login_interface)
 
+    def _caller_may_act_for(self, username):
+        """ The offline tokens of a user are for that user, and for root
+        and the OTPme user. Who asks is the kernel's word (SO_PEERCRED),
+        the socket being world-writable by design. """
+        if self.client_user in ("root", config.user):
+            return True
+        return bool(username) and self.client_user == username
+
+    def _get_offline_token(self, username):
+        from otpme.lib.offline_token import OfflineToken
+        offline_token = OfflineToken()
+        offline_token.set_user(user=username)
+        return offline_token
+
+    def get_offline_tokens(self, username):
+        """ The offline tokens of <username> without their secrets, see
+        OfflineToken.get_public_tokens(). """
+        offline_token = self._get_offline_token(username)
+        if not offline_token.status():
+            return None
+        offline_token.lock()
+        try:
+            return offline_token.get_public_tokens()
+        finally:
+            offline_token.unlock()
+
+    def verify_offline_token(self, username, enc_pass=None, password=None,
+        otp=None, smartcard_data=None, key_function=None,
+        key_function_opts=None, iterations_by_score=None,
+        check_pass_strength=False):
+        """ Verify an offline login of <username> for a PAM that runs as
+        the user (screen unlock) and cannot read the offline tokens.
+
+        PAM builds the passphrase (ssh-agent, smartcard and the user's
+        input are in its process), hostd opens the tokens with it and
+        verifies, as PamHandler.verify_offline_token() does for root.
+        Failures count, see OfflineToken.register_fail(). Only yes or no
+        goes back. """
+        offline_token = self._get_offline_token(username)
+        offline_token.lock()
+        try:
+            if offline_token.is_locked():
+                msg = _("Offline login locked after too many failures.")
+                return False, msg
+            status = False
+            try:
+                offline_token.load()
+                login_token = offline_token.get()['login_token']
+                if login_token.keep_session:
+                    offline_token.keep_session = True
+                if offline_token.need_encryption:
+                    if iterations_by_score is None:
+                        iterations_by_score = {}
+                    offline_token.set_enc_passphrase(passphrase=enc_pass,
+                                    challenge=offline_token.enc_challenge,
+                                    key_function=key_function,
+                                    key_function_opts=key_function_opts,
+                                    iterations_by_score=iterations_by_score,
+                                    check_pass_strength=check_pass_strength)
+                    offline_token.load()
+                    login_token = offline_token.get()['login_token']
+                status = login_token.verify(auth_type="clear-text",
+                                        session_uuid=offline_token.session_uuid,
+                                        password=password,
+                                        smartcard_data=smartcard_data,
+                                        otp=otp)
+            except Exception as e:
+                log_msg = _("Offline token verification failed: {username}: {error}", log=True)[1]
+                log_msg = log_msg.format(username=username, error=e)
+                logger.warning(log_msg)
+                status = False
+            if status:
+                offline_token.reset_fail()
+                msg = _("Offline token verified.")
+            else:
+                count = offline_token.register_fail()
+                log_msg = _("Offline login failed: {username} ({count})", log=True)[1]
+                log_msg = log_msg.format(username=username, count=count)
+                logger.warning(log_msg)
+                msg = _("Offline token verification failed.")
+        finally:
+            offline_token.unlock()
+        # Used OTPs and counters to the nodes: the user who unlocks may
+        # not ask for that sync, hostd may.
+        if status:
+            try:
+                self._send_daemon_msg(self.name, "sync_token_data")
+            except Exception as e:
+                log_msg = _("Failed to queue token data sync: {error}", log=True)[1]
+                log_msg = log_msg.format(error=e)
+                logger.warning(log_msg)
+        return bool(status), msg
+
+    def _handle_offline_command(self, command, username, command_args):
+        """ The offline token commands, once the caller may ask. """
+        if command == "get_offline_tokens":
+            info = self.get_offline_tokens(username)
+            if info is None:
+                return False, _("No offline tokens saved.")
+            return True, info
+
+        if command == "verify_offline_token":
+            return self.verify_offline_token(username,
+                    enc_pass=command_args.get('enc_pass'),
+                    password=command_args.get('password'),
+                    otp=command_args.get('otp'),
+                    smartcard_data=command_args.get('smartcard_data'),
+                    key_function=command_args.get('key_function'),
+                    key_function_opts=command_args.get('key_function_opts'),
+                    iterations_by_score=command_args.get('iterations_by_score'),
+                    check_pass_strength=command_args.get('check_pass_strength', False))
+
+        offline_token = self._get_offline_token(username)
+        if not offline_token.status():
+            return False, _("No offline tokens saved.")
+
+        if command == "show_offline_tokens":
+            offline_token.lock()
+            try:
+                offline_token.load()
+                offline_tokens = offline_token.get()
+            finally:
+                offline_token.unlock()
+            result = {'offline_tokens_pinned': offline_token.pinned}
+            for key in offline_tokens:
+                result[key] = offline_tokens[key].rel_path
+            return True, result
+
+        if command == "pin_offline_token":
+            if offline_token.pinned:
+                return False, _("Offline tokens already pinned.")
+            offline_token.lock()
+            try:
+                offline_token.pin()
+            finally:
+                offline_token.unlock()
+            return True, _("Offline tokens successfully pinned.")
+
+        if command == "unpin_offline_token":
+            if not offline_token.pinned:
+                return False, _("Offline tokens not pinned.")
+            offline_token.unpin()
+            return True, _("Offline tokens successfully unpinned.")
+
+        return False, _("Unknown command: {command}").format(command=command)
+
     def _process(self, command, command_args, **kwargs):
         """ Handle commands received from host_handler. """
         # all valid commands
@@ -163,6 +309,11 @@ class OTPmeHostP1(OTPmeServer1):
                             "get_pass_strength",
                             "get_radius_client",
                             "authorize_token",
+                            "get_offline_tokens",
+                            "verify_offline_token",
+                            "show_offline_tokens",
+                            "pin_offline_token",
+                            "unpin_offline_token",
                             "dump_acl_cache",
                             "dump_sync_map",
                             "sync_sites",
@@ -694,6 +845,31 @@ class OTPmeHostP1(OTPmeServer1):
                     log_msg = log_msg.format(error=e)
                     logger.critical(log_msg)
                     message = _("Internal server error.")
+                    status = False
+
+        elif command in ("get_offline_tokens", "verify_offline_token",
+                        "show_offline_tokens", "pin_offline_token",
+                        "unpin_offline_token"):
+            username = command_args.get('username')
+            if not username:
+                message = "INCOMPLETE_COMMAND"
+                status = False
+            elif not self._caller_may_act_for(username):
+                message = _("Permission denied.")
+                status = False
+                log_msg = _("Refused {command} of {client_user} for user: {username}", log=True)[1]
+                log_msg = log_msg.format(command=command,
+                                        client_user=self.client_user,
+                                        username=username)
+                logger.warning(log_msg)
+            else:
+                try:
+                    status, message = self._handle_offline_command(command,
+                                                                username,
+                                                                command_args)
+                except Exception as e:
+                    config.raise_exception()
+                    message = str(e)
                     status = False
 
         elif command == "get_pass_strength":

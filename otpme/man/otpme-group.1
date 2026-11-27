@@ -47,6 +47,10 @@ The name is unique in the realm, over all sites.
 Without \fBgidNumber\fR the group gets the next free one, see \fBidrange\fR in
 .BR otpme\-policy (1).
 .br
+A group of the system with the same name, e.g. \fBstaff\fR in \fB/etc/group\fR, wins on a host: there the OTPme group is left out, and its members do not get it.
+add and rename warn when the node has such a group.
+Other hosts may have other system groups.
+.br
 Needs \fBadd:group\fR on the unit.
 .TP
 \fBdel\fR [\fB\-\-no\-trash\fR] \fIgroup\fR
@@ -219,8 +223,8 @@ The tokens put into the group, disabled ones too; not those of its roles.
 Needs \fBview:tokens\fR.
 .TP
 .B list_auto_remove \fIgroup\fR
-The tokens and roles that leave the group at a set time, and when.
-Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR).
+The tokens, roles and hosts that leave the group at a set time, and when.
+Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR, \fBview:hosts\fR).
 .TP
 \fBadd_role\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIgroup\fR \fIrole\fR
 Put a role into the group.
@@ -269,10 +273,13 @@ Needs \fBview:default_group_users\fR.
 The hosts of a group count for one thing: on a share that is limited to hosts and has the group (\fBotpme\-share add_group\fR), they are hosts of the share, as long as the group is enabled.
 Logins and the group on the hosts do not depend on them.
 .TP
-\fBadd_host\fR [\fB\-\-share\-notify\fR|\fB\-\-no\-share\-notify\fR] [\fB\-\-no\-persist\-mount\fR] \fIgroup\fR \fIhost\fR
+\fBadd_host\fR [\fB\-\-share\-notify\fR|\fB\-\-no\-share\-notify\fR] [\fB\-\-no\-persist\-mount\fR] [\fB\-\-auto\-remove\fR \fItime\fR] \fIgroup\fR \fIhost\fR
 Put a host into the group.
 Host names are unique in the realm, so the host is given by its name alone, whatever site it is in.
 A node cannot be put in.
+.br
+\fB\-\-auto\-remove\fR \fItime\fR takes the host out again at \fItime\fR, as with \fBadd_token\fR.
+The shares are then told as by \fBremove_host\fR without options.
 .br
 Needs \fBadd:host\fR.
 .RS
@@ -656,11 +663,11 @@ The users whose tokens are in the group; not those that come through a role.
 Who has it as primary group.
 .SS A group with a fixed GID
 .TP
-.B otpme-group add \-\-attributes gidNumber=5000 staff
+.B otpme-group add \-\-attributes gidNumber=5000 employees
 The number must be in the ID range of the unit or the site.
 .TP
-.B otpme-group modify_attribute staff gidNumber 5000 5001
-A new number; the users with \fBstaff\fR as primary group get it as well.
+.B otpme-group modify_attribute employees gidNumber 5000 5001
+A new number; the users with \fBemployees\fR as primary group get it as well.
 .SS SSH only for signed members
 .TP
 .B otpme-group add_token \-\-sign developers alice/ssh

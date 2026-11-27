@@ -45,9 +45,12 @@ def notify_host(host_uuid, event_type, data=None):
         data = {}
     idled_conn = None
     try:
+        # The preauth has idled sign our challenge with the site key,
+        # which only a node holds: the CA signs host certs as well, so
+        # TLS alone would take a host for idled.
         idled_conn = connections.get("idled",
                                     auto_auth=False,
-                                    auto_preauth=False,
+                                    auto_preauth=True,
                                     handle_host_auth=False,
                                     handle_user_auth=False,
                                     encrypt_session=False)
@@ -87,9 +90,10 @@ def message(text, title=None, username=None, host=None, all_users=False):
     """
     if config.use_api:
         return 0
+    # Preauth, see notify_host().
     idled_conn = connections.get("idled",
                                 auto_auth=False,
-                                auto_preauth=False,
+                                auto_preauth=True,
                                 handle_host_auth=False,
                                 handle_user_auth=False,
                                 encrypt_session=False)
@@ -118,9 +122,10 @@ def notify(username, event_type, data):
         return
     idled_conn = None
     try:
+        # Preauth, see notify_host().
         idled_conn = connections.get("idled",
                                      auto_auth=False,
-                                     auto_preauth=False,
+                                     auto_preauth=True,
                                      handle_host_auth=False,
                                      handle_user_auth=False,
                                      encrypt_session=False)

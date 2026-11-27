@@ -144,6 +144,20 @@ Manage software packages.
 .TP
 .B install packages=\fIpkg1,pkg2\fR
 Install packages.
+A package may have an exact version, \fIpkg\fB=\fIversion\fR, and a system after an \fB@\fR, \fIpkg\fB@debian\fR or \fIpkg\fB@debian\-12\fR: a host installs only the packages for its own system.
+If none is left for it, the job does nothing and says so.
+.TP
+.B install users=\fIuser1,user2\fR
+.TQ
+.B install host_bundles=yes
+Install the software bundles of these users, or of the target host, see
+.BR otpme\-swbundle (1).
+\fBhost_bundles\fR takes exactly one target host.
+Both can be given with \fBpackages\fR.
+The node puts everything into one list of packages and prints it before the job is signed.
+The job carries only that list.
+.br
+You need \fBview:packages\fR on every bundle the list comes from.
 .TP
 .B remove packages=\fIpkg1,pkg2\fR [\fBautoremove=yes\fR]
 Remove packages. With \fBautoremove=yes\fR, packages that are no longer needed are removed too.
@@ -569,6 +583,12 @@ It stays right when a host is added later, and a list of names does not.
 .TP
 .B otpme-deploy add \-\-unit hosts \-\-recursive \-\-arg packages=libreoffice sw_mgmt install
 Install LibreOffice on all hosts of the unit \fBhosts\fR and the units below it.
+.TP
+.B otpme-deploy add \-\-host host1 \-\-arg users=alice sw_mgmt install
+Install the software bundles of \fBalice\fR on \fBhost1\fR.
+.TP
+.B otpme-deploy add \-\-host host1 \-\-arg host_bundles=yes sw_mgmt install
+Install the software bundles of \fBhost1\fR.
 .TP
 .B otpme-deploy add \-\-host client1 \-\-arg packages=firefox\-esr,thunderbird sw_mgmt upgrade
 Upgrade two installed packages.

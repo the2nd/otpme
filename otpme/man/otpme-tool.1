@@ -44,6 +44,9 @@ With \fB\-\-jotp\fR nobody logs in: the JOTP is the one-time password that
 or
 .B otpme\-node add
 printed, and the object has to exist.
+On the command line the JOTP is in the process list, where every user of the machine can read it, and it joins from any machine.
+\fB\-\-jotp \-\fR asks for it instead.
+With the global option \fB\-\-stdin\-pass\fR it is the first line of stdin, and the master password the second.
 .br
 Without it you log in as a user: the one of the global option \fB\-u\fR, else root.
 The user needs the ACL \fBjoin:host\fR or \fBjoin:node\fR on the access group \fBJOIN\fR.
@@ -74,6 +77,13 @@ join shows the fingerprint of the certificate of the site it connects to and ask
 are fine.
 \fB\-\-trust\-site\-cert\fR trusts any certificate.
 .PP
+\fBThe master password.\fR
+join asks for a new master password, which protects the key of this machine.
+With \fB\-\-jotp\fR the global option \fB\-\-stdin\-pass\fR reads it from stdin instead, as for
+.BR "otpme\-realm init" ;
+with \fB\-\-jotp \-\fR it is the second line.
+Without \fB\-\-jotp\fR that line is the password of the user who logs in, and the master password is asked for.
+.PP
 At the end join starts the OTPme daemons, unless \fB\-\-no\-daemon\-start\fR.
 It prints the LOTP that \fBleave\fR takes, where the host or node has LOTPs enabled.
 .br
@@ -92,6 +102,7 @@ tells the realm, and removes the data of the realm from this machine:
 its objects, \fB/var/lib/otpme\fR, \fB/var/cache/otpme\fR, \fB/var/spool/otpme\fR, the certificate and its key, and the auth key.
 .PP
 With \fB\-\-lotp\fR nobody logs in: the LOTP is the one join printed.
+\fB\-\-lotp \-\fR asks for it, so it is not in the process list; with the global option \fB\-\-stdin\-pass\fR it is read from stdin.
 Without it you log in as a user: the one of the global option \fB\-u\fR, else the one logged in to
 .BR otpme\-agent ,
 else root.
@@ -313,6 +324,7 @@ They work with the sync type objects only.
 takes the site certs anew from the sites.
 Each host keeps the cert of every site in \fI/etc/otpme/ssl/\fR, and a sync does not replace it.
 After a \fBrenew_cert\fR of a site, run \fBsync \-\-request\-site\-cert sites\fR on the hosts and nodes of the realm.
+The same after a site was deleted and added again under its name: the cert of the old site stays.
 The cert is taken only if it is the cert of that site and the CA of the site issued it and did not revoke it.
 It works with the sync type sites only.
 .TP
@@ -603,11 +615,15 @@ only shows and changes nothing.
 After a login a host keeps a copy of the login token, and of its second factor token, so the user can log in again when no node can be reached, see
 .BR pam_otpme (8).
 These commands work on that cache of the user who runs them.
+Only root and the OTPme user can read the cache itself, see \fBOFFLINE AUTHENTICATION\fR in
+.BR otpme (7);
+for any other user hostd does what these commands ask, and only for that user.
 .TP
 \fBshow_offline_token\fR [\fB\-\-show\-secret\fR] [\fItoken_id\fR]
 List the cached tokens: \fBlogin_token\fR and the UUIDs of the others, with their path, and whether the cache is pinned.
 .IP
 With \fItoken_id\fR, \fBlogin_token\fR or a UUID, show what the token keeps for an offline login: the secret of an HOTP token, the password hash of a password token.
+That is for root only.
 The values are hidden unless \fB\-\-show\-secret\fR is given, because a secret on the screen ends up in a scrollback or a screenshot.
 .TP
 .B pin_offline_token
@@ -753,6 +769,18 @@ Run freeradius on this node: \fBstart\fR, \fBstop\fR, \fBrestart\fR, \fBstatus\f
 \fBtest\fR [\fB\-\-mschap\fR] \fIusername password nas_id secret\fR
 Send a request to freeradius here and say whether it was accepted; with \fB\-\-mschap\fR as EAP-MSCHAPv2.
 The password shows in the process list.
+.br
+\fB\-\-mschap\fR sends \fInas_id\fR as NAS-Identifier only with the fork of the Python package \fBradius\-eap\-mschapv2\-client\fR at \fIhttps://github.com/the2nd/RADIUS-EAP-MSCHAPv2-Python-client\fR.
+The release on PyPI that \fBotpme[node]\fR brings does not send it yet.
+Install the fork after OTPme.
+It is version 1.0.4, which \fBotpme[node]\fR accepts, so a later install keeps it.
+\fBpip3 install \-\-upgrade\fR puts the newer release back.
+.RS
+.PP
+.nf
+\&pip3 install git+https://github.com/the2nd/RADIUS-EAP-MSCHAPv2-Python-client
+.fi
+.RE
 .RE
 .SS Private Keys in otpme-agent
 These three are what the key script uses.
@@ -829,6 +857,7 @@ Write all objects of this node into a new directory \fIbackup_dir\fR/YYYY\-mm\-d
 There is one JSON file per object, in one directory per object type.
 The object configs stay encrypted, as they are on disk.
 So a restore needs the same master key (see \fBregen_master_key\fR).
+Each node has a master key of its own (\fI/etc/otpme/otpme.key\fR), so only the node that wrote a backup can read it.
 Share data and the index are not part of the backup.
 Directories are created with mode 0700.
 At the end, failed objects are listed and the exit code is 1.
@@ -863,6 +892,7 @@ Needs root.
 Restore one object from its backup file, through the management daemon.
 Only an object of this realm and site, and the realm and its sites themselves; the objects of another site are restored on that site, or all at once with \fB\-d\fR.
 If the object exists, you are asked before it is written over.
+It runs on the master node, and the file has to come from a backup of that node, see \fBbackup\fR above; a backup of another node ends in \fBFailed to decrypt object config\fR.
 Needs admin rights.
 .RE
 .SS Benchmark
@@ -922,8 +952,8 @@ for details.
 The examples use the site \fBberlin\fR of the realm \fBexample.org\fR.
 .SS Taking this machine into the realm
 .TP
-.B otpme-tool join \-\-jotp 12345678
-Run on the machine itself, with the JOTP that \fBotpme-host add\fR (or \fBotpme-node add\fR) printed.
+.B otpme-tool join \-\-jotp \-
+Run on the machine itself. It asks for the JOTP that \fBotpme-host add\fR (or \fBotpme-node add\fR) printed.
 See \fBotpme-host\fR(1).
 .SS Logging in and out
 .TP

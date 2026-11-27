@@ -47,6 +47,10 @@ realm, over all sites.
 **gidNumber=5000**; one it does not have is refused. Without
 **gidNumber** the group gets the next free one, see **idrange** in
 **otpme-policy**(1).  
+A group of the system with the same name, e.g. **staff** in
+**/etc/group**, wins on a host: there the OTPme group is left out, and
+its members do not get it. add and rename warn when the node has such a
+group. Other hosts may have other system groups.  
 Needs **add:group** on the unit.
 
 **del** \[**--no-trash**\] *group*  
@@ -206,8 +210,9 @@ roles. **--return-type** picks what is printed: **rel_path** (default,
 Needs **view:tokens**.
 
 **list_auto_remove *group***  
-The tokens and roles that leave the group at a set time, and when. Only
-the lists you may see are shown (**view:tokens**, **view:roles**).
+The tokens, roles and hosts that leave the group at a set time, and
+when. Only the lists you may see are shown (**view:tokens**,
+**view:roles**, **view:hosts**).
 
 **add_role** \[**--auto-remove** *time*\] *group* *role*  
 Put a role into the group. One of another site is written as
@@ -251,10 +256,13 @@ hosts and has the group (**otpme-share add_group**), they are hosts of
 the share, as long as the group is enabled. Logins and the group on the
 hosts do not depend on them.
 
-**add_host** \[**--share-notify**\|**--no-share-notify**\] \[**--no-persist-mount**\] *group* *host*  
+**add_host** \[**--share-notify**\|**--no-share-notify**\] \[**--no-persist-mount**\] \[**--auto-remove** *time*\] *group* *host*  
 Put a host into the group. Host names are unique in the realm, so the
 host is given by its name alone, whatever site it is in. A node cannot
 be put in.  
+**--auto-remove** *time* takes the host out again at *time*, as with
+**add_token**. The shares are then told as by **remove_host** without
+options.  
 Needs **add:host**.
 
 **--share-notify, **--no-share-notify****  
@@ -643,11 +651,12 @@ Who has it as primary group.
 
 ## A group with a fixed GID
 
-**otpme-group add --attributes gidNumber=5000 staff**  
+**otpme-group add --attributes gidNumber=5000 employees**  
 The number must be in the ID range of the unit or the site.
 
-**otpme-group modify_attribute staff gidNumber 5000 5001**  
-A new number; the users with **staff** as primary group get it as well.
+**otpme-group modify_attribute employees gidNumber 5000 5001**  
+A new number; the users with **employees** as primary group get it as
+well.
 
 ## SSH only for signed members
 

@@ -1370,6 +1370,7 @@ class Node(OTPmeHost):
             clusterd_conn.close()
 
     def disable(self, *args, force: bool=False, offline: bool=False,
+        self_switch: bool=False,
         callback: JobCallback=default_callback, **kwargs):
         if config.master_node:
             if self.name == config.host_data['name']:
@@ -1403,7 +1404,7 @@ class Node(OTPmeHost):
                                                 callback=callback,
                                                 **kwargs)
                 disable_status = self.write_switched(disable_status,
-                                                    offline=offline,
+                                                    self_switch=self_switch,
                                                     callback=callback)
         finally:
             # Node not disabled (e.g. aborted). So the node has to handle
@@ -1417,7 +1418,7 @@ class Node(OTPmeHost):
                     logger.warning(log_msg)
         return disable_status
 
-    def enable(self, *args, offline: bool=False,
+    def enable(self, *args, offline: bool=False, self_switch: bool=False,
         callback: JobCallback=default_callback, **kwargs):
         # Nothing is asked of the node itself here. Its services were shut
         # down while it was disabled, and it starts them again on its own:
@@ -1434,7 +1435,7 @@ class Node(OTPmeHost):
         #   connection: <node>: No cluster serivce on this node.
         #
         # <offline> is taken, so a caller can enable a node the same way
-        # it disables one: see write_switched().
+        # it disables one. <self_switch>: see write_switched().
         #
         # Also in maintenance. Disabling a node that cannot be brought up
         # yet, and enabling it once it is, is how a site is taken through
@@ -1445,10 +1446,11 @@ class Node(OTPmeHost):
         # holds up the upgrade again, which is right.
         with maintenance.override():
             enable_status = super().enable(*args, callback=callback, **kwargs)
-            return self.write_switched(enable_status, offline=offline,
+            return self.write_switched(enable_status,
+                                    self_switch=self_switch,
                                     callback=callback)
 
-    def write_switched(self, status, offline: bool=False,
+    def write_switched(self, status, self_switch: bool=False,
         callback: JobCallback=default_callback):
         """ Write the node now, while the maintenance lets us.
 
@@ -1457,12 +1459,18 @@ class Node(OTPmeHost):
         is no longer within maintenance.override(). Written here, there
         is nothing left for the end of the job.
 
-        Not <offline>: that is the node switching itself (clusterd,
+        Not <self_switch>: that is the node switching itself (clusterd,
         enable_node()/disable_node()), which writes it on its own and
         without the cluster. It is no member then, and a write to the
         cluster would wait for an answer nobody gives.
+
+        This was asked of <offline>, which is also what "otpme-node
+        disable --offline" gives for a node that cannot be reached. That
+        one was left to the end of the job and refused in maintenance:
+        a node could not be disabled to get the site out of it
+        (2026-11-27).
         """
-        if offline:
+        if self_switch:
             return status
         if not status or not self._modified:
             return status

@@ -128,11 +128,14 @@ def run(script_type, script_path, realm=None, site=None, options=None,
     if verify_signatures and signers:
         # Verify signatures.
         try:
+            # By its path: a host has no script objects to resolve the
+            # UUID of the signature with.
             signing.verify_signatures(signer_type=script_type,
                                     signatures=signatures,
                                     sign_data=script,
                                     signers=signers,
-                                    stop_on_fist_match=True)
+                                    stop_on_fist_match=True,
+                                    object_label=script_path)
         except OTPmeException as e:
             config.raise_exception()
             msg = _("Failed to verify script signatures: {e}")

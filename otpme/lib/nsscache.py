@@ -238,6 +238,33 @@ def update(realm, site, resync=False, cache_resync=False, lock=None):
     # Get logger.
     logger = config.logger
 
+    def gen_shadow_entry(name):
+        """ The shadow entry of a user: the same for all of them, no
+        password ("*"), only the name. The users already in the cache get
+        one as well, see below. """
+        shadow_map_entry = shadow.ShadowMapEntry()
+        shadow_map_entry.name = name
+        shadow_map_entry.passwd = "*"
+        return shadow_map_entry
+
+    def shadow_map_differs():
+        """ Does the shadow map name other users than the passwd map? The
+        runs before the fix left it so, see below.
+
+        With handlers of its own: GetMap() reads the file into the map
+        its handler holds, so a second read with the one update() uses
+        added every entry again. After the site upgrade, which wrote all
+        users, every node and host logged "duplicate key detected when
+        adding to map" for each user (2026-11-27). """
+        try:
+            passwd_handler = files.FilesPasswdMapHandler(nsscache_config)
+            shadow_handler = files.FilesShadowMapHandler(nsscache_config)
+            passwd_names = {x.name for x in passwd_handler.GetMap()}
+            shadow_names = {x.name for x in shadow_handler.GetMap()}
+        except Exception:
+            return False
+        return passwd_names != shadow_names
+
     # Not in maintenance. The member updates below write the tree, which
     # is refused then, and the spool files of what failed were removed
     # all the same. Nothing is done and nothing is removed: the files
@@ -470,7 +497,8 @@ def update(realm, site, resync=False, cache_resync=False, lock=None):
                 updated_objects[object_type] = x_updated_objects
     else:
         # No spool dir, no updates ;)
-        if not os.path.exists(config.nsscache_objects_dir):
+        if not os.path.exists(config.nsscache_objects_dir) \
+        and not shadow_map_differs():
             update_sync_map(lock=lock)
             log_msg = _("No nsscache updates found.", log=True)[1]
             logger.info(log_msg)
@@ -527,7 +555,8 @@ def update(realm, site, resync=False, cache_resync=False, lock=None):
                 x_removed_objects.append(object_id)
                 removed_objects[object_type] = x_removed_objects
 
-    if len(updated_objects) + len(removed_objects) == 0:
+    if len(updated_objects) + len(removed_objects) == 0 \
+    and (resync or cache_resync or not shadow_map_differs()):
         update_sync_map(lock=lock)
         log_msg = _("No nsscache updates found.", log=True)[1]
         logger.info(log_msg)
@@ -650,9 +679,7 @@ def update(realm, site, resync=False, cache_resync=False, lock=None):
                 map_entry.dir = homedir
                 map_entry.shell = loginshell
                 # Gen shadow entry.
-                shadow_map_entry = shadow.ShadowMapEntry()
-                shadow_map_entry.name = object_name
-                shadow_map_entry.passwd = "*"
+                shadow_map_entry = gen_shadow_entry(object_name)
                 #shadow_map_entry.lstchg = int(nss_entry[2])
                 #shadow_map_entry.min = int(nss_entry[3])
                 #shadow_map_entry.max = int(nss_entry[4])
@@ -734,10 +761,28 @@ def update(realm, site, resync=False, cache_resync=False, lock=None):
         for object_type in object_types:
             current_map = nsscache_caches[object_type].GetMap()
             for entry in current_map:
-                nsscache_current_entries[object_type][entry.name] = (entry,)
+                # A user that stays needs its shadow entry in the map we
+                # write. Loaded without one, the shadow map got only the
+                # users new in this run, or was not written at all when
+                # users were only removed: pam_unix (account) then knew no
+                # shadow entry of the others and refused them, e.g. sshd.
+                if object_type == "user":
+                    x_entries = (entry, gen_shadow_entry(entry.name))
+                else:
+                    x_entries = (entry,)
+                nsscache_current_entries[object_type][entry.name] = x_entries
+
+        # A shadow map that names other users than the passwd map, as the
+        # runs before this fix left it, is written again even when no
+        # user changed.
+        shadow_differs = shadow_map_differs()
 
         for object_type in object_types:
             update_needed = False
+            if object_type == "user" and shadow_differs:
+                log_msg = _("nsscache shadow map does not match the users, writing it again.", log=True)[1]
+                logger.info(log_msg)
+                update_needed = True
             # Handle removed entries.
             for name in sorted(nsscache_remove_names[object_type]):
                 if name not in nsscache_current_entries[object_type]:
@@ -804,8 +849,13 @@ def update(realm, site, resync=False, cache_resync=False, lock=None):
         # Remove file if no objects exist for this cache.
         if len(entries) == 0:
             if resync or cache_resync:
-                cache_file = cache.GetCacheFilename()
-                if os.path.exists(cache_file):
+                cache_files = [cache.GetCacheFilename()]
+                # The shadow map goes with the passwd map.
+                if object_type == "user":
+                    cache_files.append(nsscache_caches['shadow'].GetCacheFilename())
+                for cache_file in cache_files:
+                    if not os.path.exists(cache_file):
+                        continue
                     try:
                         filetools.delete(cache_file)
                     except Exception as e:
@@ -832,7 +882,8 @@ def update(realm, site, resync=False, cache_resync=False, lock=None):
         cache.Write(new_map)
         cache.WriteIndex()
         cache._Commit()
-        if shadow_entries:
+        # Always with the passwd map, so both name the same users.
+        if object_type == "user":
             map_method = nsscache_map_methods['shadow']
             new_map = map_method(shadow_entries)
             shadow_cache = nsscache_caches['shadow']

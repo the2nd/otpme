@@ -300,6 +300,10 @@ PINENTRY="/usr/bin/pinentry"
 
 # Hash type used to derive encryption key for offline tokens from passsword.
 OFFLINE_TOKEN_HASH_TYPE="Argon2_i"
+# Failed offline logins/screen unlocks of a user before the offline tokens
+# are locked, and for how many seconds.
+OFFLINE_MAX_FAIL="5"
+OFFLINE_FAIL_LOCK_TIME="300"
 # Hash type used to derive encryption key for object exports from passsword.
 OBJECT_EXPORT_HASH_TYPE="Argon2_i"
 
@@ -491,6 +495,10 @@ BACKUP_EXCLUDE_SPECIAL="True"
 BACKUP_EXCLUDES="proc,sys,var/backups,otpme-mounts,otpme,mnt,var/lib/containers,snap,tmp,var/tmp,run,swap,dev"
 # Backup includes.
 BACKUP_INCLUDES=""
+# SHA256 fingerprint of the backup server certificate. Without it no
+# backup runs, a wrong one fails. Get it with:
+# 	otpme-backup get_server_fp localhost
+BACKUP_HOST_FP=""
 # For non-otpme hosts use client cert/key.
 # You can create a client cert/key with the following command:
 # 	otpme-ca create_client_cert SITE_CA host1.site.realm cert.pem key.pem

@@ -2055,6 +2055,11 @@ class Host(OTPmeHost, OTPmeDevice):
                 msg = _("Unknown role: {role}")
                 msg = msg.format(role=host_role)
                 callback.error(msg)
+        # The software bundles of new hosts (host_sw_bundles of the unit
+        # or the site). Not for a host that was not added.
+        if add_result:
+            from otpme.lib.classes.swbundle import add_to_default_bundles
+            add_to_default_bundles(self, "host", callback=callback)
         return add_result
 
     def remove_references(self, callback: JobCallback=default_callback):
@@ -2090,6 +2095,9 @@ class Host(OTPmeHost, OTPmeDevice):
                             verify_acls=False,
                             callback=callback)
             role._cache(callback=callback)
+        # Software bundles.
+        from otpme.lib.classes.swbundle import remove_from_bundles
+        remove_from_bundles(self, "host", callback=callback)
 
     def remove_orphans(
         self,

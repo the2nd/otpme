@@ -263,6 +263,8 @@ global_default_acls = []
 AUTO_REMOVE_METHODS = {
                     'tokens'                    : ('remove_token', 'token_path'),
                     'roles'                     : ('remove_role', 'role_name'),
+                    'hosts'                     : ('remove_host', 'host_uuid'),
+                    'devices'                   : ('remove_device', 'device_uuid'),
                     'master_password_tokens'    : ('remove_master_password_token', 'token_path'),
                     'root_mount_tokens'         : ('remove_root_mount_token', 'token_path'),
                     'no_mount_tokens'           : ('remove_no_mount_token', 'token_path'),
@@ -6525,8 +6527,12 @@ class OTPmeObject(OTPmeBaseObject):
                     msg = msg.format(user=user_oid, signature=sign_info)
                     if not self.ask_change_confirmation(msg, force=force, callback=callback):
                         continue
+                    # By its sign_id only, as the other callers do. The
+                    # tags of the signature carry UUIDs, and del_sign()
+                    # takes tags from the command line as names: with
+                    # _caller CLIENT it looked for a realm named after the
+                    # UUID, failed, and the signature stayed.
                     token.del_sign(user_uuid=user_uuid,
-                                    tags=signature.tags,
                                     sign_id=sign_id,
                                     force=True,
                                     run_policies=run_policies,
@@ -6580,6 +6586,7 @@ class OTPmeObject(OTPmeBaseObject):
         self,
         host_name: Union[str,None]=None,
         host_uuid: Union[str,None]=None,
+        auto_remove: Union[str,None]=None,
         force: bool=False,
         run_policies: bool=True,
         _caller: str="API",
@@ -6591,6 +6598,11 @@ class OTPmeObject(OTPmeBaseObject):
             msg = _("Object does not support hosts.")
             raise OTPmeException(msg)
 
+        try:
+            remove_time = self.parse_auto_remove(auto_remove)
+        except OTPmeException as e:
+            return callback.error(str(e))
+
         if not host_uuid:
             host_uuid = self.get_host_uuid(host_name)
             if not host_uuid:
@@ -6599,6 +6611,12 @@ class OTPmeObject(OTPmeBaseObject):
                 return callback.error(msg)
 
         if host_uuid in self.hosts:
+            if remove_time is not None:
+                return self.change_member_auto_remove("hosts", host_uuid,
+                                                    host_name or host_uuid,
+                                                    remove_time,
+                                                    force=force,
+                                                    callback=callback)
             msg = _("Host is already assigned to {obj_type} '{obj_name}'.")
             msg = msg.format(obj_type=self.type, obj_name=self.name)
             return callback.error(msg)
@@ -6625,6 +6643,8 @@ class OTPmeObject(OTPmeBaseObject):
         self.hosts.append(host_uuid)
         # Update index.
         self.add_index("host", host_uuid)
+        if remove_time:
+            self.set_auto_remove("hosts", host_uuid, remove_time)
         return self._cache(callback=callback)
 
     @check_acls(['remove:host'])
@@ -6697,6 +6717,7 @@ class OTPmeObject(OTPmeBaseObject):
         self.hosts.remove(host_uuid)
         # Update index.
         self.del_index("host", host_uuid)
+        self.clear_auto_remove("hosts", host_uuid)
         return self._cache(callback=callback)
 
     @cli.check_rapi_opts()
@@ -6731,20 +6752,17 @@ class OTPmeObject(OTPmeBaseObject):
             search_attr['enabled']['value'] = True
         # The name alone, also for a host of another site: host names
         # are unique in the realm (see get_host_uuid()).
-        return_attributes = [return_type]
-        search_result = backend.search(object_type="host",
-                                    attribute="uuid",
-                                    values=self.hosts,
-                                    attributes=search_attr,
-                                    return_attributes=return_attributes)
-        for uuid in search_result:
-            try:
-                x_result = search_result[uuid][return_type]
-            except Exception:
-                continue
-            result.append(x_result)
-
-        result.sort()
+        # The search hands back what return_type names, a name, a UUID,
+        # an OID or the instance, as a list. (With return_attributes it
+        # would give a list of the values for a single attribute, not a
+        # dict by UUID, and no instance at all.)
+        result = backend.search(object_type="host",
+                                attribute="uuid",
+                                values=self.hosts,
+                                attributes=search_attr,
+                                return_type=return_type)
+        # By str: an instance or an OID does not sort by itself.
+        result = sorted(result, key=str)
 
         if _caller == "API":
             return result
@@ -6763,6 +6781,7 @@ class OTPmeObject(OTPmeBaseObject):
         self,
         device_name: Union[str,None]=None,
         device_uuid: Union[str,None]=None,
+        auto_remove: Union[str,None]=None,
         force: bool=False,
         run_policies: bool=True,
         _caller: str="API",
@@ -6773,6 +6792,11 @@ class OTPmeObject(OTPmeBaseObject):
         if self.devices is None:
             msg = _("Object does not support devices.")
             raise OTPmeException(msg)
+
+        try:
+            remove_time = self.parse_auto_remove(auto_remove)
+        except OTPmeException as e:
+            return callback.error(str(e))
 
         if not device_uuid:
             # Device names are unique in the realm, see device.py.
@@ -6786,6 +6810,12 @@ class OTPmeObject(OTPmeBaseObject):
             device_uuid = device.uuid
 
         if device_uuid in self.devices:
+            if remove_time is not None:
+                return self.change_member_auto_remove("devices", device_uuid,
+                                                    device_name or device_uuid,
+                                                    remove_time,
+                                                    force=force,
+                                                    callback=callback)
             msg = _("Device already added to {object_type}.")
             msg = msg.format(object_type=self.type)
             return callback.error(msg)
@@ -6812,6 +6842,8 @@ class OTPmeObject(OTPmeBaseObject):
         self.devices.append(device_uuid)
         # Update index.
         self.add_index("device", device_uuid)
+        if remove_time:
+            self.set_auto_remove("devices", device_uuid, remove_time)
         return self._cache(callback=callback)
 
     @check_acls(['remove:device'])
@@ -6886,6 +6918,7 @@ class OTPmeObject(OTPmeBaseObject):
         self.devices.remove(device_uuid)
         # Update index.
         self.del_index("device", device_uuid)
+        self.clear_auto_remove("devices", device_uuid)
         return self._cache(callback=callback)
 
     @cli.check_rapi_opts()
@@ -6918,22 +6951,14 @@ class OTPmeObject(OTPmeBaseObject):
         if skip_disabled:
             search_attr['enabled'] = {}
             search_attr['enabled']['value'] = True
-        return_attributes = [return_type]
-        search_result = backend.search(object_type="device",
-                                    attribute="uuid",
-                                    values=self.devices,
-                                    attributes=search_attr,
-                                    return_attributes=return_attributes)
-        for uuid in search_result:
-            try:
-                x_result = search_result[uuid][return_type]
-            except Exception:
-                continue
-            # A name is unique in the realm (see device.py), as that of
-            # a host: no site in front of it.
-            result.append(x_result)
-
-        result.sort()
+        # As in get_hosts(). A name is unique in the realm (see
+        # device.py), as that of a host: no site in front of it.
+        result = backend.search(object_type="device",
+                                attribute="uuid",
+                                values=self.devices,
+                                attributes=search_attr,
+                                return_type=return_type)
+        result = sorted(result, key=str)
 
         if _caller == "RAPI":
             result = ",".join(result)
@@ -7145,6 +7170,13 @@ class OTPmeObject(OTPmeBaseObject):
 
         return callback.ok(result)
 
+    def _dynamic_group_object_name(self):
+        """ The name the dynamic group prompts show. The name of a token is
+        only unique with its user: "login" of joe, not "login". """
+        if self.type == "token" and self.rel_path:
+            return self.rel_path
+        return self.name
+
     @check_acls(['add:dynamic_group'])
     @object_lock()
     @audit_log()
@@ -7193,7 +7225,7 @@ class OTPmeObject(OTPmeBaseObject):
         msg = _("Add dynamic group '{group_name}' to {object_type} '{object_name}'?: ")
         msg = msg.format(group_name=group_name,
                         object_type=self.type,
-                        object_name=self.name)
+                        object_name=self._dynamic_group_object_name())
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
 
@@ -7228,7 +7260,7 @@ class OTPmeObject(OTPmeBaseObject):
         msg = _("Remove dynamic group '{group_name}' from {object_type} '{object_name}'?: ")
         msg = msg.format(group_name=group_name,
                         object_type=self.type,
-                        object_name=self.name)
+                        object_name=self._dynamic_group_object_name())
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
 
@@ -8904,10 +8936,10 @@ class OTPmeObject(OTPmeBaseObject):
                     self.ldif[a].append(v)
                 else:
                     self.ldif[a].insert(position, v)
-                # Update index.
-                if a != "modifyTimestamp":
-                    ldif_attr = f"ldif:{a}"
-                    self.add_index(ldif_attr, v)
+                # Update index. modifyTimestamp as well: an LDAP filter
+                # on it is answered from the index.
+                ldif_attr = f"ldif:{a}"
+                self.add_index(ldif_attr, v)
             if a == "dn":
                 self.ldif.move_to_end(key=a, last=False)
 
@@ -8948,8 +8980,8 @@ class OTPmeObject(OTPmeBaseObject):
                 self.ldif_journal.append([now, "del", [[a]]])
             else:
                 self.ldif_journal.append([now, "del", [[a, v]]])
-                ldif_attr = f"ldif:{a}"
-                self.del_index(ldif_attr, v)
+            ldif_attr = f"ldif:{a}"
+            self.del_index(ldif_attr, v)
 
         self.del_ldif_attributes(ldif)
 
@@ -9321,8 +9353,13 @@ class OTPmeObject(OTPmeBaseObject):
         # or admin token without ACL check.
         if self.type == "realm":
             check_admin_role = False
+        # The units right below the site are asked on the site. Adding
+        # and deleting them is no change to the site itself. A unit the
+        # site comes with cannot be deleted, and the members of a unit
+        # are asked one by one, so the nodes stay out of reach.
         if self.type == "site":
-            check_admin_role = False
+            if acl not in ["add:unit", "delete:unit"]:
+                check_admin_role = False
         if self.type == "node":
             check_admin_role = False
         # Site admins should not add, delete, join or unjoin nodes. The
@@ -10774,7 +10811,7 @@ class OTPmeObject(OTPmeBaseObject):
             # one, and the one of a role takes the user for its share
             # notifications from it. A role by its UUID, which every
             # remove_role() takes and which names a role of another
-            # site as well.
+            # site as well. A host or device by its UUID too.
             if member.type == "token":
                 arg_value = member.rel_path
             else:
@@ -11584,6 +11621,28 @@ class OTPmeObject(OTPmeBaseObject):
         signature = OTPmeSignature(signature=signature)
         return signature
 
+    def load_cli_signature(self, signature: str):
+        """ Load and verify a signature as get_sign shows it. """
+        from otpme.lib.classes.signing import OTPmeSignature
+        # get_sign puts the UUID of the signer in front.
+        if not signature.startswith("JSON{") and ":" in signature:
+            signature = signature.split(":", 1)[1]
+        sig = OTPmeSignature(signature=signature)
+        signer = config.auth_user
+        if sig.signer_uuid != signer.uuid:
+            msg = _("Signature is not from user: {user_name}")
+            msg = msg.format(user_name=signer.name)
+            raise VerificationFailed(msg)
+        if sig.sign_obj != self.uuid:
+            msg = _("Signature is not for {object_type}: {object_name}")
+            msg = msg.format(object_type=self.type, object_name=self.name)
+            raise VerificationFailed(msg)
+        # Reload auth user (e.g. new keys), as sign() does.
+        signer._load()
+        sign_data = self.get_sign_data()
+        sig.verify(signer.sign_public_key, sign_data, tags=sig.tags)
+        return sig
+
     @check_acls(acls=['add:signature'])
     @object_lock()
     @audit_log()
@@ -11605,6 +11664,22 @@ class OTPmeObject(OTPmeBaseObject):
 
         if not config.auth_user:
             return callback.error(_("Unable to find login user."))
+
+        # From the command line the signature is a string, as get_sign
+        # shows it. Only sign() verified a signature before it came here,
+        # so check this one: it must be of the login user, for this object
+        # and for its data as it is now.
+        if isinstance(signature, str):
+            try:
+                signature = self.load_cli_signature(signature)
+            except (VerificationFailed, SignatureRevoked) as e:
+                msg = _("Got invalid signature: {exception}")
+                msg = msg.format(exception=e)
+                return callback.error(msg)
+            except Exception as e:
+                msg = _("Failed to load signature: {exception}")
+                msg = msg.format(exception=e)
+                return callback.error(msg)
 
         if not isinstance(signature, OTPmeSignature):
             msg = _("Invalid signature type: {signature_type}")
@@ -11635,6 +11710,16 @@ class OTPmeObject(OTPmeBaseObject):
                 return callback.abort()
 
         sign_id = signature.sign_id
+        # The same signature again (e.g. from get_sign). With -f the auto
+        # revoke below revoked it, and it was then added as a revoked one.
+        try:
+            old_signature = self.load_sign(config.auth_user.uuid, sign_id)
+        except Exception:
+            old_signature = None
+        if old_signature is not None:
+            if old_signature.get_sign_hash() == signature.get_sign_hash():
+                msg = _("Signature already exists.")
+                return callback.error(msg)
         # Check if a valid signature already exists (via sign ID).
         if not force:
             callback.disable()

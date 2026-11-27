@@ -164,6 +164,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_host',
                     'args'              : ['host_name'],
+                    'oargs'             : ['auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -182,6 +183,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_device',
                     'args'              : ['device_name'],
+                    'oargs'             : ['auto_remove'],
                     'job_type'          : 'process',
                     },
                 },
@@ -1260,7 +1262,8 @@ class Vlan(OTPmeObject):
             except OTPmeException as e:
                 return callback.error(str(e))
         # Run parent class stuff e.g. verify ACLs.
-        result = self._prepare_add(callback=callback, **kwargs)
+        result = self._prepare_add(verify_acls=verify_acls,
+                                    callback=callback, **kwargs)
         if result is False:
             return callback.error()
         # After the ACL: the message names the VLAN that has the ID.

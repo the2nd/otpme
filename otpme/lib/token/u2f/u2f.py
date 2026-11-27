@@ -387,8 +387,8 @@ class U2fToken(Token):
                 return callback.error(msg)
             now = datetime.now(attestation_cert.not_valid_before_utc.tzinfo)
             if attestation_cert.not_valid_after_utc < now:
-                msg = _("Attestation certificate not valid anymore: {not_valid_before}")
-                msg = msg.format(not_valid_before=attestation_cert.not_valid_before_utc)
+                msg = _("Attestation certificate not valid anymore: {not_valid_after}")
+                msg = msg.format(not_valid_after=attestation_cert.not_valid_after_utc)
                 return callback.error(msg)
             # Keep what we accepted. The certificate exists only in the
             # registration data, which we do not keep, so without this

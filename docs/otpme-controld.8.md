@@ -44,6 +44,9 @@ Only root can use it. The host has to be a member of a realm, see
 Start controld and its daemons, in the background. It says "Already
 running." if controld runs already. The command returns before the
 daemons are up; the log shows when they are.  
+A floating IP of the site that is still on this machine, from a stop
+that did not get through, is removed first: the node is no master yet,
+and gets the address back when it is elected.  
 With **-dD** controld stays in the foreground, see **OPTIONS**.
 
 **stop** \[**--timeout** *seconds*\] \[**-k**\]  
@@ -113,6 +116,7 @@ hostd syncs objects even if they change while it syncs.
 
 **--keep-floating-ip**  
 On the master node: do not remove the floating IP when controld stops.
+It is removed on the next start then.
 
 **-dD**  
 Stay in the foreground. Add **-dd** to see the log on the terminal, and

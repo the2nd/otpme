@@ -620,7 +620,9 @@ class JobCallback(object):
         from otpme.lib import jwt as _jwt
         from otpme.lib.pki.cert import SSLCert
         from otpme.lib.encryption.rsa import RSAKey
-        if not config.auth_token:
+        # An admin working as another token logs in as themselves.
+        auth_token = config.org_auth_token or config.auth_token
+        if not auth_token:
             msg = _("Cannot do JWT auth without auth token.")
             raise OTPmeException(msg)
         # If the callback is disabled we do not send anything to the client.
@@ -631,7 +633,7 @@ class JobCallback(object):
         # Gen message ID.
         message_id = self._gen_message_id()
         # Get user.
-        user = backend.get_object(uuid=config.auth_token.owner_uuid)
+        user = backend.get_object(uuid=auth_token.owner_uuid)
         # Build message string.
         message = auth_jwt(message_id=message_id,
                         username=user.name,
@@ -674,7 +676,7 @@ class JobCallback(object):
             raise OTPmeException(msg)
         # Verify JWT token.
         jwt_token = jwt_data['login_token']
-        if jwt_token != config.auth_token.uuid:
+        if jwt_token != auth_token.uuid:
             msg = _("Wrong login token: {}")
             msg = msg.format(jwt_token)
             raise OTPmeException(msg)

@@ -329,6 +329,8 @@ Needs \fBedit:entry\fR and a key.
 .TP
 .B del_entry \fIpassword\fR \fIentry\fR
 Delete the entry.
+Its password is gone afterwards, so OTPme asks first.
+With \fB\-f\fR it does not ask.
 .br
 Needs \fBdelete:entry\fR and a key.
 .hy
@@ -366,20 +368,30 @@ The password belongs to this node of the site, or no longer.
 .br
 Needs \fBadd:node\fR or \fBremove:node\fR.
 .TP
-.B add_host \fIpassword\fR \fIhost\fR
+\fBadd_host\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIpassword\fR \fIhost\fR
 .TQ
 .B remove_host \fIpassword\fR \fIhost\fR
 The password belongs to this host, of any site of the realm, or no longer.
 \fBremove_host\fR also takes the UUID of a host that is gone.
 .br
+\fB\-\-auto\-remove\fR \fItime\fR takes the host out again at \fItime\fR: \fB+1D\fR from now, or a date like \fB\(dq31.12.2026 14:00\(dq\fR.
+\fB0\fR keeps a host that is in already, see \fBMembers That Leave on Their Own\fR in
+.BR otpme (7).
+.br
 Needs \fBadd:host\fR or \fBremove:host\fR.
 .TP
-.B add_device \fIpassword\fR \fIdevice\fR
+\fBadd_device\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIpassword\fR \fIdevice\fR
 .TQ
 .B remove_device \fIpassword\fR \fIdevice\fR
 The password belongs to this device of the realm, or no longer.
 .br
+\fB\-\-auto\-remove\fR \fItime\fR as with \fBadd_host\fR.
+.br
 Needs \fBadd:device\fR or \fBremove:device\fR.
+.TP
+.B list_auto_remove \fIpassword\fR
+The hosts and devices that leave the password at a set time, and when.
+Only the lists you may see are shown (\fBview:hosts\fR, \fBview:devices\fR).
 .TP
 .B add_client \fIpassword\fR \fIclient\fR
 .TQ

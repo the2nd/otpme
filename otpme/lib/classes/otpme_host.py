@@ -626,6 +626,10 @@ class OTPmeHost(OTPmeClientObject):
             except Exception as e:
                 return callback.error()
         self.jotp_enabled = True
+        # With a JOTP a join with -f takes the place of the joined
+        # machine, see renew_jotp(). A running one gets none here.
+        if self.joined and self.enabled:
+            return self._cache(callback=callback)
         if not self.jotp:
             self.jotp = self.gen_jotp()
         msg = _("You can use the following JOTP to join the {host_type}: {jotp}")
@@ -776,6 +780,10 @@ class OTPmeHost(OTPmeClientObject):
             except Exception as e:
                 return callback.error()
         self.allow_jotp_rejoin = True
+        # Leaving the realm makes the JOTP to rejoin with. A running
+        # machine gets none here, see enable_jotp().
+        if self.joined and self.enabled:
+            return self._cache(callback=callback)
         if not self.jotp:
             self.jotp = self.gen_jotp()
         msg = _("You can use the following JOTP to (re-)join the {host_type}: {jotp}")
@@ -954,7 +962,7 @@ class OTPmeHost(OTPmeClientObject):
         """
         if self.cert is None:
             return callback.error("Host does not have a certificate.")
-        msg = _("Revoke certificate of {object_type} '{object_name}'? It cannot connect to the realm until it is joined again.: ")
+        msg = _("Without its certificate the {object_type} cannot connect to the realm until it is joined again. Revoke certificate of {object_type} '{object_name}'?: ")
         msg = msg.format(object_type=self.type, object_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -1714,6 +1722,12 @@ class OTPmeHost(OTPmeClientObject):
         lines.append(f'OTPME_VERSION="{otpme_version}"')
         lines.append(f'PACKAGES="{packages}"')
         lines.append(f'LAST_INVENTORY_UPDATE="{last_inventory_update}"')
+        # The software bundles that name the host, see swbundle.py. Only
+        # hosts are added to bundles, nodes are not.
+        if self.type == "host":
+            from otpme.lib.classes.swbundle import get_member_bundle_names
+            sw_bundles = ",".join(get_member_bundle_names("host", self.uuid))
+            lines.append(f'SW_BUNDLES="{sw_bundles}"')
         return super().show_config(config_lines=lines,
                                     callback=callback, **kwargs)
 

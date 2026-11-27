@@ -133,6 +133,11 @@ services again.
 **--offline** leaves the node alone, for one that cannot be reached any
 more.
 
+A node can be enabled and disabled while the site is in maintenance, see
+**otpme-site**(1). That is how a site gets out of it when a node is
+offline: disable the node, run **otpme-site upgrade**, and enable the
+node again once it runs the new code.
+
 A disabled node takes no part in the election, votes that it cannot be
 master, and refuses the connections of its peers. It does not count
 towards the quorum either, because the quorum is counted from the
@@ -422,7 +427,11 @@ node, drops its public key and makes a new JOTP, so the machine can come
 back.
 
 **enable_jotp *node***  
-Allow joining with the JOTP, and print it. It is allowed by default.
+Allow joining with the JOTP, and print it. It is allowed by default. A
+node that has joined and is enabled gets no JOTP here and nothing is
+printed, because a join with -f and a JOTP takes the place of the
+machine. It gets a new one when it leaves, or from **gen_jotp** after
+you disable it.
 
 **disable_jotp *node***  
 Refuse the JOTP. A join then needs an admin login.
@@ -436,6 +445,8 @@ Refuse the LOTP. Leaving then needs an admin login.
 **enable_jotp_rejoin *node***  
 Print the new JOTP to the machine that is leaving. Whoever leaves the
 realm can then join again without an admin login. It is off by default.
+A node that has joined and is enabled gets no JOTP from this command,
+leaving makes it.
 
 **disable_jotp_rejoin *node***  
 Keep the new JOTP to yourself. The JOTP that was printed stops working.
@@ -777,9 +788,10 @@ And the backup of the node. **add** writes a list of excludes to start
 from, and switches the backup on where the unit or the site already says
 so: **backup_enabled**, **backup_mode**, **backup_excludes**,
 **backup_includes**, **backup_exclude_special**, **backup_server**,
-**backup_time**, **backup_interval**, **backup_retry_interval**,
-**backup_retry_count**, **backup_key**, **backup_repo_password** and the
-report of a run, **backup_report_enabled**, **backup_report_mode**,
+**backup_host_fp**, **backup_time**, **backup_interval**,
+**backup_retry_interval**, **backup_retry_count**, **backup_key**,
+**backup_repo_password** and the report of a run,
+**backup_report_enabled**, **backup_report_mode**,
 **backup_report_mail_from**, **backup_report_mail_to** with
 **smtp_relay_server**, **smtp_relay_port**, **smtp_relay_starttls**,
 **smtp_relay_auth**, **smtp_relay_username** and

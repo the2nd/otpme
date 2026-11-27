@@ -283,6 +283,8 @@ Add an address the client sends its requests from.
 .br
 A RADIUS request that carries no \fBNAS\-Identifier\fR is matched by this, and FreeRADIUS is told to reload after the change.
 A client may have several addresses.
+An address belongs to one client only: FreeRADIUS knows a client by the address it sends from, with one secret for it.
+An address that another client has is refused; take it away there first with \fBdel_address\fR.
 .br
 Needs the ACL \fBadd:address\fR.
 .TP
@@ -538,8 +540,18 @@ Needs the ACL \fBedit:login_url\fR.
 .TP
 .B helper_url \fIclient\fR \fIhelper_url\fR
 Where the portal posts the name and a one time password of the user, for an application that cannot do OIDC and has to be filled into a form.
-.br
+.RS
+.PP
+OTPme comes with a helper, \fBotpme/web/sso.php\fR.
+It fills the login form of the application from JavaScript, and a browser lets a page do that only on its own origin: same scheme, host and port.
+So the helper has to come from the origin of the login URL.
+Either put \fBsso.php\fR on the web server of the application, which then needs PHP, or let a reverse proxy in front of the application serve it under a path of its own.
+The helper URL is then for example \fIhttps://cloud.example.org/otpme\-sso.php\fR for the login URL \fIhttps://cloud.example.org/login\fR.
+.PP
+The server of the application sees the one time password, but it is good for this application only, see \fBAn application with a helper\fR under \fBTHE SSO PORTAL\fR.
+.PP
 Needs the ACL \fBedit:helper_url\fR.
+.RE
 .TP
 .B enable_sso \fIclient\fR
 Hand that application its login through the helper.
@@ -561,8 +573,13 @@ Let the helper open the application by itself, with nothing to click.
 Without it the helper shows a page with the name of the application and a button, and opens the application in a new tab when that button is pressed.
 With it the helper opens that tab as soon as its own page is loaded.
 .PP
-A browser counts that as a popup, because no click asked for it, and blocks it: the first attempt fails and the user has to allow popups for that application once.
-From then on it works with nothing to click.
+A browser counts that as a popup, because no click asked for it, and may block it.
+Then the helper shows its button after all, and one click opens the application.
+.PP
+To have it open by itself, allow popups for the origin of the application in the settings of the browser, before the first login.
+Do not allow them from the message of the popup blocker instead: the browser then opens the blocked tab itself, the helper never gets hold of it and cannot fill in the form.
+That one login fails, the user closes the tab and clicks the button.
+From the next login on it opens by itself.
 .PP
 This is what the helper that comes with OTPme does (\fBotpme/web/sso.php\fR).
 The flag is handed to the helper as it is, so another one may read it differently.
@@ -883,14 +900,33 @@ Nothing more than
 and the login URL is needed for the tile.
 .TP
 .B An application with a helper
-The portal asks for a one time password for the access group of the application and posts it, with the name of the user, to the
+This is the way in for an application that can take a form but not OIDC.
+It takes three tabs:
+.RS
+.IP 1. 4
+The portal asks for a one time password for the access group of the application.
+It opens a new tab and posts the password there, with the name of the user, to the
 .BR helper_url .
-The helper opens the login URL in a tab of its own, fills the name and that password into the form there and closes itself.
-.br
-Whether the user has to press a button for that is
+.IP 2. 4
+In that tab the helper opens the login URL in another tab.
+It waits until the page has loaded and has a form, for up to 10 seconds, so a form that the page builds with JavaScript works as well.
+.IP 3. 4
+It puts the name into the text field and the password into the password field of the form, sends the form and closes its own tab.
+The tab of the application stays.
+.RE
+.IP
+Whether the user has to press a button in the second step is
 .B enable_sso_popup
 above.
-This is the way in for an application that can take a form but not OIDC.
+The helper and the application must have the same origin, see
+.B helper_url
+above.
+.IP
+The one time password is made for the access group of this client, and it is only taken for a login through that access group.
+It does not log in to another application: whoever runs application A, or has broken into it, sees the password, but cannot use it to log in to application B.
+Neither is it the password of the user.
+It is good for about a minute.
+Two clients with the same access group take each other's passwords, so give each application with a helper an access group of its own.
 .PP
 An application whose access group is disabled stays on the portal with its button greyed out, so a user sees that it exists and is off rather than wondering where it went.
 A user who was given

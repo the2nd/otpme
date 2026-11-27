@@ -120,6 +120,14 @@ BASE_ACLGROUPS = {
                                     "token:view",
                                     "token:view:initial_secret",
                                     "token:view:initial_pin",
+                                    # Unblock a user: on the user, for
+                                    # the access groups of its site, and
+                                    # on an access group, also for a user
+                                    # of another site, whose failed
+                                    # logins are counted here (see
+                                    # AccessGroup.unblock_user()).
+                                    "user:unblock",
+                                    "accessgroup:unblock:user",
                                     ],
                         'inherits'  : [],
                     },
@@ -134,7 +142,6 @@ BASE_ACLGROUPS = {
                                     "user:remove:policy",
                                     "user:gen_keys",
                                     "user:del_keys",
-                                    "user:unblock",
                                     "user:set_temp_password",
                                     "user:add:photo",
                                     "user:delete:photo",
@@ -1198,7 +1205,7 @@ class Aclgroup(OTPmeObject):
                 continue
             new_entries.append(entry)
 
-        msg = _("Add entries to ACL group '{aclgroup}'?: {entries}")
+        msg = _("Add {entries} to ACL group '{aclgroup}'?: ")
         msg = msg.format(aclgroup=self.name, entries=", ".join(new_entries))
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -1253,7 +1260,7 @@ class Aclgroup(OTPmeObject):
                 msg = msg.format(entry=entry)
                 return callback.error(msg)
 
-        msg = _("Remove entries from ACL group '{aclgroup}'?: {entries}")
+        msg = _("Remove {entries} from ACL group '{aclgroup}'?: ")
         msg = msg.format(aclgroup=self.name, entries=", ".join(entries))
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -1493,8 +1500,12 @@ class Aclgroup(OTPmeObject):
         **kwargs,
         ):
         """ Add an ACL group. """
-        # Run parent class stuff e.g. verify ACLs.
-        result = self._prepare_add(callback=callback, **kwargs)
+        # Run parent class stuff e.g. verify ACLs. verify_acls is a
+        # parameter of ours and not in kwargs: without it here the ACLs
+        # were checked always, and the first node of a new site, where
+        # nobody is logged in, got no base ACL groups.
+        result = self._prepare_add(verify_acls=verify_acls,
+                                    callback=callback, **kwargs)
         if result is False:
             return callback.error()
         # Add object using parent class.

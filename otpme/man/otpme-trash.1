@@ -44,10 +44,13 @@ Only an admin may.
 .TP
 .B del \fItrash_id\fR
 Remove the entry for good.
+It names the objects of the entry and asks first; \fB\-f\fR does not ask.
 .TP
 .B empty
 Remove every entry for good.
 Anyone else than an admin removes only their own, and only where \fBallow_non_admin_trash_empty\fR allows it (default: true).
+It says how many entries that are, for an admin those of every user, and asks first; \fB\-f\fR does not ask.
+A \fBconfirmation_policy\fR of \fBforce\fR on the token does not ask either.
 .hy
 .ad
 .SH OPTIONS

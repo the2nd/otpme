@@ -23,6 +23,31 @@
     const DEVICE_NAME_TYPES = ['tiqr', 'fido2', 'totp'];
     // Which type the name step is collecting for.
     let pendingTokenType = null;
+    // Whether the tiqr step asks for the PIN (tiqr_require_pin).
+    let tiqrPinRequired = false;
+
+    // The PIN the user chose in the two fields <pinId> and
+    // <pinId>Confirm. Returns it, or null after showing what is wrong.
+    // The server checks it again, with the PIN policies.
+    function readChosenPin(pinId) {
+        const i18n = getI18n();
+        const errorEl = document.getElementById('deployError');
+        const pin = (document.getElementById(pinId).value || '').trim();
+        const confirmPin = (document.getElementById(pinId + 'Confirm').value || '').trim();
+        if (!pin) {
+            errorEl.textContent = i18n.labelNeedPin || 'Please enter your PIN.';
+            return null;
+        }
+        if (pin !== confirmPin) {
+            errorEl.textContent = i18n.labelPinsMismatch || 'New PINs do not match.';
+            return null;
+        }
+        if (!/^[0-9]+$/.test(pin)) {
+            errorEl.textContent = i18n.labelPinNumerical || 'PIN must be numerical.';
+            return null;
+        }
+        return pin;
+    }
 
     // The terms of use (sso_confirm_terms), asked only where the
     // recovery creates the SSO token: the version shown, or ''. The
@@ -106,6 +131,11 @@
                 // The code only. enroll_url is deliberately not put
                 // into a link -- see the comment in deploy.html.
                 statusEl.textContent = '';
+                // Where a login needs the PIN of the token, it is
+                // chosen here and sent with the button, see tiqrDone().
+                tiqrPinRequired = !!result.pin_required;
+                document.getElementById('tiqrDeployPinBox')
+                        .classList.toggle('is-hidden', !tiqrPinRequired);
             } else if (tokenType === 'password') {
                 // No server-side setup material to render -- straight to
                 // the new-password form. verify submits the password.
@@ -117,7 +147,6 @@
                 document.getElementById('step-start').classList.add('is-hidden');
                 document.getElementById('step-qrcode').classList.remove('is-hidden');
                 document.getElementById('qrcodeImg').src = result.qrcode_img;
-                document.getElementById('pinDisplay').textContent = result.pin;
                 document.getElementById('secretDisplay').textContent = result.secret;
                 statusEl.textContent = i18n.labelScanQr || 'Scan the QR code, then enter the OTP below.';
             }
@@ -210,6 +239,8 @@
         statusEl.textContent = '';
         errorEl.textContent = '';
 
+        const pin = readChosenPin('deployPin');
+        if (pin === null) return;
         const otp = (document.getElementById('otpInput').value || '').trim();
         if (!otp) {
             errorEl.textContent = i18n.labelNeedOtp || 'Please enter the OTP from your authenticator app.';
@@ -219,7 +250,7 @@
         btn.disabled = true;
         statusEl.textContent = i18n.labelVerifyingOtp || 'Verifying OTP...';
         try {
-            await runVerify({otp: otp});
+            await runVerify({otp: otp, pin: pin});
         } catch (e) {
             errorEl.textContent = e.message || i18n.labelVerifyFailed || 'Verification failed.';
             statusEl.textContent = '';
@@ -237,11 +268,17 @@
         statusEl.textContent = '';
         errorEl.textContent = '';
 
+        const tokenData = {};
+        if (tiqrPinRequired) {
+            const pin = readChosenPin('tiqrDeployPin');
+            if (pin === null) return;
+            tokenData.pin = pin;
+        }
         const btn = document.getElementById('tiqrDeployDoneBtn');
         btn.disabled = true;
         statusEl.textContent = i18n.labelCheckingPhone || 'Checking your phone...';
         try {
-            await runVerify({});
+            await runVerify(tokenData);
         } catch (e) {
             errorEl.textContent = e.message || i18n.labelVerifyFailed || 'Verification failed.';
             statusEl.textContent = '';

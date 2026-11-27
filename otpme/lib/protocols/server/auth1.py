@@ -69,6 +69,11 @@ TIQR_AUTH_ACCOUNT_BLOCKED = "ACCOUNT_BLOCKED"
 # being left waiting for something that is gone.
 TIQR_RESULT_TTL_GRACE = 60
 
+# Seconds to type the PIN of a tiqr token once the phone answered. The
+# answered login is kept that long from then on, the challenge itself
+# was answered in time.
+TIQR_PIN_WINDOW = 180
+
 REGISTER_BEFORE = []
 REGISTER_AFTER = ['otpme.lib.protocols.otpme_server']
 PROTOCOL_VERSION = "OTPme-auth-1.0"
@@ -1554,9 +1559,11 @@ class OTPmeAuthP1(OTPmeServer1):
                                 'response'      : response,
                                 'session_key'   : session_key,
                             }
+            # The answer of the phone: the PIN comes after it.
             if not self._tiqr_verify_response(user, token, verify_token,
                                             token_auth_data,
-                                            client, client_ip):
+                                            client, client_ip,
+                                            answer_only=True):
                 continue
             matched_token = token
             matched_verify_token = verify_token
@@ -1694,20 +1701,26 @@ class OTPmeAuthP1(OTPmeServer1):
         return True, auth_status
 
     def _tiqr_verify_response(self, user, token, verify_token,
-        token_auth_data, client, client_ip):
+        token_auth_data, client, client_ip, answer_only=False):
         """ Does this OCRA response belong to this token?
 
         The arithmetic only. Replay protection is the caller's job --
         see tiqr.verify_ocra() for why a six digit response cannot be a
         used-OTP key.
 
+        <answer_only>: the answer of the phone or the response typed
+        instead, which come before the PIN of the token. Else the PIN in
+        <token_auth_data> is checked as well, and one the token needs
+        must be there (TiqrToken.verify()), as for the step-up.
+
         A token of another site is verified where it lives. Its secret
         is not ours to hold, so asking the owning site is the only way
         to find out, and it is also the site whose word counts. """
+        token_auth_data = dict(token_auth_data)
+        if answer_only:
+            token_auth_data['answer_only'] = True
         if token.site == config.site:
-            return verify_token.verify_ocra(token_auth_data['challenge'],
-                                            token_auth_data['session_key'],
-                                            token_auth_data['response'])
+            return verify_token.verify(token_auth_data=token_auth_data)
         verify_args = {
                         'username'          : user.name,
                         # Nothing to prove to anybody: the answer is
@@ -1723,6 +1736,10 @@ class OTPmeAuthP1(OTPmeServer1):
                                             user=user,
                                             command_args=verify_args,
                                             site=token.site)
+        # None: the other site was not reached, so nothing was refused.
+        if not status and isinstance(verify_response, dict) \
+        and verify_response.get('message') == "REDIRECT_CONN_FAILED":
+            return None
         return bool(status)
 
     def _tiqr_login_remote(self, user, token, token_auth_data, client,
@@ -1768,6 +1785,13 @@ class OTPmeAuthP1(OTPmeServer1):
                         'jwt_access_group'  : sso_jwt_ag,
                         'jwt_challenge'     : redirect_challenge,
                     }
+        # The site of the token checks the PIN, but neither counts a
+        # wrong one nor knows our blocks: both are ours, in our SSO
+        # accessgroup, as the AuthHandler does for a token of ours.
+        fail_hash = self._tiqr_pin_fail_hash(user, token_auth_data)
+        if fail_hash:
+            if self._redirect_user_blocked(user, config.sso_access_group):
+                return False, failed
         # Verify token on home site.
         status, \
         response = self.authd_redirect_command(command="token_verify_tiqr",
@@ -1778,6 +1802,13 @@ class OTPmeAuthP1(OTPmeServer1):
             log_msg = _("tiqr: redirected verify failed for token '{token}'.", log=True)[1]
             log_msg = log_msg.format(token=token.rel_path)
             self.logger.warning(log_msg)
+            # Not a wrong PIN when the other site was not reached.
+            conn_failed = isinstance(response, dict) \
+                and response.get('message') == "REDIRECT_CONN_FAILED"
+            if fail_hash and not conn_failed:
+                self._count_redirect_fail(user,
+                                        config.sso_access_group,
+                                        fail_hash)
             return False, failed
         redirect_response = response.get('jwt')
         sso_jwt = response.get('sso_jwt')
@@ -1786,6 +1817,11 @@ class OTPmeAuthP1(OTPmeServer1):
             log_msg = log_msg.format(token=token.rel_path)
             self.logger.warning(log_msg)
             return False, failed
+        # The site of the token checked the PIN with the response
+        # (TiqrToken.verify()) before it signed: the session here says so.
+        extra_amr = None
+        if token_auth_data.get('pin') is not None:
+            extra_amr = ["pin", "mfa"]
         # Try local JWT auth.
         try:
             auth_response = user.authenticate(auth_type="jwt",
@@ -1797,7 +1833,8 @@ class OTPmeAuthP1(OTPmeServer1):
                                         jwt_reason=jwt_reason,
                                         verify_jwt_ag=False,
                                         redirect_challenge=redirect_challenge,
-                                        redirect_response=redirect_response)
+                                        redirect_response=redirect_response,
+                                        extra_amr=extra_amr)
         except Exception as e:
             log_msg = _("tiqr JWT authentication failed: {e}", log=True)[1]
             log_msg = log_msg.format(e=e)
@@ -1813,21 +1850,39 @@ class OTPmeAuthP1(OTPmeServer1):
 
     def _tiqr_reauth(self, user, token, verify_token, token_auth_data,
         reauth_session_uuid, client, client_ip):
+        """ Step-up re-authentication with a tiqr token, as a finished
+        response, see _tiqr_reauth_check(). """
+        status, response = self._tiqr_reauth_check(user, token,
+                                                verify_token,
+                                                token_auth_data,
+                                                reauth_session_uuid,
+                                                client, client_ip)
+        return self.build_response(status, response)
+
+    def _tiqr_reauth_check(self, user, token, verify_token, token_auth_data,
+        reauth_session_uuid, client, client_ip):
         """ Step-up re-authentication with a tiqr token.
 
         The user is logged in already, so this is not a login: the
         response is verified and reauth_time is bumped on the SSO
         session that exists. No user.authenticate(), no second session,
         no new cookie -- the same shape the FIDO2 step-up in
-        fido2_auth_complete() has.
+        fido2_auth_complete() has. A 'pin' in <token_auth_data> is
+        checked with the response (TiqrToken.verify()).
 
-        Returns a finished response, both call sites hand it straight
-        back. """
+        Returns (status, response). """
         failed = {'message':'Login failed.', 'status':False}
         if not reauth_session_uuid:
             log_msg = _("Reauth: session_uuid missing.", log=True)[1]
             self.logger.warning(log_msg)
-            return self.build_response(False, failed)
+            return False, failed
+        # No AuthHandler here: a wrong PIN is counted and a block checked
+        # by hand, in our SSO accessgroup, for a token of ours as well as
+        # one of another site.
+        fail_hash = self._tiqr_pin_fail_hash(user, token_auth_data)
+        if fail_hash:
+            if self._redirect_user_blocked(user, config.sso_access_group):
+                return False, failed
         try:
             verify_ok = self._tiqr_verify_response(user, token, verify_token,
                                                 token_auth_data,
@@ -1836,7 +1891,12 @@ class OTPmeAuthP1(OTPmeServer1):
             log_msg = _("Reauth: tiqr verify failed: {err}", log=True)[1]
             log_msg = log_msg.format(err=e)
             self.logger.warning(log_msg)
-            verify_ok = False
+            # Not refused: nothing to count.
+            verify_ok = None
+        if verify_ok is False and fail_hash:
+            self._count_redirect_fail(user,
+                                    config.sso_access_group,
+                                    fail_hash)
         if not verify_ok:
             emit_audit("Auth", "reauth_failed",
                             level='warning',
@@ -1844,7 +1904,7 @@ class OTPmeAuthP1(OTPmeServer1):
                             token=token.name,
                             reason='tiqr_verify_failed',
                             ip=client_ip)
-            return self.build_response(False, failed)
+            return False, failed
         sso_session = backend.get_object(object_type="session",
                                         uuid=reauth_session_uuid)
         if sso_session is None or sso_session.user_uuid != user.uuid:
@@ -1855,20 +1915,26 @@ class OTPmeAuthP1(OTPmeServer1):
                             session=reauth_session_uuid,
                             reason='session_user_mismatch',
                             ip=client_ip)
-            return self.build_response(False, failed)
+            return False, failed
+        # A step-up with the PIN of the token: two factors now, written
+        # with reauth_time.
+        if token_auth_data.get('pin') is not None:
+            for x in ("pin", "mfa"):
+                if x not in sso_session.extra_amr:
+                    sso_session.extra_amr.append(x)
         try:
             sso_session.update_reauth_time(wait_for_cluster_writes=True)
         except Exception as e:
             log_msg = _("Reauth: failed to persist reauth_time: {err}", log=True)[1]
             log_msg = log_msg.format(err=e)
             self.logger.warning(log_msg)
-            return self.build_response(False, failed)
+            return False, failed
         emit_audit("Auth", "reauth_success",
                         user=user.name,
                         token=token.name,
                         session=sso_session.session_id,
                         ip=client_ip)
-        return self.build_response(True, {'status':True})
+        return True, {'status':True}
 
     def tiqr_auth_status(self, client, client_ip, sso_challenge, command_args):
         """ The browser collecting its result.
@@ -1887,7 +1953,6 @@ class OTPmeAuthP1(OTPmeServer1):
         reauth = bool(command_args.get('reauth', False))
         reauth_session_uuid = command_args.get('session_uuid')
         pending = {'status':False, 'tiqr_status':'pending'}
-        expired = {'status':False, 'tiqr_status':'challenge-expired'}
         if not poll_id:
             return self.build_response(True, pending)
         try:
@@ -1895,6 +1960,32 @@ class OTPmeAuthP1(OTPmeServer1):
                                         _tiqr_result_state_id(poll_id))
         except KeyError:
             return self.build_response(True, pending)
+        collected = self._tiqr_collect(auth_result)
+        if not isinstance(collected, tuple):
+            return collected
+        user, token, verify_token, token_auth_data = collected
+        # The PIN comes after the phone: the answer is kept for it, and
+        # tiqr_auth_pin makes the login.
+        if token.pin_required():
+            return self._tiqr_hold_for_pin(poll_id, auth_result, user, token)
+        # One collection per answered challenge, success or not. A phone
+        # request replayed inside the window would otherwise be
+        # collectable a second time.
+        try:
+            status, response = self._tiqr_finish(user, token, verify_token,
+                                                token_auth_data, reauth,
+                                                reauth_session_uuid,
+                                                client, client_ip,
+                                                sso_challenge)
+        finally:
+            self._burn_tiqr_result(poll_id)
+        return self.build_response(status, response)
+
+    def _tiqr_collect(self, auth_result):
+        """ The user and token of an answered login, if it may still be
+        collected: (user, token, verify_token, token_auth_data), else the
+        response to give. """
+        expired = {'status':False, 'tiqr_status':'challenge-expired'}
         if auth_result['expiry'] and time.time() > auth_result['expiry']:
             return self.build_response(True, expired)
 
@@ -1931,34 +2022,101 @@ class OTPmeAuthP1(OTPmeServer1):
                         'session_key'   : auth_result['session_key'],
                         'response'      : auth_result['response'],
                     }
+        return user, token, verify_token, token_auth_data
 
-        # One collection per answered challenge, success or not. A phone
-        # request replayed inside the window would otherwise be
-        # collectable a second time.
-        try:
-            # Step-up: no login, no session, just a fresh reauth_time on
-            # the session the user already has.
-            if reauth:
-                return self._tiqr_reauth(user, token, verify_token,
+    def _tiqr_hold_for_pin(self, poll_id, auth_result, user, token):
+        """ Keep an answered login for the PIN of the token.
+
+        For TIQR_PIN_WINDOW seconds from the first time it is asked:
+        the challenge was answered in time, the PIN has its own window.
+        On every node, the PIN may reach another one than the poll. A
+        token that has no PIN while tiqr_require_pin wants one is told
+        so here; the login would fail anyway (TiqrToken.verify()). """
+        if not token.has_pin():
+            log_msg = _("tiqr: token has no PIN and tiqr_require_pin is set: {token}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path)
+            self.logger.warning(log_msg)
+            self._burn_tiqr_result(poll_id)
+            return self.build_response(False,
+                    {'message':'TIQR_PIN_NOT_SET', 'status':False})
+        if not auth_result.get('pin_pending'):
+            state_data = dict(auth_result)
+            state_data['pin_pending'] = True
+            state_data['expiry'] = time.time() + TIQR_PIN_WINDOW
+            add_cluster_state(multiprocessing.tiqr_auth_results,
+                            state_id=_tiqr_result_state_id(poll_id),
+                            state_data=state_data,
+                            expiry=TIQR_PIN_WINDOW + TIQR_RESULT_TTL_GRACE)
+        return self.build_response(True,
+                    {'status':False, 'tiqr_status':'pin-required'})
+
+    def _tiqr_finish(self, user, token, verify_token, token_auth_data,
+        reauth, reauth_session_uuid, client, client_ip, sso_challenge):
+        """ Turn an answered login into a session, or into the step-up of
+        the session there is. A 'pin' in <token_auth_data> goes along:
+        the AuthHandler checks and counts it (TiqrToken.verify()), or the
+        site of a token of another site does.
+
+        Returns (status, response). """
+        # Step-up: no login, no session, just a fresh reauth_time on the
+        # session the user already has.
+        if reauth:
+            return self._tiqr_reauth_check(user, token, verify_token,
                                         token_auth_data,
                                         reauth_session_uuid,
                                         client, client_ip)
-            if token.site == config.site:
-                auth_status, auth_response = self._tiqr_login(user, token,
-                                                            token_auth_data,
-                                                            client, client_ip,
-                                                            sso_challenge)
-            else:
-                auth_status, auth_response = self._tiqr_login_remote(user, token,
-                                                            token_auth_data,
-                                                            client, client_ip,
-                                                            sso_challenge)
-        finally:
-            self._burn_tiqr_result(poll_id)
+        if token.site == config.site:
+            auth_status, auth_response = self._tiqr_login(user, token,
+                                                        token_auth_data,
+                                                        client, client_ip,
+                                                        sso_challenge)
+        else:
+            auth_status, auth_response = self._tiqr_login_remote(user, token,
+                                                        token_auth_data,
+                                                        client, client_ip,
+                                                        sso_challenge)
         if not auth_status:
-            return self.build_response(False, auth_response)
+            return False, auth_response
         auth_response['tiqr_status'] = "ok"
-        return self.build_response(True, auth_response)
+        return True, auth_response
+
+    def tiqr_auth_pin(self, client, client_ip, sso_challenge, command_args):
+        """ The PIN of the token, after the phone answered.
+
+        The answer waits for it (_tiqr_hold_for_pin()). The login goes
+        the way of every other: user.authenticate(), where the AuthHandler
+        checks the PIN with the response (TiqrToken.verify()), counts a
+        wrong one as a failed login and blocks. A wrong PIN leaves the
+        answer for the next try, until its window or the block ends it.
+        """
+        poll_id = command_args.get('poll_id')
+        pin = command_args.get('pin')
+        reauth = bool(command_args.get('reauth', False))
+        reauth_session_uuid = command_args.get('session_uuid')
+        failed = {'message':'Login failed.', 'status':False}
+        if not poll_id or not pin:
+            return self.build_response(False, failed)
+        try:
+            auth_result = multiprocessing.tiqr_auth_results.get(
+                                        _tiqr_result_state_id(poll_id))
+        except KeyError:
+            return self.build_response(True,
+                    {'status':False, 'tiqr_status':'challenge-expired'})
+        if not auth_result.get('pin_pending'):
+            return self.build_response(False, failed)
+        collected = self._tiqr_collect(auth_result)
+        if not isinstance(collected, tuple):
+            return collected
+        user, token, verify_token, token_auth_data = collected
+        token_auth_data['pin'] = str(pin)
+        status, response = self._tiqr_finish(user, token, verify_token,
+                                            token_auth_data, reauth,
+                                            reauth_session_uuid,
+                                            client, client_ip, sso_challenge)
+        # Spent once it made the session; a wrong PIN may try again.
+        if status:
+            self._burn_tiqr_result(poll_id)
+        return self.build_response(status, response)
 
     def tiqr_auth_otp(self, client, client_ip, sso_challenge, command_args):
         """ The fallback where the user types the response.
@@ -2011,33 +2169,36 @@ class OTPmeAuthP1(OTPmeServer1):
                             'session_key'   : session_key,
                             'response'      : response,
                         }
+            # Typed instead of the phone's answer: the PIN comes after it.
             if not self._tiqr_verify_response(user, token, verify_token,
                                             token_auth_data,
-                                            client, client_ip):
+                                            client, client_ip,
+                                            answer_only=True):
                 continue
             # The phone may have got through after all, in which case a
             # result is waiting and the still running poll would make a
             # second session out of the same answer. Take it first.
             poll_id = tiqr_helpers.derive_poll_id(tiqr_secret, session_key)
             self._burn_tiqr_result(poll_id)
-            if reauth:
-                return self._tiqr_reauth(user, token, verify_token,
-                                        token_auth_data,
-                                        reauth_session_uuid,
-                                        client, client_ip)
-            if token.site == config.site:
-                status, auth_status = self._tiqr_login(user, token,
-                                                    token_auth_data,
-                                                    client, client_ip,
-                                                    sso_challenge)
-            else:
-                status, auth_status = self._tiqr_login_remote(user, token,
-                                                    token_auth_data,
-                                                    client, client_ip,
-                                                    sso_challenge)
-            if not status:
-                return self.build_response(False, auth_status)
-            return self.build_response(True, auth_status)
+            # Kept for the PIN like the phone's answer, under the poll id
+            # the portal holds (tiqr_auth_pin).
+            if token.pin_required():
+                auth_result = {
+                            'user_uuid'     : user.uuid,
+                            'token_uuid'    : token.uuid,
+                            'session_key'   : session_key,
+                            'response'      : response,
+                            'expiry'        : None,
+                            }
+                return self._tiqr_hold_for_pin(poll_id, auth_result,
+                                            user, token)
+            status, auth_status = self._tiqr_finish(user, token,
+                                                verify_token,
+                                                token_auth_data, reauth,
+                                                reauth_session_uuid,
+                                                client, client_ip,
+                                                sso_challenge)
+            return self.build_response(status, auth_status)
         return self.build_response(False, failed)
 
     def reauth_redirect(self, user, token, verify_token, smartcard_data,
@@ -2611,6 +2772,86 @@ class OTPmeAuthP1(OTPmeServer1):
             status = status_codes.ERR
         return self.build_response(status, message)
 
+    def _redirect_auth_counts_fails(self, user, access_group, client):
+        """ Do failed logins of a redirected login count?
+
+        The same rule as AuthHandler.count_fails: only where the user has
+        a token whose secret can be found by trying (Token.count_fails),
+        in this accessgroup or as default token. Otherwise anybody could
+        block a user who only has a security key or a phone, by sending
+        passwords no token of theirs would ever accept. """
+        try:
+            ag_tokens = user.get_tokens(access_group=access_group,
+                                        client=client,
+                                        return_type="instance")
+        except Exception as e:
+            log_msg = _("Failed to get tokens of user: {user}: {e}", log=True)[1]
+            log_msg = log_msg.format(user=user.name, e=e)
+            self.logger.warning(log_msg)
+            ag_tokens = []
+        for token in ag_tokens:
+            if token.count_fails:
+                return True
+            # A link counts when the token it points to does, see
+            # AuthHandler.link_counts_fails().
+            if token.pass_type == "link":
+                try:
+                    dst_token = token.dst_token
+                except Exception:
+                    dst_token = None
+                if dst_token and dst_token.count_fails:
+                    return True
+        if not user.default_token:
+            return False
+        default_token = backend.get_object(object_type="token",
+                                        uuid=user.default_token)
+        if not default_token:
+            return False
+        return bool(default_token.count_fails)
+
+    def _redirect_user_blocked(self, user, access_group):
+        """ Is <user> blocked in our <access_group>? For a login whose
+        token another site verifies (token_verify): that site neither
+        counts failed logins nor knows our blocks, see
+        _count_redirect_fail(). """
+        try:
+            user_blocked = user.is_blocked(access_group,
+                                        realm=config.realm,
+                                        site=config.site)
+        except Exception as e:
+            log_msg = _("Failed to check if user is blocked: {user}: {e}", log=True)[1]
+            log_msg = log_msg.format(user=user.name, e=e)
+            self.logger.critical(log_msg)
+            return False
+        if user_blocked:
+            log_msg = _("User '{user_name}' is blocked for accessgroup '{access_group}'", log=True)[1]
+            log_msg = log_msg.format(user_name=user.name, access_group=access_group)
+            self.logger.warning(log_msg)
+        return user_blocked
+
+    def _count_redirect_fail(self, user, access_group, fail_hash):
+        """ Count a failed login in our <access_group> whose token another
+        site refused. <fail_hash> as the AuthHandler counts it, so the
+        same wrong password or PIN counts once. Unblocked here as well,
+        with otpme-accessgroup unblock. """
+        try:
+            user.count_fail(fail_hash, access_group=access_group)
+        except Exception as e:
+            log_msg = _("Failed to count failed login: {user}: {e}", log=True)[1]
+            log_msg = log_msg.format(user=user.name, e=e)
+            self.logger.critical(log_msg)
+
+    def _tiqr_pin_fail_hash(self, user, token_auth_data):
+        """ The hash a wrong tiqr PIN is counted by: the one the
+        AuthHandler counts it by (tiqr_pin). None without a PIN, which
+        is not counted: the phone answered already. """
+        pin = token_auth_data.get('pin')
+        if pin is None:
+            return None
+        return stuff.get_one_iter_hash(user.name,
+                                    f"tiqr-pin:{pin}",
+                                    quiet=True)
+
     def do_redirect_auth(self, user, auth_type, sso_challenge=None,
         password=None, mschap_challenge=None, mschap_response=None,
         access_group=None, client=None, client_ip=None):
@@ -2655,9 +2896,11 @@ class OTPmeAuthP1(OTPmeServer1):
                         'jwt_challenge'     : redirect_challenge,
                         'jwt_access_group'  : access_group,
                     }
-        auth_ag = None
-        auth_client = None
+        _auth_client = None
+        auth_ag = access_group
         if client == config.sso_client_name:
+            if not auth_ag:
+                auth_ag = config.sso_access_group
             sso_ag = f"{config.site}/{config.sso_access_group}"
             verify_args['sso_login'] = True
             verify_args['sso_ag'] = sso_ag
@@ -2669,7 +2912,7 @@ class OTPmeAuthP1(OTPmeServer1):
             verify_args['_totp_allowed_here'] = _sso_allowed_here("sso_allow_totp")
         else:
             if client:
-                auth_client = backend.get_object(object_type="client",
+                _auth_client = backend.get_object(object_type="client",
                                                 realm=config.realm,
                                                 site=config.site,
                                                 name=client,
@@ -2683,10 +2926,10 @@ class OTPmeAuthP1(OTPmeServer1):
                                         site=config.site,
                                         return_type="instance")
                 if result:
-                    auth_client = result[0]
-                    client = auth_client.name
+                    _auth_client = result[0]
+                    client = _auth_client.name
 
-            if not auth_client:
+            if not _auth_client:
                 message, log_msg = _("Unable to determine client: {client}: {client_ip}", log=True)
                 log_msg = log_msg.format(client=client, client_ip=client_ip)
                 self.logger.critical(log_msg)
@@ -2694,26 +2937,46 @@ class OTPmeAuthP1(OTPmeServer1):
                 status = status_codes.ERR
                 return self.build_response(status, message)
 
-            if auth_client.access_group:
-                auth_ag = backend.get_object(object_type="accessgroup",
-                                            realm=config.realm,
-                                            site=config.site,
-                                            name=auth_client.access_group,
-                                            run_policies=True,
-                                            _no_func_cache=True)
             if not auth_ag:
-                message, log_msg = _("Unable to get accessgroup from client: {client}: {access_group}", log=True)
-                log_msg = log_msg.format(client=auth_client.name, access_group=auth_client.access_group)
-                self.logger.critical(log_msg)
-                message = message.format(client=client, client_ip=client_ip)
-                status = status_codes.ERR
-                return self.build_response(status, message)
-            # Set JWT accessgroup.
-            verify_args['jwt_access_group'] = f"{auth_ag.site}/{auth_ag.name}"
+                if _auth_client.access_group:
+                    auth_ag = _auth_client.access_group
+
             # Set dot1x auth.
-            if auth_client.dot1x_auth:
+            if _auth_client.dot1x_auth:
                 verify_args['dot1x_auth'] = True
-            access_group = auth_client.access_group
+
+        _auth_ag = None
+        if auth_ag:
+            _auth_ag = backend.get_object(object_type="accessgroup",
+                                        realm=config.realm,
+                                        site=config.site,
+                                        name=auth_ag,
+                                        run_policies=True,
+                                        _no_func_cache=True)
+        if not _auth_ag:
+            message, log_msg = _("Unable to get accessgroup from client: {client}: {access_group}", log=True)
+            log_msg = log_msg.format(client=client, access_group=auth_ag)
+            self.logger.critical(log_msg)
+            message = message.format(client=client, access_group=auth_ag)
+            status = status_codes.ERR
+            return self.build_response(status, message)
+
+        if client != config.sso_client_name:
+            # Set JWT accessgroup.
+            verify_args['jwt_access_group'] = f"{_auth_ag.site}/{_auth_ag.name}"
+
+        # The home site only checks the token (token_verify), it neither
+        # counts failed logins nor knows about our blocks. So both are
+        # done here, in our accessgroup, as the AuthHandler does for a
+        # login it verifies itself.
+        count_fails = self._redirect_auth_counts_fails(user,
+                                                    _auth_ag,
+                                                    _auth_client)
+        if count_fails:
+            if self._redirect_user_blocked(user, _auth_ag.name):
+                status = False
+                message = _("Auth failed.")
+                return self.build_response(status, message)
 
         # Send verify request.
         if auth_type == "mschap":
@@ -2736,6 +2999,18 @@ class OTPmeAuthP1(OTPmeServer1):
             authd_conn.close()
 
         if not status:
+            # Count failed login, as the AuthHandler does: each wrong
+            # password once, a MSCHAP request by its response.
+            fail_hash = None
+            if count_fails:
+                if auth_type == "mschap":
+                    fail_hash = mschap_response
+                elif password:
+                    fail_hash = stuff.get_one_iter_hash(user.name,
+                                                        password,
+                                                        quiet=True)
+            if fail_hash:
+                self._count_redirect_fail(user, _auth_ag.name, fail_hash)
             message, log_msg = _("Remote authentication failed: {user}: {e}", log=True)
             log_msg = log_msg.format(user=user.name, e=redirect_auth_response)
             message = message.format(user=user.name, e=redirect_auth_response)
@@ -2763,8 +3038,8 @@ class OTPmeAuthP1(OTPmeServer1):
                                     peer=self.peer,
                                     client=client,
                                     client_ip=client_ip,
-                                    auth_client=auth_client,
-                                    auth_group=auth_ag,
+                                    auth_client=_auth_client,
+                                    auth_group=_auth_ag,
                                     realm_login=False,
                                     realm_logout=False,
                                     jwt_reason=jwt_reason,
@@ -2938,6 +3213,7 @@ class OTPmeAuthP1(OTPmeServer1):
                             "tiqr_auth_response",
                             "tiqr_auth_status",
                             "tiqr_auth_otp",
+                            "tiqr_auth_pin",
                         ]
 
         # Check if we got a valid command.
@@ -3171,6 +3447,11 @@ class OTPmeAuthP1(OTPmeServer1):
             log_msg = _("Processing command tiqr_auth_otp.", log=True)[1]
             self.logger.info(log_msg)
             return self.tiqr_auth_otp(client, client_ip, sso_challenge, command_args)
+
+        if command == "tiqr_auth_pin":
+            log_msg = _("Processing command tiqr_auth_pin.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.tiqr_auth_pin(client, client_ip, sso_challenge, command_args)
 
         # Check for incomplete command.
         incomplete_command = False

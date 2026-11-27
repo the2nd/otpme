@@ -356,6 +356,11 @@ class Session(OTPmeLockObject):
         # step-up moment. None until first step-up; _resolve_auth_time
         # falls back to creation_time in that case.
         self.reauth_time = None
+        # amr values the login proved beyond what its token class says
+        # (Token.oidc_amr_values), e.g. "pin" and "mfa" for a tiqr login
+        # whose PIN the node checked. Passed on to the OIDC sessions made
+        # from this one, read for the amr of their ID tokens.
+        self.extra_amr = []
         # Be compatible with OTPmeLockObject.
         self.offline = False
         self.no_transaction = False
@@ -719,6 +724,7 @@ class Session(OTPmeLockObject):
         self.object_config['CLIENT_IP'] = self.client_ip
         self.object_config['AUTHORIZE_HOST'] = self.authorize_host
         self.object_config['AUTH_TOKEN'] = self.auth_token
+        self.object_config['EXTRA_AMR'] = ",".join(self.extra_amr or [])
         self.object_config['SESSION_TIMEOUT'] = self.timeout
         self.object_config['UNUSED_SESSION_TIMEOUT'] = self.unused_timeout
         self.object_config['SESSION_ID'] = self.session_id
@@ -790,6 +796,8 @@ class Session(OTPmeLockObject):
         self.client_ip = self.get_config_parameter('CLIENT_IP')
         self.authorize_host = self.get_config_parameter('AUTHORIZE_HOST')
         self.auth_token = self.get_config_parameter('AUTH_TOKEN')
+        extra_amr = self.get_config_parameter('EXTRA_AMR')
+        self.extra_amr = [x for x in (extra_amr or "").split(",") if x]
         self.timeout = self.get_config_parameter('SESSION_TIMEOUT')
         self.unused_timeout = self.get_config_parameter('UNUSED_SESSION_TIMEOUT')
         self.origin = self.get_config_parameter('ORIGIN')
@@ -1313,6 +1321,8 @@ class Session(OTPmeLockObject):
                                 redirect_uri=redirect_uri,
                                 code_challenge=code_challenge,
                                 code_challenge_method=code_challenge_method)
+        # What the login proved beyond its token (amr of the ID token).
+        oidc_session.extra_amr = list(self.extra_amr or [])
         authcode = secrets.token_urlsafe(32)
         oidc_session.set_authcode(authcode, expires_in=ttl)
         # Pass on timeouts.

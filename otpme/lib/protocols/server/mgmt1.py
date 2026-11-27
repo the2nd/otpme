@@ -3790,6 +3790,7 @@ class OTPmeMgmtP1(OTPmeServer1):
                     config.auth_user = self.org_auth_user
                     self.org_auth_token = None
                     self.org_auth_user = None
+                config.org_auth_token = None
             else:
                 try:
                     token_user = impersonate_token.split("/")[0]
@@ -3847,6 +3848,7 @@ class OTPmeMgmtP1(OTPmeServer1):
                 if not self.org_auth_token:
                     self.org_auth_token = config.auth_token
                     self.org_auth_user = config.auth_user
+                config.org_auth_token = self.org_auth_token
                 config.auth_token = impersonate_token
                 config.auth_user = backend.get_object(object_type="user",
                                                 uuid=config.auth_token.owner_uuid)
