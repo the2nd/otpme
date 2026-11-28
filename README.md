@@ -122,7 +122,7 @@ another role.
 
 OTPme can be a redundant file server. Clients mount a share with FUSE. You
 can say which users and tokens may use a share, and limit it to some
-clients and hosts.
+hosts.
 
 A share can be encrypted. The plain share keys stay on the client, the
 server stores only encrypted share keys. The share key can be opened with
@@ -140,7 +140,7 @@ groups and change them, so you do not have to hand out single ACLs again.
 ### Policies
 
 OTPme has several policy types, for example `logintimes` (logins only at
-some times), `password` (password quality), `authonaction` (log in again
+some times), `password` (password quality), `authonaction` (authenticate again
 before a sensitive action) and `autodisable` (accounts and tokens for a
 limited time). Policies can be set on the site, on units and on objects.
 
