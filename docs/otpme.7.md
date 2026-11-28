@@ -75,6 +75,15 @@ to log in (OpenID Connect). Such a client is created with
 **--enable-oidc**, see **otpme-client**(1). Here too, only tokens and
 roles in the access group of the client can log in.
 
+An application without OIDC can be on the SSO portal too, through the
+**SSO helper**. OTPme comes with one, **otpme/web/sso.php**. The portal
+hands it the name of the user and a one time password, and the helper
+fills in the login form of the application and sends it. So nearly any
+application with a login form can be connected. It only has to check the
+password with OTPme, for example with LDAP. The one time password is
+good for this application only, and for about a minute. See
+**helper_url** and **enable_sso** in **otpme-client**(1).
+
 # ARCHITECTURE OVERVIEW
 
 OTPme runs as a set of daemons. **otpme-controld** starts them, see
@@ -191,6 +200,11 @@ the bind DN selects the OTPme client, see DESCRIPTION.
 The SSO portal is an OpenID Connect provider. Web applications like
 Nextcloud use it to log in their users. See **--enable-oidc** in
 **otpme-client**(1).
+
+**SSO helper**  
+For a web application that has a login form but no OIDC. The SSO helper
+that comes with OTPme fills in that form with a one time password from
+the portal. This works for nearly any form based login, see DESCRIPTION.
 
 **tiqr**  
 Login with the tiqr app on a smartphone. Users add a tiqr token in the
@@ -3440,14 +3454,15 @@ Object types: site, unit, user, token
 ## OTP Push Tokens
 
 **otp_push_default_pass_len (int, default: 6)**  
-How many characters a password is that OTPme generates and pushes to the
-user.  
+How many characters the push password of a new OTP push token has. The
+user types it to have an OTP sent, see **otp_push** in
+**otpme-token**(1).  
 Object types: site, unit, user
 
 **default_otp_push_script (str)**  
-The script that delivers the password to the user, e.g. by SMS or by
-mail. It is set as a path relative to the scripts unit, and the default
-is the **push_script.sh** that OTPme ships.  
+The script that sends the OTP of an OTP push token to the user, e.g. by
+SMS or by mail. It is set as a path relative to the scripts unit, and
+the default is the **push_script.sh** that OTPme ships.  
 Object types: site, unit
 
 ## YubiKey HMAC Tokens

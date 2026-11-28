@@ -1,158 +1,254 @@
 # OTPme
 
-OTPme is a distributed, multi-site authentication and authorization system
-that combines identity management, PKI, single sign-on, RADIUS, LDAP, PAM
-and file shares under a single directory tree. The machines of the realm are
-run from the same tree: signed configuration jobs they fetch themselves, an
-inventory of what is on them, and a shell on a host that has no open port.
+OTPme is a clustered, distributed, multi-site authentication and
+authorization system. It combines identity management, PKI, single sign-on,
+RADIUS, LDAP, PAM, file shares and backup under a single directory tree.
 
-Its central design principle: every user carries **many independent tokens**
-instead of one shared password. A user might unlock their workstation with a
-YubiKey in PIV mode, mount an encrypted OTPme file share with the same card,
-get onto the wired network through 802.1X with it, connect to WLAN with a
-per-device password over RADIUS, and use a dedicated application-scoped
-token for CalDAV/CardDAV/IMAP from a smartphone — all managed under one
-identity. Lose a laptop, delete that laptop's token; no other device is
-affected and no password anywhere needs rotating.
+A user in OTPme does not have one password for everything. They have many
+tokens: a YubiKey for the workstation, a password for the WLAN of the
+laptop, another one for the mail on the phone. If a device is lost, you
+delete its token. All other devices keep working, and no password has to
+be changed.
 
 ## What OTPme offers
 
+### SSO portal
+
+OTPme comes with an SSO portal. Through it, users reach web applications
+such as Nextcloud or SOGo. The portal is an OIDC provider, so any
+application that speaks OIDC can be connected.
+
+An application without OIDC can be connected through the SSO helper
+(`otpme/web/sso.php`). Like the password manager of a browser, it fills in
+the login form of the application with the user name and a one-time
+password (OTP). The only thing the application needs is to check the
+password with OTPme, through LDAP or RADIUS. The OTP is good for this one
+application only. An attacker who took over the Nextcloud server cannot use
+it to log in anywhere else.
+
+To log in at the portal, users can use FIDO2 keys, passkeys, tiqr and TOTP.
+Users deploy and manage these tokens themselves in the settings of the
+portal. The portal can stand in a DMZ: it holds no token secrets.
+
+### Device tokens
+
+A user can make one or more tokens per device, a password or TOTP. With it
+a notebook or smartphone gets onto the VPN or the WLAN, or reaches the
+groupware (IMAP, SMTP, CalDAV, CardDAV). If a device is lost or stolen,
+disable or delete its tokens. All other devices keep working, without a
+new password.
+
 ### Tokens
 
-- **Token types** — passwords (Argon2/PBKDF2/HKDF), HOTP/TOTP, FIDO2/U2F,
-  WebAuthn passkeys, YubiKey HMAC challenge-response, YubiKey in PIV mode,
-  mOTP, SSH keys, `tiqr` (the browser shows a QR code, the phone answers it
-  over its own connection), `otp_push` (OTPme makes the OTP and sends it,
-  e.g. by mail or SMS), short-lived SSO temp-passwords, script-driven
-  tokens for custom auth backends, and *link tokens* that delegate to
-  another user's token.
-- **Deployment to hardware** — `otpme-token deploy` writes a token onto the
-  device it belongs on: a FIDO2 or U2F key, the HMAC or OATH applet of a
-  YubiKey, its GPG applet for an SSH key, or its PIV applet with a sign and
-  an encrypt key. A PIV deployment can keep an encrypted backup of the
-  private keys, locally or on the server, so a lost card can be replaced.
-- **Second factors and PINs** — a token can require a second token, and an
-  OTP token can require a PIN. In `mode2` the server holds only half of the
-  secret and the PIN is the other half, so the PIN is stored nowhere.
-- **Signed tokens** — a token can carry signatures, and a host can be told
-  to accept an SSH key only when its token is signed by somebody that host
-  trusts.
+OTPme knows passwords, HOTP, TOTP, FIDO2/U2F, passkeys, YubiKey HMAC,
+YubiKey GPG, YubiKey PIV, mOTP, SSH keys, tiqr, script tokens and link
+tokens (a token that points to the token of another user).
+`otpme-token deploy` writes a token onto its hardware. A YubiKey in PIV
+mode gets a sign and an encrypt key, and a backup of the keys can be kept,
+so a lost key can be replaced.
 
-### Who may log in where
+### Clients and access groups
 
-- **Access control by client + access group** — every service (RADIUS NAS,
-  LDAP consumer, SSO relying party, …) is an OTPme *client* bound to
-  an *access group*; only tokens or roles in that group can authenticate.
-  Access groups carry per-service session lifetime and parallel-session
-  caps, and can be nested into child access groups. The SSO access group
-  is an exception — its rights do not cascade to children, so each
-  service listed in the SSO portal can be permissioned individually.
-- **Roles, groups, units** — role-in-role composition, groups usable as
-  sync groups, and a unit tree that most things inherit along.
-- **Object-level ACLs** — orthogonal to access groups: fine-grained
-  view/modify/delete/enable/disable permissions on individual objects,
-  inheritable down the unit tree, assignable to a user/token or a role.
-- **Policies** — a pluggable rule engine: `password` (quality / dictionary
-  strength), `authonaction` (step-up reauth on sensitive actions),
-  `logintimes` (cron-style login windows), `autodisable`
-  (time-boxed accounts / tokens), `forcetoken` (restrict which token types
-  and methods a service accepts), `idrange` (sequential or random UID/GID
-  allocation), `tokenacls`, and `objecttemplates` /
-  `default{groups,roles,units,policies}` for zero-touch defaults on
-  freshly created objects.
+Every service (a RADIUS NAS, an LDAP application, an application on the
+SSO portal) is a client in OTPme, and every client belongs to an access
+group. Only the tokens and roles in that group can log in to it. An access
+group also sets how long a session lasts and how many may run at once.
+
+### RADIUS
+
+OTPme comes with a FreeRADIUS module. Any application that speaks RADIUS
+can be connected, MSCHAPv2 included. The most common use is WLAN with WPA
+Enterprise.
+
+802.1X port authentication works too. The OTPme PAM module brings up the
+network connection and sends the password, or an OTP made from a YubiKey
+in PIV mode, to the RADIUS server. The answer can carry a VLAN. Devices
+that cannot log in themselves, such as printers and IP phones, are let in
+by their MAC address.
+
+### PAM module
+
+OTPme comes with a PAM module written in Python (pam_python). With it any
+Linux host can log in its users with OTPme. It supports passwords, HOTP,
+TOTP, FIDO2, YubiKey HMAC, YubiKey GPG and YubiKey PIV.
+
+A YubiKey in PIV mode is recommended. It can do 802.1X, and it keeps the
+sign and encrypt keys of the user safe on the key. With them the user can
+use SOTP signing and encrypted file shares, and can sign configuration jobs
+(see below).
+
+The PAM module also starts the ssh-agent and adds the YubiKey to it, and it
+mounts the shares of the user. Offline login works too: the host keeps an
+encrypted cache of the login data and checks the login against it when no
+node can be reached.
+
+### LDAP server
+
+OTPme comes with an LDAP server (based on ldaptor). Any application that
+speaks LDAP can log in its users with OTPme. The users can also be an
+address book, for example for SOGo.
+
+The `dc` of the bind DN names the OTPme client, for example
+`uid=alice,ou=users,ou=munich,dc=nextcloud,dc=otpme,dc=org`. So the OTP is
+good for this one client only, as with the SSO helper.
+
+### Sites
+
+A realm can have any number of sites, for example one per location. The
+nodes of a site form a cluster, with load balancing (LDAP, RADIUS) and
+failover (a floating IP).
+
+You can manage all users on the master site, or run each site as its own
+administrative area. The secrets of a user stay on the user's site. If one
+site is taken over, the secrets of the other sites are not. But this also
+means: when the link between two sites is down, only the users of the own
+site can log in.
+
+If you do not want that, set up a site trust. Each site is still its own
+administrative area, but the secrets are synced to the trusted site, and
+that site checks the logins itself. Then a site that is taken over also
+gives away the secrets of the sites that trust it.
+
+### Roles
+
+OTPme has a flexible role system. Instead of adding tokens to an
+application (an access group) one by one, you make a role, add the role to
+the access group, and add the users and tokens to the role. When the users
+of the role need another access group, you add the role there, not every
+token. A role can go wherever a token can go, and a role can be added to
+another role.
+
+### File shares
+
+OTPme can be a redundant file server. Clients mount a share with FUSE. You
+can say which users and tokens may use a share, and limit it to some
+clients and hosts.
+
+A share can be encrypted. The plain share keys stay on the client, the
+server stores only encrypted share keys. The share key can be opened with
+a YubiKey in PIV mode, which is the safest way. CephFS is the recommended
+storage. NFS works too, but then the storage is not redundant.
+
+### ACLs and ACL groups
+
+Rights in OTPme are ACLs. Every action, for example adding a user, has an
+ACL of its own. ACLs can be set on the site, on units and on every object.
+To make this easier there are ACL groups, for example `USERMANAGER`. You
+give a user the group instead of the single ACLs. You can make your own ACL
+groups and change them, so you do not have to hand out single ACLs again.
+
+### Policies
+
+OTPme has several policy types, for example `logintimes` (logins only at
+some times), `password` (password quality), `authonaction` (log in again
+before a sensitive action) and `autodisable` (accounts and tokens for a
+limited time). Policies can be set on the site, on units and on objects.
+
+### Digital signatures
+
+OTPme uses digital signatures for more security. For example, a host can
+have a user or role as a "signer" that may sign SSH public keys for that
+host. An SSH key then only works there when it carries the signature of the
+signer.
+
+### SSH key management
+
+OTPme manages SSH public keys in one place, simply and safely. Hosts,
+users, tokens and roles are all OTPme objects, so you can assign SSH keys
+in a simple and flexible way. When you disable a user, a token or a role,
+its SSH keys go away from the hosts.
+
+### Configuration jobs and software bundles
+
+OTPme has a flexible and safe configuration and software management.
+Admins make signed jobs, for example to install new software. A host runs a
+job only if it is signed by a signer the host trusts.
+
+Software bundles make this easier. You assign a bundle to a host or a user,
+so you say once which software a user or host needs. After a fresh install,
+one command installs the software the user needs.
+
+### Inventory
+
+Every node and host sends updates about its installed software and its
+hardware. You can search this inventory, to make good decisions, for
+example for new configuration jobs. You quickly see which hosts still miss
+an update or need a reboot, or with one command the serial number of a
+machine.
+
+### Remote shell
+
+OTPme gives you a shell on hosts behind a firewall or a NAT gateway. The
+connection goes through the master node of the site and is encrypted end to
+end. Inside, it is SSH, so you need a valid SSH key. The request must be
+signed, so only a user who is a signer on the host can open such a
+connection.
+
+### Dynamic groups
+
+On a token, a role or a host you can say which groups of the host a user
+gets on login, for example `plugdev`. So you do not have to change the
+local groups of a host. This needs the user to log in through the OTPme PAM
+module.
+
+### Object changelog
+
+Every object keeps a changelog of its own. One command shows who changed
+what on it. When you run a command on an object, you can add a note to the
+changelog, for example a ticket number. So you can link a change to other
+systems.
+
+### Password manager
+
+OTPme comes with a password manager. The passwords are stored on the nodes
+and encrypted and decrypted on the client with a YubiKey in PIV mode. You
+can set rights on units and on single passwords. Some hosts can keep an
+offline cache of the passwords, so they can be read even when no node can
+be reached. A password can be assigned to an OTPme object, for example a
+host, so it is quick to find.
+
+### Trash
+
+OTPme has a trash. A deleted object goes there and can be restored from
+there.
+
+### Audit log
+
+OTPme keeps a detailed audit log. It can also be sent over the network
+(syslog and RELP) to a central log server. Log messages that cannot be
+sent, for example because the syslog server cannot be reached, are sent
+again later.
+
+### Backup tool
+
+`otpme-tool backup` writes all objects into files. From such a backup you
+can restore the whole directory tree or single objects.
+
+### Backup server
+
+OTPme comes with a deduplicating backup system. It backs up and restores
+whole hosts, nodes and shares. The backups are stored encrypted on the
+backup host. You can set flexible retention times. They are set on the
+backup server, not on the machine that is backed up. So an attacker who
+took over that machine cannot delete its old backups on the backup server.
+
+### Restore shares
+
+If a share uses the backup mode `tree` (the default), you can make a
+restore share for it. Through it the user reaches the old backups and
+copies their files back without help. The admin only makes the restore
+share and gives it to the user.
+
+### More
+
+- **PKI** — a realm CA, a CA per site, and certificates for nodes and
+  hosts. No external CA is needed.
 - **Resolvers** — import users and groups from an external source and keep
   them in step.
-- **Per-object config inheritance** — most parameters cascade
-  site → unit → node/host → user → token, with most-specific match wins.
-
-### How services ask
-
-- **PAM module** for system login, with `nsscache` integration for POSIX
-  user/group lookups.
-- **RADIUS** via FreeRADIUS (rlm_python module or `otpme-auth` as
-  ntlm_auth drop-in) — WLAN, VPN, anything RADIUS-capable, including
-  MSCHAP / MS-CHAPv2 (PEAP, EAP-MSCHAPv2) for Windows-flavoured
-  supplicants.
-- **802.1X port authentication** — the answer can carry a VLAN, assigned to
-  a token, a role or along the config cascade. Devices that cannot
-  authenticate themselves, such as printers and IP phones, are let in by
-  their MAC address (MAB) and get a VLAN of their own.
-- **LDAP frontend** (`ldapd`) — external services bind through a familiar
-  LDAP interface; the `dc=<client>` component selects which access group
-  the bind is scoped to.
-- **Web SSO portal with OIDC provider** — front-end can be deployed into a
-  DMZ (`ssohost` install) with no backend secrets on the box. OIDC scopes
-  are objects of their own and are assigned like anything else, so what a
-  relying party learns about a user is a permission and not a setting.
-  Users can register a token for themselves at their first login there.
-- **Offline authentication** — during an online login, hosts cache the
-  token and session data encrypted with an Argon2i-derived key from the
-  user's password / PIN / smartcard response. When the server is
-  unreachable, hosts authenticate against the local cache with OTP replay
-  protection; used OTPs and counters resync back to the server on
-  reconnect. Expiry is bounded by both login-age and inactivity.
-- **Client-side agent** (`otpme-agent`) — holds session state and, when
-  configured, keeps an unlocked YubiKey PIV handler so subsequent
-  sign / verify / encrypt / decrypt operations (e.g. mounting an
-  encrypted share) don't prompt for the PIV PIN again.
-
-### The realm itself
-
-- **Realms, sites, units** — a distributed topology with intra-site cluster
-  replication (`clusterd`) and cross-site synchronisation (`syncd`/`hostd`),
-  optional cross-site *trust cascades* for federated login.
-- **Built-in PKI** — realm CA, per-site CAs, and node/host certs for
-  daemon-to-daemon TLS; no external CA required.
-- **File shares** — FUSE-mounted OTPme shares served by `fsd`, with
-  optional transparent per-share encryption (share key wrapped per user).
-  Shares can be pinned to a *node pool* to control placement and locality.
-- **Encrypted backups** to a dedicated backup host, with e-mail reporting.
-  Snapshots can be listed, browsed and restored file by file.
-- **Restore shares** — a share can be a view of the backups of another
-  share. Mounting it mounts the snapshots from the backup host, with the
-  snapshot as the top directory, so a user walks back through the days and
-  copies their own file out without anybody restoring anything for them. An
-  encrypted share stays encrypted: the restore share is given a token of
-  the original share, and the share key of that token is what opens the
-  snapshots.
-- **Server-side scripts** (`scriptd`) — hooks executed during specific
-  events: `auth` scripts run inside the authentication flow, `share`
-  scripts fire when a share is created or mounted (e.g. to set up
-  directories or permissions), and `backup` scripts run as pre/post
-  hooks around backup jobs.
-
-### Running the machines of the realm
-
-- **Configuration jobs** (`otpme-deploy`) — install a package, add a
-  repository, restart a service, write a file, reboot. A job is signed with
-  the sign key of whoever makes it, and what it will do is shown before
-  they sign. The host then checks that signature against the signers it
-  holds for that kind of job and decides for itself: the realm cannot push
-  anything onto a host that did not agree to take it. Hosts fetch their
-  jobs, so nothing has to reach in from outside.
-- **Inventory** (`otpme-inventory`) — which system a host runs, which
-  packages are on it and what hardware it is made of. Searchable, so you
-  can see what is out there: the hosts that still have the old openssl, the
-  ones on a given release, the ones with a particular model. The hosts an
-  answer names are also the list a job can be made for.
-- **Remote shell** (`otpme-shell`) — a shell on a host that has no open SSH
-  port and that you cannot reach: behind NAT, in a customer network, with a
-  broken sshd. Both ends meet at a node and speak SSH to each other through
-  it, so whatever carries the session cannot read it. Which key gets you in
-  are the SSH keys the host allows for that user anyway.
-
-### Looking back
-
-- **Trash & restore** — a deleted object is not gone. It is moved to the
-  trash, where it can be listed, dumped to see what it was, restored, or
-  removed for good. A token that is replaced lands there too, so a
-  replacement that went wrong can be undone.
-- **Audit log** — a dedicated trail of who changed which object,
-  independent of the daemon logs. It can be sent to a log server, and a
-  configuration job is audited on both ends: on the node that made it and
-  on the host that ran it.
-- **Object changelog** — each object carries its own history of what was
-  changed on it and by whom.
+- **Server scripts** — scripts that run during a login, when a share is
+  made or mounted, and before or after a backup.
+- **Config inheritance** — most parameters go down from the site to units,
+  nodes, hosts, users and tokens; the most specific one wins.
 
 Full architecture, daemon layout and config-parameter reference are in the
 [otpme.7](https://otpme.readthedocs.io/en/latest/otpme.7/) manpage.

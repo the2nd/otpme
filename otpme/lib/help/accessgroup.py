@@ -626,7 +626,7 @@ cmd_help = {
 
      'unblock'    : {
                     '_cmd_usage_help' : _('Usage: otpme-accessgroup unblock {accessgroup} {user}'),
-                    'cmd'   :   '<|object|> <username>',
+                    'cmd'   :   '<|object|> <"username">',
                     '_help' :   {
                                     'cmd'                   : _('Remove the failed logins of a user in this accessgroup, also of a user of another site.'),
                                 },

@@ -259,7 +259,8 @@ on the node.
 
 The PAM module lets users of the realm log in on `host1`. At the first login
 it also creates their home directory, from `/etc/skel`. The options for this
-are `create_home` and `home_skel` in `otpme-auth`, see `pam_otpme(8)`.
+are `create_home` and `home_skel` on the `pam_otpme.py` line of the PAM file
+`/etc/pam.d/otpme-auth`, see `pam_otpme(8)`.
 
 Install `pam_python`, link the module and copy the OTPme PAM files.
 `/etc/otpme/deploy` comes from the installation, when `etc/otpme` is copied to

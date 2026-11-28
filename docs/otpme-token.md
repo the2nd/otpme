@@ -94,9 +94,13 @@ sets it in the SSO portal, an administrator with **pin**.
 **tiqr_require_pin** in **otpme**(7) makes it a must.
 
 **otp_push**  
-A one-time password OTPme makes and pushes to the user, e.g. by mail or
-SMS. The script that delivers it is **default_otp_push_script** in
-**otpme**(7).  
+A password that has an OTP sent to the user. The token has a password of
+its own, the push password, made when the token is added. A login with
+it always fails, and is not counted as a failed login. Instead another
+OTP token of the same user makes an OTP (**push_token**), and a script
+sends it to the user, e.g. by SMS. The user then logs in with that OTP,
+which the OTP token checks. The script is **default_otp_push_script** in
+**otpme**(7), or the one of **push_script** below.  
 Not finished: where the push is sent to is still a value on the token,
 not the phone number of the user.
 

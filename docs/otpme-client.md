@@ -901,7 +901,10 @@ login URL is needed for the tile.
 
 **An application with a helper**  
 This is the way in for an application that can take a form but not OIDC.
-It takes three tabs:
+So nearly any application with a login form can be on the portal. It
+only has to check the password with OTPme, for example with LDAP: the
+user name and the one time password arrive in its form like any other
+login. It takes three tabs:
 
 1.  The portal asks for a one time password for the access group of the
     application. It opens a new tab and posts the password there, with
