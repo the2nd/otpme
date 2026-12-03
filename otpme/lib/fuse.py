@@ -3642,6 +3642,21 @@ def get_share_realm(share_data):
         share_realm = config.realm
     return share_realm
 
+def setreadahead_command(mount_point):
+    """ The command that sets the readahead of a mounted share.
+
+    setreadahead needs root, so it runs through sudo, and the rule in
+    deploy/sudoers.d/otpme names it with its full path. Without a path
+    sudo looks for it in its secure_path only, which does not have
+    /opt/otpme/bin. BIN_DIR of otpme.conf says where it is, and it is
+    the path the admin writes into the sudoers rule.
+
+    BIN_DIR may end with a slash ("/opt/otpme/bin/" in otpme.conf.dist),
+    and the path has to be the one the rule names, not one with "//".
+    """
+    bin_path = os.path.normpath(os.path.join(config.bin_dir, "setreadahead"))
+    return ["sudo", "-n", bin_path, mount_point]
+
 def get_mount_point(username, share_realm, share_site, share_name):
     """ Where a share is mounted.
 
@@ -3744,7 +3759,7 @@ def mount_share_proc(share, share_site, mount, nodes, encrypted, sotp_signing, *
         logger.warning(log_msg)
         return False
     try:
-        subprocess.run(["sudo", "-n", "setreadahead", mount])
+        subprocess.run(setreadahead_command(mount))
     except Exception as e:
         log_msg = _("Failed to run setreadahead: {mount}: {error}", log=True)[1]
         log_msg = log_msg.format(mount=mount, error=e)

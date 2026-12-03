@@ -80,11 +80,20 @@
     // settings page, so the user proves themselves before typing rather
     // than after. A failed question opens the editor anyway: the save
     // is refused without the step-up and asks for it then.
-    async function stepUpMissing() {
+    // <attribute> for one that may need it even if the profile does not:
+    // the OTP of a push token goes there. true is all of them.
+    async function stepUpMissing(attribute) {
         try {
             const resp = await fetchJSON(getUrls().urlStepUpState);
             const body = await resp.json();
-            if (resp.ok) return !!(body.step_up_missing || {}).profile;
+            if (resp.ok) {
+                const missing = body.step_up_missing || {};
+                if (missing.profile) return true;
+                if (!attribute) return false;
+                const attributes = missing.profile_attributes || [];
+                return attributes === true
+                        || attributes.includes(attribute.toLowerCase());
+            }
         } catch (e) { /* see above */ }
         return false;
     }
@@ -391,7 +400,7 @@
     async function onEditAttribute(attribute) {
         clearMessages();
         const values = profile.attributes[attribute] || [];
-        if (await stepUpMissing()) {
+        if (await stepUpMissing(attribute)) {
             driveReauth({attribute: attribute, values: values});
             return;
         }

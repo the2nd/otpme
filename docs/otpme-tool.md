@@ -340,17 +340,23 @@ it went: how long ago that was, how far a running one is, or when it
 last failed. “Never synced” means no run started yet. Every user may run
 it. On a node the objects of its own site are not listed, see **sync**.
 
-**do_sync** \[**--realm** *realm*\] \[**--site** *site*\] \[**--resync**\] \[**--offline**\] \[**--sync-older-objects**\] \[**--ignore-changed-objects**\] \[**--remove-orphan-objects**\] *sync_type*  
+**do_sync** \[**--realm** *realm*\] \[**--site** *site*\] \[**--resync**\] \[**--offline**\] \[**--sync-older-objects**\] \[**--ignore-changed-objects**\] \[**--remove-orphan-objects**\] \[**--request-site-cert**\] *sync_type*  
 Do a sync here and now, without hostd: it connects to syncd itself and
 waits until the sync is done. It works when hostd does not run. If it
 cannot connect, it uses what an earlier sync left in the sync cache on
-disk. Only root may do this. The sync types: **objects**,
-**token_counters**, **used_otps**, **nsscache** and
-**ssh_authorized_keys**, which also writes the **authorized_keys**
-files.
+disk. That cache has no **sites**, so that type fails then. Only root
+may do this. The sync types: **objects**, **sites**, **token_counters**,
+**used_otps**, **nsscache** and **ssh_authorized_keys**, which also
+writes the **authorized_keys** files.
 
 **--realm *realm*, --site *site***  
-The site to sync with. The default is the site of this host.
+The site to sync with. The default is the site of this host.  
+**sites** gets the realm and the sites from this one site, and deletes
+none. A host, and a node that is not the master node, sync them from
+their own site only. The master node cannot do that, it needs
+**--site**: any site on the realm master site, else the realm master
+site. It does nothing while its site is in maintenance. On a node the
+OTPme daemons have to run.
 
 **--resync**  
 Compare every object, not only the ones that changed since the last
@@ -371,6 +377,9 @@ Also take objects that changed on the site while the sync ran.
 Also remove local objects of a type this host no longer syncs. A normal
 sync never names those objects, so nothing else takes them away. It runs
 only after a sync that finished and left no object behind.
+
+**--request-site-cert**  
+Take the site certs anew, see **sync**. For **sites** only.
 
 **force_sync *object_id***  
 Write an object again, whole. The search index, the ACLs and the LDIF

@@ -440,8 +440,34 @@ dave@host1:~$ ssh-add -l
 2048 SHA256:<fingerprint> KEY MAN pubkey (RSA)
 ```
 
-OTPme asks the admin to log in again before actions like adding a token. One
-login holds for 30 seconds while you keep working.
+OTPme asks the admin to log in again before actions like adding a token, with
+`You need to re-authenticate for this action.` and the PIN of the YubiKey.
+That comes from the policy `auth_on_action`, see *Log In Again Before an
+Action* in chapter 16. One login holds for 30 seconds while you keep working.
+
+Working through this guide, that means typing the PIN again and again. Let one
+login hold longer, or do not ask dave at all. Run it as root on `node1`, which
+is not asked:
+
+```console
+# Let one login hold for 1 hour while dave keeps working.
+root@node1:~# otpme-policy --type authonaction reauth_timeout auth_on_action 1h
+Change reauth timeout of policy 'auth_on_action' to '1h'?: y
+# Or do not ask the token of dave at all.
+root@node1:~# otpme-policy --type authonaction whitelist_token auth_on_action dave/login
+The token is then exempt from the reauth. Whitelist token 'dave/login' in policy 'auth_on_action'?: y
+```
+
+The examples in this guide still show the question where OTPme asks without
+these settings. The login again is there to protect an admin session that was
+left open. In production, keep it or set a short time, and take dave off the
+whitelist when you are done:
+
+```console
+# Ask the token of dave again.
+root@node1:~# otpme-policy --type authonaction unwhitelist_token auth_on_action dave/login
+Remove token 'dave/login' from whitelist of policy 'auth_on_action'?: y
+```
 
 Some commands need root on `host1`, for example a sync. Leave the admin
 session for them:
@@ -1185,12 +1211,13 @@ an ACL:
 | `+@group` | on the objects in the unit, or on the tokens of the user |
 | `++@group` | on the whole tree below the unit |
 
-Every site has base groups. Their names are in upper case. OTPme sets their
-entries, and you cannot change, rename or delete them:
+Every site has base groups. Their names are in upper case. Only an admin may
+change their entries, and nobody can rename or delete them (see *Changing a
+Base Group* below):
 
 | Group | What it grants |
 |-------|----------------|
-| `REALM_USERS` | what every user of the realm may see (`view_public`, `view:attribute`). The role `REALM_USER` has it on the site and the tree below; it is what LDAP clients and `otpme-shell` need. Access groups, clients and policies are not in it. |
+| `REALM_USERS` | what every user of the realm may see (`view_public`, `view:attribute` on the site, units and groups, and the public attributes of users). The role `REALM_USER` has it on the site and the tree below; it is what LDAP clients and `otpme-shell` need. Access groups, clients and policies are not in it. |
 | `USERMANAGER` | add, change and delete users in a unit, add tokens to them, and see the secret and PIN of a new token. No temporary passwords. |
 | `USERADMIN` | everything of `USERMANAGER`, and more: e.g. change, delete, rename and move tokens, rename and move users, unblock users, their keys, photos and policies, and temporary passwords. |
 | `GROUPMANAGER` | add and delete groups in a unit, and add and remove their members. |
@@ -1241,6 +1268,40 @@ role|otpme.org/munich/management-user role:munich/management-admin:@management-a
 
 Whoever has `add:entry` or `add:aclgroup` on a group can grant any ACL
 wherever the group is given. Give those ACLs with care.
+
+### Changing a Base Group
+
+An admin can change the entries and members of a base group. No ACL allows it
+to anybody else: what is in `REALM_USERS`, every user of the realm may do. For
+example, the users of the realm should not see the phone numbers of other
+users:
+
+```console
+# Take the phone number out of what every user of the realm may see.
+dave@host1:~$ otpme-aclgroup remove_entry REALM_USERS user:view:attribute:telephoneNumber
+Remove user:view:attribute:telephoneNumber from ACL group 'REALM_USERS'?: y
+# Show that the group remembers the removed entry.
+dave@host1:~$ otpme-aclgroup show REALM_USERS | grep REMOVED
+REMOVED_ENTRIES="user:view:attribute:telephoneNumber"
+REMOVED_ACLGROUPS=""
+```
+
+`otpme-site upgrade` adds the entries and members a new version of OTPme
+brings to the base groups, see *Updating OTPme* below. What an admin removed
+is not added again. Nor is a new entry that covers a removed one, or is covered
+by it; the upgrade says so, and you can add it with `add_entry` if you want
+it. What an admin added stays.
+
+To go back to what OTPme gives the group, reset it. Entries and members that
+were added are lost, and the removed ones are back:
+
+```console
+# Give REALM_USERS its default entries and members again.
+dave@host1:~$ otpme-aclgroup reset REALM_USERS
+Reset base ACL group 'REALM_USERS'? Entries and members that were added are lost: y
+```
+
+A base group still cannot be renamed, moved, disabled or deleted.
 
 ### Testing ACLs: Work as Another Token
 
@@ -2669,7 +2730,38 @@ call a helper of yours with `sudo`. See `otpme-share(1)`.
 A login through PAM mounts the shares of the user. They are below
 `/otpme/<user>/<realm>/<site>/<share>`. `otpme-user disable_auto_mount` turns
 this off for a user. The agent mounts the shares in the background, so a share
-can take a second or two to appear after the login:
+can take a second or two to appear after the login.
+
+After a mount, OTPme sets a larger readahead on the mountpoint, so large files
+are read faster. That needs root, so the mount runs
+`sudo -n <BIN_DIR>/setreadahead <mountpoint>` as the user. On every host where
+users mount shares, `BIN_DIR` in `/etc/otpme/otpme.conf` must be the directory
+of the OTPme commands, `/opt/otpme/bin/` for the install of the README, and
+the sudo rule that comes with OTPme must be installed. Without it the mount
+still works, only slower on large reads:
+
+```console
+# Check that BIN_DIR is the directory of the OTPme commands.
+root@host1:~# grep BIN_DIR /etc/otpme/otpme.conf
+BIN_DIR="/opt/otpme/bin/"
+# Install sudo, if it is not there yet.
+root@host1:~# apt-get install sudo
+# Install the sudo rule that lets every user run setreadahead.
+root@host1:~# cp /etc/otpme/deploy/sudoers.d/otpme /etc/sudoers.d/otpme
+root@host1:~# chmod 440 /etc/sudoers.d/otpme
+# Check the rule.
+root@host1:~# visudo -c
+/etc/sudoers: parsed OK
+...
+/etc/sudoers.d/otpme: parsed OK
+```
+
+The rule names `/opt/otpme/bin/setreadahead`. If `BIN_DIR` is another
+directory, change the path in `/etc/sudoers.d/otpme` as well, see
+`otpme-mount(1)`. `/etc/otpme/deploy` comes from the installation, when
+`etc/otpme` is copied to `/etc` (see README).
+
+Mount the shares of joe:
 
 ```console
 # Leave the session of dave.
@@ -4363,13 +4455,15 @@ Adding role to accessgroup 'nextcloud'.
 
 ### A Service Account
 
-Services like Nextcloud and SOGo read many objects, and an ACL check for each
-of them is slow. So give each service its own account and set
-`ldap_verify_acls` to `False` on its token. The value is read from the token
-that searches, then its user, unit and site. Do not set it on the site or on
-normal users. A token with this setting can read every attribute of every
-object it can find, so keep its password safe. Only an admin can change this
-parameter.
+Services like Nextcloud and SOGo read many objects. So give each service its
+own account and set `ldap_verify_acls` to `False` on its token. Then OTPme
+checks no ACLs for it, and it finds every object. It gets the attributes in
+`ldif_whitelist_attributes` and no others, so set a whitelist on the token as
+well, with everything the service needs. A search filter cannot test other
+attributes either. `ldap_verify_acls` is read from the token that searches,
+then its user, unit and site. Do not set it on the site or on normal users.
+`ldif_whitelist_attributes` is read from the token only, and without a value
+there from the site. Only an admin can change these parameters.
 
 ```console
 # Add a service account. Nextcloud uses it to read users and groups.
@@ -4400,8 +4494,10 @@ Re-type password:
 dave@host1:~$ otpme-role add_token nextcloud-users nextcloud-svc/login
 Add token 'nextcloud-svc/login' to role 'nextcloud-users'?: y
 Adding token nextcloud-svc/login to role nextcloud-users.
-# Skip the ACL check for this token, so LDAP searches are fast.
+# Skip the ACL check for this token.
 dave@host1:~$ otpme-token config nextcloud-svc/login ldap_verify_acls False
+# Say what Nextcloud may read: users with their photo, and groups with their members.
+dave@host1:~$ otpme-token config nextcloud-svc/login ldif_whitelist_attributes "dn,objectClass,uid,cn,displayName,entryUUID,mail,givenName,sn,jpegPhoto,ou,uidNumber,gidNumber,memberUid"
 ```
 
 The new password token keeps the ACLs of the old token, but not the two that
@@ -4419,7 +4515,8 @@ binds alice as:
 uid=alice,ou=users,ou=management,ou=munich,dc=nextcloud,dc=otpme,dc=org
 ```
 
-An anonymous bind is accepted, but every search needs a bind:
+An anonymous bind is accepted, but every search and every compare needs a
+login:
 
 ```console
 # Install the LDAP tools on host1.
@@ -4474,15 +4571,20 @@ changed since 25 November 2026.
 ### What a Token May Read
 
 Without an ACL a token only gets the attributes in the site parameter
-`ldif_whitelist_attributes` (by default `dn`, `objectClass`, `uid`, `cn`,
-`displayName`, `entryUUID`, `l`, `mail` and `mailLocalAddress`). Every other
-attribute needs the ACL `view:attribute:<attr>` on the object. The role
-`REALM_USER` has the ACL group `REALM_USERS`, which shows the attributes of
-users, groups and units (see *ACL Groups*). The service account gets all
-attributes:
+`ldif_whitelist_attributes`. By default these are the ones a client needs to
+find an object, e.g. the name and the mail address. Every other attribute
+needs the ACL `view:attribute:<attr>` on the object. The role `REALM_USER` has
+the ACL group `REALM_USERS`. It shows the attributes of groups and units, and
+the public ones of users, e.g. the phone number at work and the unix account
+(see *ACL Groups*). Private ones, e.g. `mobile` and `jpegPhoto`, are not in it.
+A user sees their own.
+
+An admin gets all attributes. Nobody gets `userPassword` and `userPKCS12`.
+`otpme-user show_ldif` shows what LDAP shows you. The service account gets
+what is in the whitelist of its token:
 
 ```console
-# Search all users as the service account. It gets all their attributes.
+# Search all users as the service account.
 dave@host1:~$ LDAPTLS_CACERT=/etc/otpme/ssl/ca.pem ldapsearch -H ldaps://mgmt.munich.otpme.org -D "uid=nextcloud-svc,ou=users,ou=munich,dc=nextcloud,dc=otpme,dc=org" -W -b "dc=nextcloud,dc=otpme,dc=org" "(uid=*)"
 Enter LDAP Password:
 ...
@@ -4494,9 +4596,15 @@ result: 0 Success
 # numEntries: 10
 ```
 
-The users of this guide have no more attributes than alice above. A user with
-e.g. `mail` or a photo shows the difference: alice only gets what
-`REALM_USERS` and the whitelist allow, the service account gets everything.
+A user with a photo (`jpegPhoto`) shows the difference: alice does not get the
+photo of others, and the service account does. The whitelist of a token
+replaces the one of the site, so set all of it, see `otpme(7)`. To show an
+attribute to all users, add it to the ACL group instead:
+
+```console
+# Show the mobile number of each user to all others.
+root@node1:~# otpme-aclgroup add_entry REALM_USERS user:view:attribute:mobile
+```
 
 Big attributes can be held back until a search asks for them by name. SOGo
 asks for all attributes in every address book search, and would otherwise get
@@ -4604,7 +4712,7 @@ of the portal, the version, when and the language.
 
 Because the token is the SSO token, `add_token` offers to add the tokens
 the portal manages for alice as well: security keys, passkeys,
-authenticator apps and tiqr phones. This is the same for every role and
+authenticator apps, tiqr phones and push tokens. This is the same for every role and
 access group, and for `remove_token`. Answer yes, so all portal tokens of
 alice get the same access. `--skip-portal-token` adds or removes the SSO
 token alone. A token alice adds in the portal later gets the roles and
@@ -4612,8 +4720,8 @@ access groups of the SSO token by itself.
 
 Without a type at `enable_sso_deploy` the user chooses one. Which types
 are offered is decided by `sso_allow_fido2_deploy`, `sso_allow_totp_deploy`
-(both on by default), `sso_allow_password_deploy` and
-`sso_allow_tiqr_deploy` (both off by default).
+(both on by default), `sso_allow_password_deploy`,
+`sso_allow_tiqr_deploy` and `sso_allow_otp_push_deploy` (all off by default).
 
 #### The User Gets the SSO Token by the Account Recovery
 
@@ -4738,7 +4846,9 @@ The portal can ask users to accept its terms of use before an SSO token is
 set up for them. It then shows the terms with a box to tick, before the
 user chooses a token type: at the deploy of the first login, at a
 re-deploy from the settings page, and at an account recovery that creates
-the SSO token. A recovery that replaces an SSO token does not ask.
+the SSO token. A recovery that only replaces the SSO token of a user who has
+one does not show the terms: that user accepted them when the token was first
+set up.
 `sso_confirm_terms`, which you set above for the site, can also be set on a
 unit or a single user.
 
@@ -5365,8 +5475,8 @@ More config parameters of the role:
 ### Tokens Users Manage Themselves
 
 On the settings page of the portal users can manage their own login
-tokens of four types: FIDO2 security keys, passkeys, authenticator apps
-(TOTP) and tiqr phones. A token a user adds there gets the roles and
+tokens of five types: FIDO2 security keys, passkeys, authenticator apps
+(TOTP), tiqr phones and push tokens. A token a user adds there gets the roles and
 access groups of their SSO token, so it reaches the same applications.
 
 Each type has three config parameters, on the site, a unit or a user:
@@ -5377,6 +5487,7 @@ Each type has three config parameters, on the site, a unit or a user:
 | Passkey | `sso_allow_passkeys` | `sso_allow_passkey_mgmt` | `sso_max_passkey_token` |
 | Authenticator app | `sso_allow_totp` | `sso_allow_totp_mgmt` | `sso_max_totp_token` |
 | tiqr phone | `sso_allow_tiqr` | `sso_allow_tiqr_mgmt` | `sso_max_tiqr_token` |
+| Push token | `sso_allow_otp_push` | `sso_allow_otp_push_mgmt` | `sso_max_otp_push_token` |
 
 - *May be used at all* covers signing in with the type and its card on the
   settings page. It is on by default; only an explicit `False` switches the
@@ -5525,7 +5636,7 @@ The login page shows the buttons *Security Key* and *Sign in with tiqr*.
 If you do not use one of them, hide it with the site parameter
 `sso_show_fido2_button` or `sso_show_tiqr_button`.
 
-For users of other sites the TOTP, passkey and tiqr cards need trust
+For users of other sites the TOTP, passkey, tiqr and push cards need trust
 entries, see *Users of Other Sites* below.
 
 When a user deletes a token on the settings page, it goes to the trash.
@@ -5539,9 +5650,154 @@ site, a unit or a user. All are on by default:
 | `add_passkey_to_trash` | passkeys |
 | `add_totp_token_to_trash` | authenticator apps |
 | `add_tiqr_token_to_trash` | tiqr phones |
+| `add_otp_push_token_to_trash` | push tokens |
 | `add_device_token_to_trash` | device tokens |
 
 With `False` a token of that type is deleted right away, without the trash.
+
+### Push Tokens: One-Time Passwords by Mail or SMS
+
+A push token (`otp_push`) needs no app and no key. It has a password of its
+own, the *push password*, and OTPme sends the user a one-time password (OTP).
+The user logs in twice:
+
+1. The first login is with the push password. It fails and has the OTP sent.
+   It is not counted as a failed login.
+2. The second login is with the push password and the OTP right behind it, as
+   one word: `secret` and `123456` are `secret123456`.
+
+Both are normal logins, so this works with every program that asks for a
+password, also with a VPN client or a graphical login. It does not work with
+MSCHAP and 802.1X. The SSO portal asks for the OTP on a page of its own.
+
+The OTP is good for five minutes, for one login, and for the access group the
+user logged in to. A token sends at most five OTPs within an hour
+(`otp_push_max_per_hour`).
+
+#### Set Up the Mail
+
+A script on the nodes sends the OTP. The one OTPme ships sends it by mail, over
+the SMTP relay of the site (`smtp_relay_server`, see the account recovery
+above). It needs `curl` on every node:
+
+```console
+# Set the sender of the mail. Without it no mail is sent.
+root@node1:~# otpme-site config munich push_token_mail_from noreply@example.org
+# The script that sends the mail needs curl, on every node.
+root@node1:~# apt install curl
+```
+
+#### Log In With a Push Token
+
+```console
+# Set the mail address of joe.
+dave@host1:~$ otpme-user add_attribute joe mail=joe@example.org
+Add attribute 'mail' to user 'joe'?: y
+# Add the push token.
+dave@host1:~$ otpme-token --type otp_push add joe/push
+Adding token: push
+Push password: <password>
+# Test it: enter the push password, and joe gets a mail. No login takes this OTP.
+dave@host1:~$ otpme-token test joe/push
+Password: 
+Calling push script to send OTP to user...
+Token verified successful.
+# Allow logins to the realm with this token.
+dave@host1:~$ otpme-role add_token REALM_USER joe/push
+Add token 'joe/push' to role 'REALM_USER'?: y
+Adding token joe/push to role REALM_USER.
+# Allow logins on host1 with this token.
+dave@host1:~$ otpme-host add_token host1 joe/push
+Add token 'joe/push' to host 'host1'?: y
+Adding token joe/push to host host1.
+# Leave the session of dave.
+dave@host1:~$ exit
+# Bring the changes to host1.
+root@host1:~# otpme-tool sync
+Command queued: sync_objects
+Command queued: sync_token_data
+Command queued: sync_ssh_authorized_keys
+# Log in as joe with the push password. This fails, and joe gets a mail. Then press Ctrl+C.
+root@host1:~# login joe
+Login incorrect
+# Log in again with the push password and the OTP behind it, as one word.
+root@host1:~# login joe
+# Leave the session of joe.
+joe@host1:~$ exit
+# Log in as the admin again.
+root@host1:~# login dave
+```
+
+#### Where the OTP Goes
+
+Each token has a *target*. Without one the OTP goes to the attribute `mail` of
+the user:
+
+| Type | Target | The OTP goes to |
+|------|--------|-----------------|
+| `mail` | `mail` | the mail address of the user |
+| `mail` | `recovery_mail` | the recovery mail address of the user |
+| `sms` | `mobile` | the mobile number of the user |
+| both | `custom` | an address or number kept in the token |
+
+```console
+# Send it to another address.
+dave@host1:~$ otpme-token --type otp_push push_target joe/push mail custom joe@example.com
+Change push target of token 'joe/push'?: y
+# Send it to the mail address of joe again.
+dave@host1:~$ otpme-token --type otp_push push_target joe/push mail mail
+Change push target of token 'joe/push'?: y
+```
+
+The OTP must go where the user can read it without this login. Set
+`push_token_mail_attribute` or `push_token_phone_attribute` to send all OTPs to
+one attribute of the user, for example `otpmeRecoveryMail`. Then there is no
+target to choose, and an address in a token does not count.
+
+For SMS, add `sms` to `push_token_types` and write a script that hands the OTP
+to your SMS gateway. Set it with `default_otp_push_script`. What the script
+gets is in `otpme-token(1)`, the access data of the gateway
+(`push_token_api_*`) in `otpme(7)`.
+
+#### Push Tokens in the Portal
+
+Signing in to the portal with a push token is allowed by default
+(`sso_allow_otp_push`). Everything else has to be switched on:
+
+```console
+# Let users choose a push token for their SSO token.
+root@node1:~# otpme-site config munich sso_allow_otp_push_deploy True
+# Offer it in the account recovery too.
+root@node1:~# otpme-site config munich allow_sso_token_recovery fido2,totp,tiqr,otp_push
+Warning, parameter already set. Override?: y
+# Let users manage their own push tokens.
+root@node1:~# otpme-site config munich sso_allow_otp_push_mgmt True
+# Let users enter an address of their own.
+root@node1:~# otpme-site config munich push_token_custom_address True
+# Set the mail address of alice.
+dave@host1:~$ otpme-user add_attribute alice mail=alice@example.org
+Add attribute 'mail' to user 'alice'?: y
+# In the portal, sign in as alice and add a push token in the settings.
+# Show the tokens of alice. The new one is there.
+dave@host1:~$ otpme-token show "alice/*"
+# Sign in to the portal with the new token: first its push password, then the portal asks for the OTP.
+```
+
+The user gives the token a name, chooses where the OTP goes and sets the push
+password, which the password policy has to accept. Then the portal sends an OTP
+there, and the token is only set up when the user enters it. The deploy page
+and the account recovery work the same way. A new address is confirmed like
+this too, and OTPme sends a notice to the old mail address.
+
+The portal only offers addresses the user has. An address of their own is off
+by default (`push_token_custom_address`). For phone numbers the allowed
+prefixes have to be set as well, for example `push_token_phone_prefixes +49`:
+somebody could enter a number that costs a lot.
+
+> **Note:** With `otp_push` in `allow_sso_token_recovery` and an OTP that goes
+> to the recovery mail, the recovery link and the OTP are in the same mailbox.
+> Whoever can read it can take over the account, as with every other token
+> type.
 
 ### What Users May Do in the Portal
 
@@ -5569,6 +5825,78 @@ login and in the recovery, is decided by the `sso_allow_*_deploy`
 parameters, see above. `sso_allow_totp_deploy False` leaves authenticator apps
 for the SSO token to the administrator.
 
+### Admin Access and Temporary Passwords
+
+Sometimes the IT support has to work as a user for a while, for example to
+set up a notebook. For that a token can get a temporary password: a second
+password that works next to its own one for a while (one hour by default),
+and is gone afterwards. The user does not have to tell anybody their own
+password.
+
+The admin access lets the user decide whether the support may do that. Name
+the role of the support in `admin_access_role`:
+
+```console
+# Add a role for the IT support, and put the token of joe into it.
+dave@host1:~$ otpme-role add it-support
+Adding role: it-support
+dave@host1:~$ otpme-role add_token it-support joe/login
+Add token 'joe/login' to role 'it-support'?: y
+Adding token joe/login to role it-support.
+# Let this role set temporary passwords for the users who allow it.
+root@node1:~# otpme-site config munich admin_access_role it-support
+```
+
+Now the settings page of the portal shows the card *Admin Access* to the
+users of the site. When alice switches on *Allow admin access*, the portal
+sets `allow_temp_passwords` on alice and gives the role `it-support` the ACL
+`set_temp_password` on the tokens alice signs in with: the default token and
+the SSO token. While it is on, the portal shows *Admin access enabled* at the
+top. When alice switches it off, the ACL is taken away again, and a
+temporary password that is still active is removed.
+
+The admin can do the same on the command line:
+
+```console
+# Switch on the admin access for alice, as the toggle in the portal does.
+dave@host1:~$ otpme-user enable_admin_access alice
+The admin access role may then set temporary passwords for the user. Enable admin access for user 'alice'?: y
+```
+
+joe of the IT support then sets the temporary password. `--generate` makes
+one up, `--duration` says how long it works:
+
+```console
+# Leave the session of dave.
+dave@host1:~$ exit
+# Log in as joe.
+root@host1:~# login joe
+# Give the token of alice a temporary password for 8 hours.
+joe@host1:~$ otpme-token temp_password --generate --duration 8h alice/login
+Set temporary password of token 'alice/login'?: y
+New password: <password>
+Token temp password set: alice/login (Duration: 8h, Auth token: joe/login)
+# joe can now log in as alice with this password, e.g. on the new notebook.
+# Take the temporary password away when the work is done.
+joe@host1:~$ otpme-token temp_password --remove alice/login
+Remove temporary password of token 'alice/login'?: y
+# Leave the session of joe.
+joe@host1:~$ exit
+# Log in as the admin again.
+root@host1:~# login dave
+# Switch the admin access for alice off again.
+dave@host1:~$ otpme-user disable_admin_access alice
+This also removes any active temporary password. Disable admin access for user 'alice'?: y
+```
+
+Without the admin access, an admin can allow temporary passwords by hand:
+`allow_temp_passwords` on the site, a unit, a user or a token, and the ACL
+`set_temp_password` for whoever sets them. The base ACL group `USERADMIN`
+has it, `USERMANAGER` does not. A user of another site gets the admin access
+at the portal of this site only when their home site lists this site in
+`admin_access_trusts`, see *Users of Other Sites*. See `otpme-user(1)` and
+`otpme-token(1)`.
+
 ### Asking for a New Authentication
 
 Before a user adds a new way to sign in, the portal asks them to
@@ -5583,6 +5911,7 @@ user. All of them are on by default:
 | `deploy_passkey_reauth` | adds a passkey |
 | `deploy_tiqr_token_reauth` | adds a tiqr phone |
 | `deploy_totp_token_reauth` | adds an authenticator app |
+| `deploy_otp_push_token_reauth` | adds a push token, or changes its address or password |
 | `deploy_device_token_reauth` | adds a device token |
 | `sso_profile_edit_reauth` | changes an attribute or the photo on the profile page |
 
@@ -5615,6 +5944,7 @@ own site need no entry.
 | `sso_allow_passkeys_trusts` | both sites | passkeys of users of other sites |
 | `sso_allow_totp_trusts` | both sites | authenticator apps of users of other sites |
 | `sso_allow_tiqr_trusts` | both sites | tiqr phones of users of other sites |
+| `sso_allow_otp_push_trusts` | both sites | setting up and managing push tokens of users of other sites |
 | `admin_access_trusts` | home site | the admin access (temporary password) at the portal of another site |
 
 The first two are set on the portal site and have two kinds of entries:
@@ -5647,7 +5977,7 @@ For `sso_token_deploy_trusts` a suspended site means: the recovery still
 creates the new SSO token, but it gets into no role or access group of
 `munich`, so the user cannot sign in with it. The portal logs a warning.
 
-The passkey, TOTP and tiqr lists have to be set on both sites, because each
+The passkey, TOTP, tiqr and push lists have to be set on both sites, because each
 side protects something of its own. The portal site protects its backend
 and access groups: a token added there gives the user a new way in. The
 home site protects the secrets of its users: they are shown by the portal
@@ -5760,6 +6090,23 @@ says how many entries that are and asks first, for an admin:
 ```
 This removes all <count> entries of the trash, those of every user, for good. Nothing can be restored afterwards. Empty the trash?: 
 ```
+
+A user who is no admin sees and handles only the entries of what their own
+token deleted. `empty` and `del` then remove only those. That is allowed by
+default. To keep normal users from removing their entries for good, switch off
+`allow_non_admin_trash_empty`. It covers `empty` and `del`; restoring still
+works. It is read from the token, then its user, its unit and its site, so it
+can also be switched off for one unit or one user only:
+
+```console
+# Do not let users who are no admin empty the trash.
+root@node1:~# otpme-site config munich allow_non_admin_trash_empty False
+# Let the users of the unit management/users empty their own entries all the same.
+dave@host1:~$ otpme-unit config management/users allow_non_admin_trash_empty True
+```
+
+A user who may not then gets `You need to be admin to run this command.` for
+`empty` and for `del`.
 
 ## 31. Backup and Restore
 
@@ -7137,3 +7484,119 @@ Both commands print nothing else. `otpme-unit show_config users` then shows
 `{'user_sw_bundles': ['munich/base']}`, the bundle with its site.
 
 See `otpme-swbundle(1)` for all commands.
+
+## 38. Updating OTPme
+
+The goal of this chapter: node1 and node2 run a new version of OTPme, and the
+site is brought up to it.
+
+A new version may store objects in another way, or bring config parameters,
+ACLs of the base groups and changes that have to happen once to the site.
+While the nodes run different versions, nothing may be changed. So update one
+node after the other in maintenance, and bring the site up to the new version
+with `otpme-site upgrade` when all of them run it.
+
+First make sure that every node of the site is online and has what the master
+has. `otpme-site upgrade` does not start while a node is offline:
+
+```console
+# Show that every node is online. A green node has what the master has.
+root@node1:~# otpme-cluster status
+Reading cluster data from node: node1
+Reading cluster data from node: node2
+Cluster status: Online
+node1 (Quorum: 2) (Master: node1) (Objects: <checksum>) (Data: <checksum>) (Sessions: <checksum>)
+node2 (Quorum: 2) (Master: node1) (Objects: <checksum>) (Data: <checksum>) (Sessions: <checksum>)
+```
+
+A disabled node does not count. Update it before you enable it again, see
+`otpme-node(1)`.
+
+Switch maintenance on. Then no object of the site is added, changed or
+deleted while the nodes run different versions. Logins go on, and the SSO
+portal shows a notice:
+
+```console
+# Switch maintenance on for the whole update.
+root@node1:~# otpme-site maintenance munich on
+Switch maintenance of site 'munich' on?: y
+```
+
+Update one node after the other, and never the master. Start with node1:
+hand the master role to node2 first, so the logins go on while the daemons
+of node1 restart. Install the same variant as before, see README:
+
+```console
+# Make node2 the master. Run it on the node that should get the role.
+root@node2:~# otpme-cluster master_failover --wait
+...
+Master failover request successful.
+# Update OTPme on node1 in its venv.
+root@node1:~# /opt/otpme/bin/pip3 install --upgrade 'otpme[node]'
+# Restart the daemons of node1, so they run the new code.
+root@node1:~# otpme-controld restart
+# Wait until node1 is online again.
+root@node1:~# otpme-cluster status
+...
+node1 (Quorum: 2) (Master: node2) ...
+node2 (Quorum: 2) (Master: node2) ...
+```
+
+`pip3 install --upgrade` can also bring back the release of
+`radius-eap-mschapv2-client` from PyPI. If you use the fork, install it again,
+see README.
+
+Then give the master role back to node1, which runs the new version now, and
+update node2. With more nodes, update each of them the same way, one after
+the other, and only when the one before is online again:
+
+```console
+# Make node1 the master again.
+root@node1:~# otpme-cluster master_failover --wait
+...
+Master failover request successful.
+# Update OTPme on node2.
+root@node2:~# /opt/otpme/bin/pip3 install --upgrade 'otpme[node]'
+# Restart the daemons of node2.
+root@node2:~# otpme-controld restart
+# Wait until node2 is online again.
+root@node1:~# otpme-cluster status
+...
+node1 (Quorum: 2) (Master: node1) ...
+node2 (Quorum: 2) (Master: node1) ...
+```
+
+When every node runs the new version, bring the site up to it. The master
+node carries it out, node1 here. The command adds the new config parameters
+and what the base groups are missing, runs the upgrades the site has not had
+yet, and stores the objects in the format of the new version. The first run
+of a new version writes every object once, so it can take a while:
+
+```console
+# Show why the site is in maintenance.
+root@node1:~# otpme-site maintenance munich
+Site 'munich' is in maintenance:
+Switched on by hand.
+Site is at OTPme <old_version>, this node runs <new_version>.
+...
+# Bring the site up to the new version.
+root@node1:~# otpme-site upgrade munich
+...
+Site 'munich' stays in maintenance:
+Switched on by hand.
+# Switch maintenance off again.
+root@node1:~# otpme-site maintenance munich off
+Switch maintenance of site 'munich' off?: y
+```
+
+Maintenance that was switched on by hand stays on after the upgrade, so you
+can check the site first. If the upgrade fails or is cut short, run it again;
+it goes on where it stopped.
+
+What an admin removed from a base group is not added again, see *Changing a
+Base Group* in chapter 15. The upgrades of each version are listed in
+`otpme-site(1)`.
+
+Update the hosts after the nodes, in the same way: update OTPme and restart
+its daemons with `otpme-controld restart`. A host does not hold up the site
+upgrade.

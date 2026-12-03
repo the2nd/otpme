@@ -61,9 +61,18 @@ in lower case. A name is taken either way: **@usermanager** is
 What every user of the realm may see. The role **REALM_USER** has it on
 the site and on the whole tree below it. It holds **view_public** on the
 site, units, users, groups, roles, hosts and nodes, and
-**view:attribute** on the site, units, users and groups. That is what an
-LDAP client and **otpme-shell** need. Access groups, clients, policies
-and the other object types are not in it: a user does not see them.
+**view:attribute** on the site, units and groups. That is what an LDAP
+client and **otpme-shell** need. For users it holds
+**view:attribute:*attribute*** for each public attribute: the name, how
+to reach them at work, the unix account, and what a service like a mail
+server reads. Private ones are not in it, for example **mobile**,
+**jpegPhoto** and **otpmeRecoveryMail**. For roles it holds
+**view:attribute:createTimestamp** and
+**view:attribute:modifyTimestamp**: when the role was created and last
+changed. To show one to all users, add the entry
+**user:view:attribute:*attribute***. To hide one, remove its entry.
+Access groups, clients, policies and the other object types are not in
+it: a user does not see them.
 
 **USERMANAGER**  
 Add, change and delete users in a unit, add tokens to them, and see the
@@ -77,7 +86,8 @@ groups too, not only on the unit of the users. No temporary passwords.
 **USERADMIN**  
 Everything of **USERMANAGER**, and more: edit, enable, disable, rename
 and move users and tokens, delete tokens, their keys, photos and
-policies, and temporary passwords.
+policies (but no auto-disable policy, see **otpme-policy**(1)), and
+temporary passwords.
 
 **GROUPMANAGER**  
 Add and delete groups in a unit, and add and remove their members.
@@ -89,11 +99,23 @@ nodes, hosts, devices and clients they belong to. Reading an entry needs
 the key of the user as well, which no ACL gives. No moving, policies or
 ACLs.
 
-**get_acls** shows the exact entries. OTPme sets them, and an update of
-OTPme may add new ones. You cannot change their entries or members,
-rename, move, disable or delete them, or give them an auto-disable time.
-Add them as members to a group of your own, to get their entries and add
-your own.
+**get_acls** shows the exact entries.
+
+Only an admin may change the entries and members of a base group. No ACL
+allows it to anybody else: what is in **REALM_USERS**, every user of the
+realm may do. The same goes for a group that is a member of a base
+group, also through other groups.
+
+**otpme-site upgrade** adds the entries and members a new version
+brings. What an admin added stays. What an admin removed is remembered
+and not added again, see **REMOVED_ENTRIES** and **REMOVED_ACLGROUPS**
+in **show** *aclgroup*. A new entry that covers a removed one, or is
+covered by it, is not added either; the upgrade says so. Add it with
+**add_entry** if you want it. An update can also take an entry out of a
+base group. **reset** brings back the default.
+
+A base group cannot be renamed, moved, disabled or deleted, and gets no
+auto-disable time.
 
 # COMMANDS
 
@@ -152,9 +174,9 @@ row per line with **;** between the columns, and **--csv-sep** uses
 another separator.
 
 A column you may not see says **-**. With an ACL group named, this
-prints the ACL group itself, one value per line: **ENTRIES** and
-**ACLGROUPS**; one you may not see is empty. That needs
-**view_public:object**.
+prints the ACL group itself, one value per line: **ENTRIES**,
+**REMOVED_ENTRIES**, **ACLGROUPS** and **REMOVED_ACLGROUPS**; one you
+may not see is empty. That needs **view_public:object**.
 
 **show_oid** \[**--full**\] *aclgroup*  
 Show the OID of the ACL group:
@@ -204,8 +226,11 @@ is either a relative time with a leading **+**, e.g. **+30D**, or an
 absolute one, e.g. **"09:53 13.06.2023"**. The units are **s**, **m**,
 **h**, **D**, **W**, **M** and **Y**, see **otpme**(7). A relative time
 counts from when it is set, and again from when the ACL group is
-enabled. **0** removes it. A base group cannot get one.  
-Needs **edit:auto_disable**.
+enabled. **0** removes it. A base group cannot get one. The master node
+looks every 5 minutes whether the time is over, so the ACLs of the group
+can stay valid for up to 5 minutes after it.  
+Needs **edit:auto_disable**, and an admin for a group a base group
+inherits from.
 
 ## Entries
 
@@ -220,15 +245,22 @@ Add entries to the ACL group. The object type is one of the tree, e.g.
 tab completion offers them. An ACL with a value can be narrowed by one
 more value: **user:edit:attribute:mail** grants less than
 **user:edit:attribute**. If one of the entries is in the group already,
-none is added. A base group cannot be changed.  
-Needs **add:entry**.
+none is added.  
+**REALM_USERS** is given on some object types only. An entry for another
+type has no effect until you give the group there; the command says
+so.  
+Needs **add:entry**; for a base group, see **Base Groups**.
 
 **remove_entry *aclgroup* *object_type***:***acl*\[**,***object_type***:***acl*\]**  
 Remove entries from the ACL group. They are not checked against the
 type, so an entry the type no longer has can still be removed. If one of
-them is not in the group, none is removed. A base group cannot be
-changed.  
-Needs **remove:entry**.
+them is not in the group, none is removed.  
+Needs **remove:entry**; for a base group, see **Base Groups**.
+
+**reset *aclgroup***  
+Give a base group its default entries and members again. What was added
+is lost, and what was removed is back.  
+Only an admin may run it.
 
 **get_acls** \[**-r**\] *aclgroup*  
 Show the entries of the ACL group, one per line.  
@@ -248,14 +280,15 @@ Add *member* to the ACL group: the ACL group then grants the entries of
 *member* as well, wherever it is given. *member* is an ACL group of the
 same site. One that is in already is refused, and so is one that has the
 ACL group among its own members, or among theirs: the group would get
-its own entries back. A base group gets no members added.  
-Needs **add:aclgroup** on the ACL group.
+its own entries back.  
+Needs **add:aclgroup** on the ACL group; for a base group, see **Base
+Groups**.
 
 **remove_aclgroup *aclgroup* *member***  
 Take *member* out of the ACL group: it no longer grants its entries. A
 UUID is taken as well, for a member that is gone; **remove_orphans**
-takes them all out. A base group cannot be changed.  
-Needs **remove:aclgroup**.
+takes them all out.  
+Needs **remove:aclgroup**; for a base group, see **Base Groups**.
 
 **list_aclgroups** \[**-r**\] *aclgroup*  
 List the members of the ACL group, one per line; one that is gone shows
@@ -294,8 +327,7 @@ Unless the **changelog** config parameter says otherwise. It is read
 along the cascade (ACL group, unit, site), and nothing is written where
 it is off. Without any value anywhere it is on.
 
-OTPme keeps the entries of a base group in line with the code without an
-entry.
+What an upgrade changes in a base group makes no entry.
 
 An *entry_id* is the number the listing shows in front of an entry,
 counted from 0.

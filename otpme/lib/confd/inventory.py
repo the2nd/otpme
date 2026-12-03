@@ -55,6 +55,31 @@ MAX_PACKAGES_PER_UPDATE = 1000
 # seventy rounds.
 MAX_AVAILABLE_PACKAGES = 200000
 MAX_AVAILABLE_PER_UPDATE = 5000
+# What a validity date of the host certificate may be, as a Unix
+# timestamp: after 1970 and before the year 9999, the end of what a
+# certificate can say (RFC 5280, 4.1.2.5).
+MAX_CERT_TIMESTAMP = 253402300799
+
+def get_cert_validity(cert_file):
+    """ When the host certificate in <cert_file> became valid and when
+    it stops being so, as Unix timestamps. (None, None) where there is
+    no certificate to read.
+
+    Read from the file every time: a renewed certificate is written
+    there, and the inventory has to say what the host has now. """
+    from otpme.lib.pki.cert import SSLCert
+    try:
+        with open(cert_file, "r") as fd:
+            cert_data = fd.read()
+    except OSError:
+        return None, None
+    try:
+        cert = SSLCert(cert=cert_data)
+        valid_from = cert.get_start_time(get_datetime=True)
+        valid_until = cert.get_end_time(get_datetime=True)
+    except Exception:
+        return None, None
+    return int(valid_from.timestamp()), int(valid_until.timestamp())
 
 def get_packages_checksum(packages):
     """ The checksum of a list of packages ({name: version}).
@@ -86,7 +111,8 @@ def diff_packages(old_packages, new_packages):
     return set_packages, sorted(del_packages)
 
 def check_inventory(os_name, os_version, set_packages, del_packages,
-    kernel=None, reboot_required=None, otpme_version=None, arch=None):
+    kernel=None, reboot_required=None, otpme_version=None, arch=None,
+    cert_valid_from=None, cert_valid_until=None):
     """ Refuse an inventory update that does not look like one.
 
     Asked by syncd before anything of it reaches the host object: the
@@ -125,6 +151,16 @@ def check_inventory(os_name, os_version, set_packages, del_packages,
         if not isinstance(reboot_required, bool):
             msg = _("Invalid reboot required: {reboot_required}")
             msg = msg.format(reboot_required=reboot_required)
+            raise OTPmeException(msg)
+    # A whole number in the range a certificate can name: it goes into
+    # the index, which compares it as one.
+    for x_value in (cert_valid_from, cert_valid_until):
+        if x_value is None:
+            continue
+        if isinstance(x_value, bool) or not isinstance(x_value, int) \
+        or not 0 <= x_value <= MAX_CERT_TIMESTAMP:
+            msg = _("Invalid certificate validity: {value}")
+            msg = msg.format(value=x_value)
             raise OTPmeException(msg)
     check_package_lists(set_packages, del_packages, MAX_PACKAGES_PER_UPDATE)
 

@@ -248,14 +248,9 @@ Needs the ACL **view:info**.
 ## Policy Assignment
 
 A policy can have policies assigned to it like any other object. They
-act on the policy itself, not on the objects it is assigned to. Two
-types can be assigned to a policy:
-
-> -   **authonaction**: who changes the policy has to log in again
->     first.
->
-> -   **autodisable**: the policy is disabled after the time set there,
->     and from then on does nothing.
+act on the policy itself, not on the objects it is assigned to. One type
+can be assigned to a policy, **authonaction**: who changes the policy
+has to log in again first.
 
 A *child_policy* is the name of a policy, not a path. It is looked for
 in the site of the policy it is assigned to.
@@ -508,7 +503,20 @@ nothing.
 
 Disables the object it is assigned to once its time is up: when the
 object is loaded, and at the latest when the master node looks, every 5
-minutes. The time counts from when the policy was assigned.
+minutes. The time counts from when the policy was assigned. A login
+loads the user and the token, so they are disabled in time. An ACL group
+is not loaded when its ACLs are checked. It is disabled when the master
+node looks, so its ACLs can stay valid for up to 5 minutes after the
+time.
+
+Only an admin may assign and remove it, change its time, and enable,
+disable and delete it, and no ACL allows it to others. A new object gets
+it from a default policy or a template whoever adds it.
+
+On a unit it disables the unit, and none of the objects in it. The users
+in it can no longer log in, but groups, roles and ACL groups in it go
+on. To let each object of a unit end, use a defaultpolicies policy:
+every new object then gets its own.
 
 To enable such an object again takes **-f**, and the time starts anew.
 
@@ -744,7 +752,8 @@ Commands:
 > a defaultroles policy.
 >
 > **remove_default_policy *policy* *object_type* *policy_name***  
-> Remove it. Needs **remove:default_policy**.
+> Remove it. Needs **remove:default_policy**, and an admin for an
+> auto-disable policy.
 
 ## ID Range Policy
 

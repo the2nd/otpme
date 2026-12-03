@@ -408,7 +408,12 @@ The same identifier for every application. This is the default.
 **pairwise**  
 An identifier of its own per application, derived with the pairwise
 secret of the site, so two applications cannot tell that they are
-talking about the same person.
+talking about the same person. This only helps without the scopes
+**profile**, **email**, **phone** and **address**. They give the
+application the username, the mail address and so on, which are the same
+everywhere.  
+Without **profile** the answer of */introspect* has no *username*. A
+mail server that takes the name from there has to be **public**.
 
 For **pairwise** the site needs that secret, see **otpme-site**(1).  
 Needs the ACL **edit:oidc_subject_type**.

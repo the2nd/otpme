@@ -50,6 +50,22 @@ bind DN
 selects the OTPme client "mailserver". So the mail server can only log
 in users with a token in the access group of the mail server.
 
+An application can keep its LDAP connection open for a long time. So
+**otpme-ldapd** checks the login again when the connection searches, at
+the latest 5 seconds after a change. The rules are the same as for a new
+login. The connection cannot read any more when one of these things
+happens:
+
+-   The token, its user or the unit of the user is disabled or deleted.
+
+-   The client or its access group is disabled or deleted.
+
+-   The token is taken out of the access group.
+
+Then the application must bind again. A user with
+**allow_disabled_login** can still read through a disabled client or
+access group, as at a new login.
+
 OTPme has an **SSO web portal**. Users log in there once and can then
 open the connected web applications without a new login. The portal also
 has self service, so users can manage their own login methods:
@@ -367,7 +383,8 @@ A token is what a user logs in with. There are these token types:
 -   **motp** - mobile OTP (mOTP): the app makes the one-time password
     from a PIN and a secret.
 
--   **otp_push** - the one-time password is sent to the user (push).
+-   **otp_push** - a password, and a one-time password that is sent to
+    the user, for example by SMS or by mail.
 
 -   **fido2** - hardware security keys and platform authenticators.
 
@@ -634,7 +651,8 @@ nodes of this pool serve the share.
 
 A policy is a rule that OTPme applies to objects. You can add a policy
 to units, users, tokens, access groups and other objects. A policy on a
-unit applies to the objects in that unit.
+unit applies to the objects in that unit, but **autodisable** disables
+the unit itself.
 
 **authonaction**  
 Ask for a new authentication before an action, for example before a user
@@ -913,6 +931,33 @@ below. Above the site nothing is asked: a realm holds no config
 parameters. The line *Object types* of each parameter says on which
 objects it can be set.
 
+A list parameter takes one more value with **-a**. **-d** with a value
+takes one value out:
+
+> **otpme-unit config -a *users* device_token_roles *wlan-users***  
+> **otpme-unit config -d *users* device_token_roles *wlan-users***
+
+When the last value is taken out, the parameter is removed, and the
+object gets the value from above again. On a site, the last value of a
+parameter with a default cannot be taken out.
+
+Some parameters can be set empty. An empty value turns the parameter off
+for this object and the objects below it, even when a unit or the site
+above has a value:
+
+> **otpme-unit config *users* device_token_roles ""**
+
+For a list it means no values, for example no roles. To get the value
+from above again, remove the parameter with **-d**. These parameters can
+be set empty: **admin_access_role**, **allow_confd_jobs**,
+**allow_inventory**, **allow_sso_token_recovery**, **backup_script**,
+**device_token_roles**, **devices_accessgroup**, **devices_role**,
+**host_sw_bundles**, **hosts_accessgroup**, **hosts_role**,
+**ldap_on_request_attributes**, **oidc_default_scopes**,
+**push_token_phone_prefixes**, **sso_allow_profile_edit**,
+**sso_profile_attributes**, **sso_token_deploy_accessgroups**,
+**sso_token_deploy_roles**, **user_sw_bundles** and **vlans**.
+
 When a site is created, OTPme writes the default of every parameter into
 that site. The site keeps these values. Two things follow from that.
 
@@ -1023,9 +1068,21 @@ the realm
 Whether **otpme-ldapd** checks the ACLs of the objects it hands out.
 With the check, an attribute only goes to a token that holds the ACL
 **view:attribute:*attr*** on the object, or that is in
-**ldif_whitelist_attributes**. Switch it off to let a token read every
-attribute of every object it can find, for example for a service account
-that syncs the directory.  
+**ldif_whitelist_attributes**. What users may see of each other is in
+the ACL group **REALM_USERS**, see **otpme-aclgroup**(1).  
+Switch it off for a service account that reads many objects. Then the
+token finds every object, and gets the attributes in
+**ldif_whitelist_attributes** and no others, whatever the ACLs say. So
+set that list on the token as well, with all the service needs.  
+A search filter cannot test an attribute the token does not get, see
+**RFC 4511** (4.5.1.7). Without the check and with **mobile** not in the
+list, a search for **(mobile=0170\*)** finds nothing, and a search for
+**(\|(mail=joe\*)(mobile=joe\*))** finds what matches **mail**.  
+Nobody gets **userPassword** and **userPKCS12**, not even an admin. An
+admin gets all others.  
+**show_ldif** and the **ldif:** fields of **show** follow the same
+rules. The photo cannot be an **ldif:** field. Use **show_ldif** with
+**-a jpegPhoto**, or **dump_photo**, see **otpme-user**(1).  
 The value is looked up at the token that asks, then at its user, its
 unit and its site. So you can switch it off for one token without
 opening the whole site. For admin tokens the ACLs are never checked.  
@@ -1054,23 +1111,32 @@ Object types: site, unit, user, token
 **ldif_whitelist_attributes (list, default: dn, objectClass, uid, cn, displayName, entryUUID, l, mail, mailLocalAddress)**  
 LDIF attributes that are handed out without the ACL
 **view:attribute:*attr***. Every other attribute only goes to a token
-that holds this ACL on the object.  
+that holds this ACL on the object. With **ldap_verify_acls** set to
+false a token gets the attributes in the list and no others.  
 A value on the token that asks wins, so one token can see more or less
 than the rest of the site. Without such a value the list comes from the
 site that answers the LDAP request (see **otpme-ldapd**), not from the
 site of the object, and it applies to all objects of that site.  
-The default is what an LDAP client needs to find an object at all. Make
-it shorter to hide the mail address, for example, or longer to show more
-attributes to every user that is logged in. Add more values with **-a**,
-remove single ones with **-d**.  
+The default is what an LDAP client needs to find an object at all. What
+a user shows to all others is in the ACL group **REALM_USERS**, see
+**otpme-aclgroup**(1). To show users one more attribute, add it there.
+Make the list shorter to hide the mail address, for example.
+**userPassword** and **userPKCS12** cannot be in it, and **dn** and
+**objectClass** always count as in it. Upper and lower case in attribute
+names does not matter.  
+Add more values with **-a**, remove single ones with **-d**. A token has
+no list of its own at first, and its list replaces the one of the site.
+So set the whole list on a token. With **-a** a token without a list
+gets only the value you add.  
 Can only be changed by an admin.  
 Object types: site, token
 
 **allow_non_admin_trash_empty (bool, default: true)**  
-Whether tokens that are no admin may run **otpme-trash empty**. If they
-may, they only empty the trash entries of their own token. If they may
-not, only admins can empty the trash. The value is looked up at the
-token that asks, then at its user, its unit and its site.  
+Whether tokens that are no admin may run **otpme-trash empty** and
+**otpme-trash del**. If they may, they only remove the trash entries of
+their own token. If they may not, only admins can remove entries from
+the trash for good. Restoring stays possible. The value is looked up at
+the token that asks, then at its user, its unit and its site.  
 Object types: site, unit, user, token
 
 ## Key Backup
@@ -1561,6 +1627,8 @@ of the host says whether it is let in.
 You need the **add:host** ACL on that access group to set this
 parameter, because the hosts are added to it later without another
 check.  
+Set it empty on a unit and new hosts there go into no access group, even
+when the site names one.  
 Object types: site, unit
 
 **hosts_role (str)**  
@@ -1569,6 +1637,8 @@ role that exists, and it must be a role of the same site. You can also
 write it as ***site*/*role***, which is how a role is shown.  
 You need the **add:host** ACL on that role to set this parameter,
 because the hosts are added to it later without another check.  
+Set it empty on a unit and new hosts there go into no role, even when
+the site names one.  
 Object types: site, unit
 
 **host_sw_bundles (list)**  
@@ -1596,6 +1666,8 @@ in.
 You need the **add:device** ACL on that access group to set this
 parameter, because the devices are added to it later without another
 check.  
+Set it empty on a unit and new devices there go into no access group,
+even when the site names one.  
 Object types: site, unit
 
 **devices_role (str)**  
@@ -1604,6 +1676,8 @@ role that exists, and it must be a role of the same site. You can also
 write it as ***site*/*role***, which is how a role is shown.  
 You need the **add:device** ACL on that role to set this parameter,
 because the devices are added to it later without another check.  
+Set it empty on a unit and new devices there go into no role, even when
+the site names one.  
 Object types: site, unit
 
 ## Resolvers
@@ -1630,6 +1704,10 @@ names the object is this parameter looked at, see **otpme-vlan**(1).
 The value is looked up at the token, then at the user, then at the host
 or device, then at the unit, then at the site. The first one found wins,
 so a VLAN on a token beats the one on the user or the site.  
+Set it empty (**""**) and no VLAN is sent for this object, even when its
+unit or site names one. The switch then puts the port into the VLAN it
+uses when it gets none. A VLAN that names the object or its role still
+wins.  
 To assign a VLAN you need the **assign** ACL on the VLAN object. So you
 can give somebody the right to hand out one VLAN, and no other.  
 A VLAN of another site is written as ***site*/*vlan***. This is needed
@@ -1782,8 +1860,9 @@ token is set up for them. The portal then shows the terms with a box to
 tick, before the user chooses a token type. That is at the deploy of the
 first login (**otpme-token enable_sso_deploy**), at a re-deploy from the
 Settings page, and at an account recovery that creates the SSO token of
-a user who has none. A recovery that replaces an SSO token does not
-ask.  
+a user who has none. A recovery that only replaces the SSO token of a
+user who has one does not show the terms: that user accepted them when
+the token was first set up.  
 The terms are the info text of the site of the portal, one per language,
 see **info** in **otpme-site**(1). The first line of a text has to be
 **Version:** *version*. A text without that line, and an empty one, is
@@ -1964,6 +2043,36 @@ A user of another site gets the Settings card only when this site lists
 the user's home site under **sso_allow_totp_trusts**.  
 Object types: site, unit, user
 
+**sso_allow_otp_push (bool, default: true)**  
+Whether OTP push tokens may be used to sign in to the SSO portal.  
+Set it to false to refuse them there. It is checked before the token is
+verified, so no OTP is sent. A new authentication with such a token is
+refused, too. Other access groups are not affected.  
+For a user of another site both the user's own value and this site have
+to allow it.  
+It resolves fail-open: only an explicit false blocks.  
+Object types: site, unit, user
+
+**sso_allow_otp_push_mgmt (bool, default: false)**  
+Whether a user may manage their own OTP push tokens on the Settings page
+of the SSO portal: adding, enabling and disabling, deleting, making one
+the default token, and setting a new push password or a new address on
+one. **sso_allow_otp_push** has to allow such tokens, too.  
+A new token and a new address only count when the user types in the OTP
+that was sent there. Until then a token keeps its old address. These
+OTPs are counted per user, see **otp_push_max_per_hour**.  
+When the address changes, OTPme sends a notice to the old one. That
+needs **push_token_mail_from** and the **smtp_relay\_\*** parameters. An
+old phone number gets no notice, and neither does a change of the
+attribute in the profile.  
+A new push password needs no current one. The proof is the fresh
+authentication of **deploy_otp_push_token_reauth**.  
+Making one the default token also needs the current default token to be
+one the portal manages, see **sso_allow_totp_mgmt**.  
+A user of another site only gets the card where both sites list each
+other in **sso_allow_otp_push_trusts**.  
+Object types: site, unit, user
+
 **sso_allow_totp_mgmt (bool, default: false)**  
 Whether a user may manage their own authenticator apps on the Settings
 page of the SSO portal: listing, adding, enabling and disabling,
@@ -1974,7 +2083,7 @@ It is off by default, because which credentials a user may add or remove
 on their own is something an install should hand out deliberately.
 Signing in with a TOTP token is not affected.  
 Making one the default token also needs the current default token to be
-one the portal manages: FIDO2, tiqr or TOTP, each with its own
+one the portal manages: FIDO2, tiqr, TOTP or OTP push, each with its own
 **sso_allow\_\*\_mgmt** on. A default token the administrator chose is
 never replaced or renamed from the Settings page.  
 With it off the administrator manages the tokens of the user. The
@@ -2031,6 +2140,39 @@ It does not say whether a recovery runs at all. That is decided by
 **allow_sso_account_recovery** and **allow_sso_token_recovery**, which
 look at the token the user already has.  
 Object types: site, unit, user, token
+
+**sso_allow_otp_push_deploy (bool, default: false)**  
+Whether an OTP push token may be chosen when the portal hands a user a
+new SSO token. That happens on the deploy page of a first login, and for
+the new token of a token recovery. **sso_allow_otp_push** has to allow
+it, too.  
+The user chooses where the OTP goes and a push password, which the
+password policy has to accept. Then an OTP is sent there, and the token
+is only changed when the user types it in. After three wrong ones the
+user has to start again.  
+The page offers what **push_token_types** and the other
+**push_token\_\*** parameters allow, and only addresses the user has.
+Without any it does not offer the type.  
+The OTPs of a deploy are counted per user, see
+**otp_push_max_per_hour**.  
+It does not say whether a recovery runs at all. That is decided by
+**allow_sso_account_recovery** and **allow_sso_token_recovery**, which
+look at the token the user already has. To give a user with an OTP push
+token a new one, **otp_push** has to be in the second one.  
+Object types: site, unit, user, token
+
+**sso_allow_otp_push_trusts (list)**  
+Comma-separated list of sites this site trusts with setting up and
+managing OTP push tokens of users of other sites. It has to be set on
+**both** sites: on the site of the portal it lists the home sites of the
+users, on the home site the sites of the portals.  
+The site of the portal sees the push password and hands on the address.
+Whoever controls it could put in an address of their own, get the OTP
+there and sign in as the user. So the home site only accepts such a
+request from a site in its list.  
+Users of this site need no entry. Signing in with a push token is not
+affected.  
+Object types: site
 
 **sso_allow_tiqr_deploy (bool, default: false)**  
 Whether tiqr may be chosen when the portal hands a user a new SSO token.
@@ -2145,9 +2287,11 @@ Object types: site, unit, user
 **sso_max_tiqr_token (int)**  
 
 **sso_max_totp_token (int)**  
-How many security keys, passkeys, tiqr phones or authenticator apps one
-user may hold in the Settings card of an SSO portal, between 1 and 128.
-Unset means no limit.  
+
+**sso_max_otp_push_token (int)**  
+How many security keys, passkeys, tiqr phones, authenticator apps or OTP
+push tokens one user may hold in the Settings card of an SSO portal,
+between 1 and 128. Unset means no limit.  
 Counted are the tokens the card lists: the ones added at this portal,
 and the default token when it is of that type. Once the limit is reached
 the card shows no form to add another one, and adding one is refused.
@@ -2356,6 +2500,13 @@ Restoring one puts the token back with its secret and its PIN, so the
 app still produces valid codes for it.  
 Object types: site, unit, user
 
+**add_otp_push_token_to_trash (bool, default: true)**  
+The same for an OTP push token the user deletes on the Settings page.
+Restoring one puts the token back with its push password and its push
+target. An address in the token is the one it had when it was deleted,
+so check it first.  
+Object types: site, unit, user
+
 **sso_allow_login_token_redeploy (bool, default: true)**  
 Whether a user may deploy their login token again from the Settings page
 of the SSO portal. That replaces it with a new token, of a type the
@@ -2412,6 +2563,11 @@ The same before an authenticator app is added, see
 **deploy_fido2_token_reauth**.  
 Object types: site, unit, user
 
+**deploy_otp_push_token_reauth (bool, default: true)**  
+The same before an OTP push token is added and before it gets a new
+address or push password, see **deploy_fido2_token_reauth**.  
+Object types: site, unit, user
+
 **deploy_device_token_reauth (bool, default: true)**  
 The same before a device token is added, see
 **deploy_fido2_token_reauth**.  
@@ -2425,6 +2581,10 @@ The same before an attribute or the photo is changed on the Profile
 page, see **sso_allow_profile_edit**.  
 That is no credential, but a mail address or a phone number can be where
 a password reset or a second factor is sent to.  
+An attribute the OTP of an OTP push token of the user goes to always
+needs it, whatever the parameter says. For a user of another site with
+such a token that is every attribute, as the site of the portal does not
+know where the OTP goes.  
 Object types: site, unit, user
 
 **sso_reauth_timeout (int, default: 120)**  
@@ -2621,17 +2781,19 @@ Object types: site, unit, client
 **oidc_avatar_dimensions (str, default: 300x300)**  
 The size, as *width***x***height* in pixels, in which a client gets the
 user's photo that the **picture** claim points to.  
-The URL of that claim carries the client:
+The URL of that claim carries the client and a signature:
 
-*/oidc/avatar/\<client_uuid\>/\<user_uuid\>.jpg*
+*/oidc/avatar/\<client_uuid\>/\<user_uuid\>/\<signature\>.jpg*
 
+Nobody logs in there. Whoever has the URL gets the photo, and without
+the signature nobody does. The signature is made with the **sso_secret**
+of the site. Changing this secret ends the old URLs, and a client gets a
+new one at the next login.  
 The photo is resized when it is fetched, the same way as for
 **user_photo_dimensions**.  
 The default is the square Nextcloud wants. Set it to the value of
 **user_photo_dimensions** for a client that should get the photo as it
 is stored.  
-The URL is not authenticated: whoever puts another client into it gets
-the same photo in that client's size.  
 Object types: site, unit, client
 
 **oidc_require_consent (bool, default: false)**  
@@ -3275,8 +3437,11 @@ Object types: site, unit, node, share
 
 **smtp_relay_server (str, default: 127.0.0.1)**  
 The SMTP relay OTPme hands its mails to. Every mail goes through it: the
-backup reports, the recovery mail of the SSO portal, and whatever comes
-later.  
+backup reports, the recovery mail of the SSO portal, the OTPs of push
+tokens, and whatever comes later.  
+Only an admin can change this and the other **smtp_relay\_\***
+parameters. Who can change the relay of a unit gets the mails of its
+users.  
 Object types: site, unit, node, share
 
 **smtp_relay_port (int, default: 25)**  
@@ -3335,7 +3500,8 @@ It is called with a **pre** hook before the backup and a **post** hook
 after a backup that worked. What a pre hook that fails does is
 **backup_pre_script_fail**. A post hook that fails is logged.  
 The default is the **backup_script.sh** that OTPme ships, in the default
-scripts unit. Only an admin may set this parameter.  
+scripts unit. Set it empty and no script runs for this node or share.
+Only an admin may set, empty or remove this parameter.  
 Object types: site, unit, share, node
 
 **backup_pre_script_fail (str, default: report)**  
@@ -3459,10 +3625,77 @@ user types it to have an OTP sent, see **otp_push** in
 **otpme-token**(1).  
 Object types: site, unit, user
 
+**otp_push_max_per_hour (int, default: 5)**  
+How many OTPs an OTP push token sends within an hour, for all access
+groups together. After that the push password is counted as a failed
+login. **0** is no limit.  
+The push password alone is not a failed login. So without a limit a
+program that has it stored would have OTPs sent again and again.  
+The OTPs that are sent to set up a token in the SSO portal have a count
+of their own, per user.  
+Object types: site, unit, user, token
+
+**push_token_types (list, default: mail)**  
+How the OTP of an OTP push token may be sent: **mail**, **sms**. A token
+of a type that is not in the list sends nothing. For **sms** you need a
+script that sends them.  
+Object types: site, unit, user, token
+
+**push_token_mail_attribute**, **push_token_phone_attribute** (str)  
+The attribute of the user that has the mail address or the phone number
+the OTP is sent to, e.g. **otpmeRecoveryMail** if the user needs the OTP
+to read the mails of the other address.  
+With it the target of the token does not count, not even an address in
+the token. A user who has no address in this attribute gets no OTP.
+OTPme does not use another one.  
+Without it the token says where the OTP goes, see **push_target** in
+**otpme-token**(1).  
+Object types: site, unit, user, token
+
+**push_token_custom_address (bool, default: false)**  
+Whether somebody who is not an admin may set an address of its own for a
+token, see **push_target** in **otpme-token**(1).  
+Object types: site, unit, user
+
+**push_token_phone_prefixes (list)**  
+What such a phone number has to start with, e.g. **+49**. Without a
+prefix no number is allowed: somebody could set one that costs a lot.  
+Object types: site, unit, user
+
+**push_token_mail_from (str)**  
+The sender of the mail with the OTP. There is no default: without a
+sender the script that OTPme ships sends no mail, and the login says so
+in the log.  
+Object types: site, unit
+
 **default_otp_push_script (str)**  
 The script that sends the OTP of an OTP push token to the user, e.g. by
-SMS or by mail. It is set as a path relative to the scripts unit, and
-the default is the **push_script.sh** that OTPme ships.  
+SMS or by mail. It is set as a path, e.g. **scripts/send_otp.sh**. The
+default is **scripts/push_script.sh**, which OTPme ships and which sends
+it by mail. It needs **curl**(1) on the nodes and
+**push_token_mail_from**, and uses the **smtp_relay\_\*** parameters.
+With **smtp_relay_port** 465 it uses SMTP over TLS. With a relay on
+another machine and **smtp_relay_starttls** the node has to know the CA
+of its certificate.  
+A site from before 0.3.0a295 has a script that sends nothing. Replace it
+with **otpme-script add -r scripts/push_script.sh** and the file pip
+installed,
+*/opt/otpme/lib/python3.11/site-packages/etc/otpme/scripts/push_script.sh*.  
+It is written to the token when the token is added, so a change is for
+new tokens only. **otpme-token push_script** changes it for one token.
+What the script gets is in **otpme-token**(1).  
+Only an admin can change it: this script gets the access data below. Who
+may edit the script can read them.  
+Object types: site, unit
+
+**push_token_api_url**, **push_token_api_username**, **push_token_api_key**, **push_token_api_password** (str)  
+The access data of the SMS or mail gateway, for the script of
+**default_otp_push_script**. Set the ones the gateway needs.  
+Only an admin can change them. The key and the password are stored
+encrypted with the key of the site, and **show_config** does not show
+them.  
+Make a system user for the script, see **PUSH_SCRIPT_USER** in
+**otpme.conf**(5).  
 Object types: site, unit
 
 ## YubiKey HMAC Tokens

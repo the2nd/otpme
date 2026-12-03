@@ -41,7 +41,6 @@ from otpme.lib.pki.cert import SSLCert
 from otpme.lib.extensions import utils
 from otpme.lib.cache import ldif_cache
 from otpme.lib.otpme_acl import OTPmeACL
-from otpme.lib.cache import config_cache
 from otpme.lib.locking import object_lock
 from otpme.lib.otpme_acl import check_acls
 from otpme.lib.otpme_acl import denied_msg
@@ -49,10 +48,6 @@ from otpme.lib.encoding.base import encode
 from otpme.lib.cache import ldap_search_cache
 from otpme.lib.job.callback import JobCallback
 from otpme.lib.typing import match_class_typing
-from otpme.lib.cache import assigned_role_cache
-from otpme.lib.cache import assigned_host_cache
-from otpme.lib.cache import assigned_device_cache
-from otpme.lib.cache import assigned_token_cache
 from otpme.lib.policy import one_time_policy_run
 from otpme.lib.changelog import object_changelog
 from otpme.lib.cache import supported_acls_cache
@@ -68,7 +63,7 @@ OBJECT_LOCK_TYPE = "object"
 
 # Token types a user manages on an SSO portal's settings page next to
 # the portal's SSO token (see OTPmeObject._get_portal_tokens()).
-PORTAL_TOKEN_TYPES = ("fido2", "passkey", "tiqr", "totp")
+PORTAL_TOKEN_TYPES = ("fido2", "passkey", "tiqr", "totp", "otp_push")
 
 # An info is one text per language, and this is the one written without
 # naming a language: the administrator's own note about the object. The
@@ -85,10 +80,47 @@ default_callback = config.get_callback()
 # thousand of them pays that for each.
 ACL_SEND_BLOCK = 100
 
+# What a user shows to all others: their name, how to reach them at work,
+# and what a service that binds as a normal user reads (mail server, unix
+# account, a client that syncs by timestamp). No photo, that is private.
+# REALM_USERS grants them (BASE_ACLGROUPS).
+LDIF_PUBLIC_ATTRIBUTES = [
+                    'givenName',
+                    'sn',
+                    'initials',
+                    'title',
+                    'preferredLanguage',
+                    'telephoneNumber',
+                    'facsimileTelephoneNumber',
+                    'o',
+                    'ou',
+                    'departmentNumber',
+                    'employeeType',
+                    'manager',
+                    'secretary',
+                    'roomNumber',
+                    'physicalDeliveryOfficeName',
+                    'businessCategory',
+                    'labeledURI',
+                    'otpmeMailAlias',
+                    'otpmeMailQuota',
+                    'mailHost',
+                    'mailRoutingAddress',
+                    'userCertificate',
+                    'userSMIMECertificate',
+                    'uidNumber',
+                    'gidNumber',
+                    'homeDirectory',
+                    'loginShell',
+                    'gecos',
+                    'createTimestamp',
+                    'modifyTimestamp',
+                    ]
 # Default value of the "ldif_whitelist_attributes" site config parameter:
 # LDIF attributes every authenticated user may read, without needing a
 # "view:attribute:<attr>" ACL. These are the ones an LDAP client needs to
-# find and identify an object at all.
+# find and identify an object at all. A token with ldap_verify_acls
+# switched off gets nothing but them, so its own list names all it needs.
 LDIF_WHITELIST_ATTRIBUTES = [
                     'dn',
                     'objectClass',
@@ -100,6 +132,14 @@ LDIF_WHITELIST_ATTRIBUTES = [
                     'mail',
                     'mailLocalAddress',
                     ]
+
+# LDIF attributes that hold a secret. LDAP and show_ldif hand them out to
+# nobody, admins included. In lower case: LDAP attribute names are case
+# insensitive.
+LDIF_SECRET_ATTRIBUTES = ('userpassword', 'userpkcs12')
+# An LDAP entry has no DN without them, see get_ldif(). Also if they are
+# not in the whitelist.
+LDIF_NEEDED_ATTRIBUTES = ('dn', 'objectclass')
 
 # Global ACLs that are valid for every OTPme object.
 global_read_acls = [
@@ -1119,6 +1159,13 @@ def token_role_list_allows(allowed, token):
             return True
     return False
 
+def is_empty_value(value):
+    """ Whether a stored config parameter value is the empty one that
+    allow_empty lets somebody set: [] or "". Not None, which is unset. """
+    if isinstance(value, (list, str)):
+        return len(value) == 0
+    return False
+
 def text_len_setter(value, **kwargs):
     """ Setter for max_description_len and max_info_len: a positive int. """
     try:
@@ -1296,6 +1343,10 @@ def register_config_parameters():
                 continue
             if x in _attributes:
                 continue
+            if x.lower() in LDIF_SECRET_ATTRIBUTES:
+                msg = _("Attribute cannot be whitelisted: {attribute}")
+                msg = msg.format(attribute=x)
+                raise ValueError(msg)
             _attributes.append(x)
         return _attributes
     config.register_config_parameter(name="ldif_whitelist_attributes",
@@ -1350,17 +1401,115 @@ def get_ldif_whitelist_id(auth_token=None, whitelist=None):
     data. Without it a changed "ldif_whitelist_attributes" would keep
     handing out entries that were built with the old list.
 
-    Callers that resolved the whitelist already pass it in, so we do not
-    look it up twice.
+    Callers that resolved the list already pass it in, so we do not look
+    it up twice.
     """
     if whitelist is None:
         whitelist = get_ldif_whitelist_attributes(auth_token=auth_token)
-    return ",".join(sorted(whitelist))
+    return ','.join(sorted(whitelist))
 
-def get_ldif(ldif, attributes=None, verify_acl_func=None,
-    fake_dc=None, auth_token=None, text=False,
-    truncate_jpeg_photo=False,
-    **kwargs):
+def get_on_request_attributes(auth_token=None):
+    """ Get the attributes that are only handed out when asked for.
+
+    Comes from the "ldap_on_request_attributes" config parameter of the
+    requesting token (token -> user -> unit -> site), so a client that
+    really wants the photos with every search can be exempted. Without a
+    token we ask our own site, and where nothing is set nothing is held
+    back. Returned lowercase: LDAP attribute names are case insensitive.
+    """
+    attributes = None
+    if auth_token:
+        try:
+            attributes = auth_token.get_config_parameter("ldap_on_request_attributes")
+        except Exception:
+            attributes = None
+    if attributes is None:
+        my_site = None
+        if config.site_uuid:
+            my_site = backend.get_object(object_type="site",
+                                        uuid=config.site_uuid)
+        if my_site:
+            try:
+                attributes = my_site.get_config_parameter("ldap_on_request_attributes")
+            except Exception:
+                attributes = None
+    return {x.lower() for x in attributes or []}
+
+def get_ldap_verify_acls(auth_token):
+    """ Whether the ACLs of an object decide what LDAP shows the token. """
+    if not auth_token:
+        return False
+    if auth_token.get_config_parameter("ldap_verify_acls") is False:
+        return False
+    if auth_token.is_admin():
+        return False
+    return True
+
+def is_ldif_whitelist_only(verify_acls, auth_token):
+    """ Whether the token is shown the attributes of the whitelist and no
+    others. Without ACLs they are what is left to decide, and only an
+    admin gets all. A list of what must not go out would let through
+    whatever was forgotten on it. """
+    if verify_acls:
+        return False
+    if auth_token and auth_token.is_admin():
+        return False
+    return True
+
+def is_hidden_ldif_attribute(attribute, whitelist, whitelist_only):
+    """ Whether the attribute is shown on no object at all. The whitelist
+    is in lower case. """
+    attribute = attribute.lower()
+    if attribute in LDIF_SECRET_ATTRIBUTES:
+        return True
+    return whitelist_only and attribute not in whitelist
+
+def get_visible_ldif_attributes(attributes, object_type, acl_list, whitelist,
+    whitelist_only, attribute_verifier=None):
+    """ Those of the attributes the token is shown on the object.
+
+    The one place that decides it, for ldapd, show_ldif and the ldif:
+    fields of show. The whitelist is in lower case. Without
+    <attribute_verifier> the ACLs do not count. """
+    visible = []
+    for x_attr in attributes:
+        if is_hidden_ldif_attribute(x_attr, whitelist, whitelist_only):
+            continue
+        visible.append(x_attr)
+    if attribute_verifier is None:
+        return visible
+    need_acl = [x for x in visible if x.lower() not in whitelist]
+    if not need_acl:
+        return visible
+    granted = attribute_verifier.get_visible(need_acl, acl_list, object_type)
+    return [x for x in visible if x not in need_acl or x in granted]
+
+class LDIFViewer(object):
+    """ What LDAP would show the token we run with, outside of ldapd.
+
+    In API mode there may be no token. Then all but the secrets. """
+    def __init__(self):
+        auth_token = config.auth_token
+        self.attribute_verifier = None
+        whitelist = get_ldif_whitelist_attributes(auth_token=auth_token)
+        self.whitelist = frozenset([x.lower() for x in whitelist])
+        self.whitelist = self.whitelist.union(LDIF_NEEDED_ATTRIBUTES)
+        if not auth_token and config.use_api:
+            self.whitelist_only = False
+            return
+        verify_acls = get_ldap_verify_acls(auth_token)
+        self.whitelist_only = is_ldif_whitelist_only(verify_acls, auth_token)
+        if verify_acls:
+            self.attribute_verifier = otpme_acl.AttributeVerifier(auth_token)
+
+    def get_visible(self, attributes, object_type, acl_list):
+        """ Those of the attributes that are shown. """
+        return get_visible_ldif_attributes(attributes, object_type, acl_list,
+                            self.whitelist, self.whitelist_only,
+                            attribute_verifier=self.attribute_verifier)
+
+def get_ldif(ldif, attributes=None, fake_dc=None, text=False,
+    truncate_jpeg_photo=False):
     """ Return objects LDIF. """
     # Sort LDIF: dn -> sorted(objectClasses) -> sorted(attributes)
     _dn = None
@@ -1387,35 +1536,23 @@ def get_ldif(ldif, attributes=None, verify_acl_func=None,
                 dn_parts.insert(-realm_len, dc)
                 _dn = ",".join(dn_parts)
 
-    whitelist_attributes = []
-    if verify_acl_func:
-        whitelist_attributes = get_ldif_whitelist_attributes(auth_token=auth_token)
-
     for x in _attrs:
         a = x[0]
         v = x[1]
         if attributes is not None:
             if a not in attributes:
                 continue
-        add_attribute = True
-        if verify_acl_func:
-            if a not in whitelist_attributes:
-                add_attribute = False
-                attribute_acl = f"view:attribute:{a}"
-                if verify_acl_func(attribute_acl, auth_token=auth_token):
-                    add_attribute = True
-        if add_attribute:
-            attr = f"{a}: {v}"
-            if isinstance(v, str):
-                if stuff.contains_non_ascii(v):
-                    v = encode(v, "base64")
+        attr = f"{a}: {v}"
+        if isinstance(v, str):
+            if stuff.contains_non_ascii(v):
+                v = encode(v, "base64")
+                attr = f"{a}:: {v}"
+            if a == "jpegPhoto":
+                if truncate_jpeg_photo:
+                    attr = f"{a}:: {v[:8]}"
+                else:
                     attr = f"{a}:: {v}"
-                if a == "jpegPhoto":
-                    if truncate_jpeg_photo:
-                        attr = f"{a}:: {v[:8]}"
-                    else:
-                        attr = f"{a}:: {v}"
-            _ldif.append(attr)
+        _ldif.append(attr)
 
     if attributes is None or "objectClass" in attributes:
         if _ocs:
@@ -4075,10 +4212,6 @@ class OTPmeObject(OTPmeBaseObject):
                     msg = msg.format(parameter=parameter, object_type=self.type)
                     return callback.error(msg)
         # Verify ACLs. Used on get_config command.
-        #
-        # Here and not in _get_config_parameter(): that one is cached
-        # and who is asking is no part of its key, so a decision made
-        # for one of them would be handed to the next.
         if verify_acls:
             if not self.verify_acl(f'view:config:{parameter}'):
                 msg = denied_msg(self, f'view:config:{parameter}')
@@ -4086,15 +4219,11 @@ class OTPmeObject(OTPmeBaseObject):
         value = self._get_config_parameter(parameter,
                                         recursive=recursive,
                                         apply_getter=apply_getter)
-        # The answer goes out here and not in _get_config_parameter().
-        # That one is cached, and a cached answer is handed back
-        # without anything being sent.
         if _caller == "API":
             return value
         callback.send(value)
         return callback.ok()
 
-    @config_cache.cache_method()
     def _get_config_parameter(
         self,
         parameter: str,
@@ -4104,8 +4233,12 @@ class OTPmeObject(OTPmeBaseObject):
         """ The value of one config parameter, and nothing else.
 
         Whoever asked for it is answered by get_config_parameter(), and
-        that one also decides whether they may see it. This is cached,
-        and a cached answer is handed back without any of that.
+        that one also decides whether they may see it.
+
+        Not cached: reading it costs less than asking the shared cache
+        whether a cached value is still good. And a cache has to be
+        cleared on every node. It was cleared where the parameter was
+        set, so the other nodes went on with the old value.
         """
         para_data = config.get_config_parameter(parameter)
         # Try to get getter.
@@ -4126,7 +4259,10 @@ class OTPmeObject(OTPmeBaseObject):
         while True:
             try:
                 value = parent_object.config_params[parameter]
-                if para_getter:
+                # An empty value (see allow_empty) has nothing for the
+                # getter, and a getter that fails on it would make it
+                # None here and the walk would go on to the unit.
+                if para_getter and not is_empty_value(value):
                     value = para_getter(value)
             except Exception as e:
                 value = None
@@ -7467,6 +7603,12 @@ class OTPmeObject(OTPmeBaseObject):
             msg = _("Policy not enabled for this object.")
             return callback.error(msg)
 
+        # Not where it goes with its object (a move to another site, a
+        # template).
+        if policy.admin_only and kwargs.get('verify_acls', True):
+            if not policy.check_permissions(callback=callback):
+                return callback.error()
+
         msg = _("Remove policy '{policy_name}' from {object_type} '{object_name}'?: ")
         msg = msg.format(policy_name=policy_name,
                         object_type=self.type,
@@ -8049,20 +8191,23 @@ class OTPmeObject(OTPmeBaseObject):
             # Get roles recursive.
             roles_result = []
             for role_uuid in self.roles:
+                role = backend.get_object(uuid=role_uuid)
+                # A disabled role grants nothing, neither to its own
+                # tokens nor to those of the roles in it. So before its
+                # child roles.
+                if skip_disabled and role and not role.enabled:
+                    continue
                 # Add child roles.
                 roles_result += get_roles(role_uuid,
                                         recursive=True,
+                                        skip_disabled=skip_disabled,
                                         return_type="instance")
                 # Add roles assigned to this object.
-                role = backend.get_object(uuid=role_uuid)
                 # Ignore orphan roles
                 if not role:
                     continue
                 if role in roles_result:
                     continue
-                if skip_disabled:
-                    if not role.enabled:
-                        continue
                 roles_result.append(role)
             # Get all role tokens.
             for role in roles_result:
@@ -8259,12 +8404,33 @@ class OTPmeObject(OTPmeBaseObject):
             result = "\n".join(result)
         return callback.ok(result)
 
-    @assigned_token_cache.cache_method()
     def is_assigned_token(
         self,
         token_uuid: str,
         checked_roles: Union[list,None]=None,
         ):
+        """ Whether the token is assigned to this object or one of its roles.
+
+        This and the other is_assigned_*() methods are not cached. Their
+        answer decides who gets in, and a cached answer outlived the
+        assignment: a worker of authd believes its instances for
+        config.cache_update_interval (30 s) without asking for the
+        checksum. When the object was written in that time, the caches
+        were cleared, and the worker then put the answer of its old
+        object back into the cache that all processes share. It came
+        after the clear, so every process took it for new and kept it
+        until any other object was written. A token taken out of an
+        access group or a role logged in for minutes (measured on
+        2026-12-02, more than 4 minutes). A key with the checksum of
+        the object only helped where the answer came from the object
+        itself, not where it came from a role or a parent group.
+
+        Without the cache, a login was not slower: login_benchmark
+        with 16 processes and access through a role, 17.8 logins/s
+        with the cache and 17.8 without, and 14 ms of authd CPU per
+        LDAP bind both ways. The methods walk lists, and the objects
+        they load are in the instance cache of the process.
+        """
         if checked_roles is None:
             checked_roles = []
         if token_uuid in self.tokens:
@@ -8282,12 +8448,12 @@ class OTPmeObject(OTPmeBaseObject):
             checked_roles.append((x_uuid, token_uuid))
         return False
 
-    @assigned_host_cache.cache_method()
     def is_assigned_host(
         self,
         host_uuid: str,
         checked_roles: Union[list,None]=None,
         ):
+        """ Not cached, see is_assigned_token(). """
         if checked_roles is None:
             checked_roles = []
         if host_uuid in self.hosts:
@@ -8305,12 +8471,12 @@ class OTPmeObject(OTPmeBaseObject):
             checked_roles.append((x_uuid, host_uuid))
         return False
 
-    @assigned_device_cache.cache_method()
     def is_assigned_device(
         self,
         device_uuid: str,
         checked_roles: Union[list,None]=None,
         ):
+        """ Not cached, see is_assigned_token(). """
         if checked_roles is None:
             checked_roles = []
         if device_uuid in self.devices:
@@ -8328,12 +8494,12 @@ class OTPmeObject(OTPmeBaseObject):
             checked_roles.append((x_uuid, device_uuid))
         return False
 
-    @assigned_role_cache.cache_method()
     def is_assigned_role(
         self,
         role_uuid: str,
         checked_roles: Union[list,None]=None,
         ):
+        """ Not cached, see is_assigned_token(). """
         if checked_roles is None:
             checked_roles = []
         if role_uuid in self.roles:
@@ -9019,36 +9185,35 @@ class OTPmeObject(OTPmeBaseObject):
         **kwargs,
         ):
         """ Return objects LDIF. """
-        # The answer goes out here and not in _get_ldif(). That one is
-        # cached, and callback.ok() hands the answer to the job instead
-        # of returning it, so the cache would hold what that returned
-        # and every later call would answer with nothing.
         ldif = self._get_ldif(_caller=_caller, **kwargs)
         return callback.ok(ldif, return_value=True)
 
-    @ldif_cache.cache_method()
     def _get_ldif(
         self,
-        attributes: Union[str,None]=None,
+        attributes: Union[str,list,None]=None,
         _caller: str="API",
-        verify_acls: bool=True,
         **kwargs,
         ):
-        """ The LDIF of the object, and nothing else.
+        """ The LDIF of the object as LDAP shows it to who asks.
 
-        Whoever asked for it is answered by get_ldif(). This is cached,
-        and a cached answer is handed back without anything being sent.
+        Not cached: who asks is no part of the key of ldif_cache, and
+        that decides what is in it.
         """
         text = False
         if _caller == "CLIENT":
             text = True
-        verify_acl_func = None
-        if verify_acls:
-            verify_acl_func = self.verify_acl
-        truncate_jpeg_photo = True
+        requested = None
         if attributes:
-            if "jpegPhoto" in attributes:
-                truncate_jpeg_photo = False
+            if isinstance(attributes, str):
+                attributes = attributes.split(",")
+            # LDAP attribute names are case insensitive.
+            requested = {x.strip().lower() for x in attributes}
+            # There is no objectClass without the DN, see get_ldif().
+            if "objectclass" in requested:
+                requested.add("dn")
+        truncate_jpeg_photo = True
+        if requested and "jpegphoto" in requested:
+            truncate_jpeg_photo = False
         object_ldif = self.ldif.copy()
         # The photo of a user is an object of its own, not part of the
         # LDIF (see data_objects/photo.py). Shown here all the same --
@@ -9058,11 +9223,16 @@ class OTPmeObject(OTPmeBaseObject):
             photo = read_photo(self.uuid)
             if photo:
                 object_ldif['jpegPhoto'] = [photo]
+        wanted = list(object_ldif)
+        if requested is not None:
+            wanted = [x for x in wanted if x.lower() in requested]
+        else:
+            on_request = get_on_request_attributes(auth_token=config.auth_token)
+            wanted = [x for x in wanted if x.lower() not in on_request]
+        visible = LDIFViewer().get_visible(wanted, self.type, self.acls)
         return get_ldif(ldif=object_ldif, text=text,
-                        attributes=attributes,
-                        verify_acl_func=verify_acl_func,
-                        truncate_jpeg_photo=truncate_jpeg_photo,
-                        **kwargs)
+                        attributes=visible,
+                        truncate_jpeg_photo=truncate_jpeg_photo)
 
     def get_object_classes(
         self,
@@ -9117,6 +9287,8 @@ class OTPmeObject(OTPmeBaseObject):
                 return callback.error()
 
         self._enabled = True
+        # This instance may have seen its time run out.
+        self._auto_disable_pending = False
         # Update index.
         self.update_index('enabled', True)
 
@@ -10569,17 +10741,23 @@ class OTPmeObject(OTPmeBaseObject):
             try:
                 # We are called from the enabled property. So we must not
                 # do any network stuff (e.g. node service shutdown).
+                # It says no without an exception.
+                exception = "refused"
                 self.disable(force=True,
                             offline=True,
                             verify_acls=False,
                             run_policies=False,
                             callback=callback)
-                object_disabled = True
-                self._write()
+                object_disabled = not self._enabled
+                if object_disabled:
+                    self._write()
             except Exception as e:
                 exception = e
                 object_disabled = False
                 config.raise_exception()
+            # Its time is over, whether it could be written or not.
+            if not object_disabled:
+                self._auto_disable_pending = True
             if log:
                 if object_disabled:
                     log_msg = _("{object_type} auto-disabled: {object_name}", log=True)[1]
@@ -11246,10 +11424,6 @@ class OTPmeObject(OTPmeBaseObject):
             if exception is True:
                 exception = ""
             return callback.error(exception)
-
-        # Config options may be defined per unit, so we need
-        # to clear the cache.
-        config_cache.invalidate()
 
         # Write object as soon as possible to release lock.
         return self._write(callback=callback)
@@ -12550,6 +12724,7 @@ class OTPmeObject(OTPmeBaseObject):
                 self.add_policy(policy_name=policy.name,
                                 force=True,
                                 verify_acls=False,
+                                check_permissions=not policy.admin_only,
                                 callback=callback)
 
         # We have to run unit policies before adding an object e.g. to reauth.
@@ -13636,7 +13811,6 @@ class OTPmeObject(OTPmeBaseObject):
                 msg = _("Config parameter not set.")
                 return callback.error(msg)
             self.del_index('config', parameter)
-            config_cache.invalidate()
             self.set_changelog(f"removed unknown config parameter '{parameter}'")
             return self._cache(callback=callback)
         # A realm holds no config parameters: nothing reads them. The
@@ -13704,7 +13878,6 @@ class OTPmeObject(OTPmeBaseObject):
                 # Popped first, see the end of this method.
                 self.config_params.pop(parameter)
                 self.config_params[parameter] = value
-                config_cache.invalidate()
                 if para_data.get('sensitive', False):
                     self.set_changelog(f"removed value from '{parameter}'")
                 else:
@@ -13724,6 +13897,36 @@ class OTPmeObject(OTPmeBaseObject):
                             value = value[0]
                 except Exception:
                     pass
+                # The last value. An empty list stops the walk up to the
+                # unit and the site (see _get_config_parameter()), so
+                # leaving one behind would turn the parameter off for this
+                # object without anybody seeing it. Below the site the
+                # parameter goes, and the object takes the value above it
+                # again. Whoever wants it off sets it empty (allow_empty).
+                #
+                # On a site nothing is above it. A parameter without a
+                # default goes there too: unset and empty mean the same at
+                # the end of the walk. One with a default stays, the way
+                # it cannot be removed with -d alone (below): emptied it
+                # would no longer mean its default. If the default is
+                # empty itself, an empty list is the default.
+                current_value = self.config_params.get(parameter)
+                if isinstance(current_value, list) and current_value == [value]:
+                    site_default = None
+                    if self.type == "site":
+                        site_default = para_data.get('default', None)
+                    if site_default:
+                        msg = _("Config parameter has a default and its last value cannot be removed from a site: {parameter}")
+                        msg = msg.format(parameter=parameter)
+                        return callback.error(msg)
+                    if site_default is None:
+                        self.config_params.pop(parameter)
+                        self.del_index('config', parameter)
+                        if para_data.get('sensitive', False):
+                            self.set_changelog(f"removed last value from '{parameter}', removed config parameter")
+                        else:
+                            self.set_changelog(f"removed last value '{changelog_value}' from '{parameter}', removed config parameter")
+                        return self._cache(callback=callback)
                 try:
                     self.config_params[parameter].remove(value)
                 except KeyError:
@@ -13733,7 +13936,6 @@ class OTPmeObject(OTPmeBaseObject):
                     msg = _("Config parameter does not have value: {value}")
                     msg = msg.format(value=value)
                     return callback.error(msg)
-                config_cache.invalidate()
                 if para_data.get('sensitive', False):
                     self.set_changelog(f"removed value from '{parameter}'")
                 else:
@@ -13775,7 +13977,6 @@ class OTPmeObject(OTPmeBaseObject):
                     msg = _("Config parameter not set.")
                     return callback.error(msg)
                 self.del_index('config', parameter)
-                config_cache.invalidate()
                 self.set_changelog(f"removed config parameter '{parameter}'")
                 return self._cache(callback=callback)
         try:
@@ -13786,6 +13987,26 @@ class OTPmeObject(OTPmeBaseObject):
             msg = _("Config parameter not valid for object type: {object_type}")
             msg = msg.format(object_type=self.type)
             return callback.error(msg)
+        # An empty value ("" from the command line) turns the parameter
+        # off for this object: it stops the walk up to the unit and the
+        # site. Only where the parameter allows it, see allow_empty in
+        # register_config_parameter(). [] is not taken as asking for it:
+        # that is what a site gets written as the default of a list
+        # parameter whose default is empty.
+        #
+        # Elsewhere "" goes to the setter as it always did. Some setters
+        # make [] of it themselves, and some refuse it with their own
+        # message.
+        set_empty = False
+        if isinstance(value, str) and value == "":
+            set_empty = para_data.get('allow_empty', False)
+        if set_empty:
+            if append:
+                msg = _("An empty value cannot be added: {parameter}")
+                msg = msg.format(parameter=parameter)
+                return callback.error(msg)
+            if value_type == list:
+                value = []
         try:
             warn_if_exists = para_data['warn_if_exists']
         except KeyError:
@@ -13829,8 +14050,9 @@ class OTPmeObject(OTPmeBaseObject):
             return callback.error(msg)
         # Resolve value. The setter gets the append flag because a list
         # parameter may need to validate the new values against the ones we
-        # already have (e.g. only one VLAN per site).
-        if para_setter:
+        # already have (e.g. only one VLAN per site). Not for an empty
+        # value: there is nothing to resolve or to check access to.
+        if para_setter and not set_empty:
             try:
                 value = para_setter(value,
                                 config_object=self,
@@ -13851,7 +14073,7 @@ class OTPmeObject(OTPmeBaseObject):
             msg = msg.format(parameter=parameter, value_type=value_type)
             return callback.error(msg)
 
-        if valid_values:
+        if valid_values and not set_empty:
             if value not in valid_values:
                 msg = _("Invalid value: {param}: {val}")
                 msg = msg.format(param=parameter, val=value)
@@ -13886,8 +14108,6 @@ class OTPmeObject(OTPmeBaseObject):
 
         # add_index() ignores a name that is already there (e.g. append).
         self.add_index('config', parameter)
-
-        config_cache.invalidate()
 
         # Record the change in the object changelog. The action text only names
         # the parameter (see the object_changelog decorator); append the actual
@@ -13940,7 +14160,7 @@ class OTPmeObject(OTPmeBaseObject):
                 msg = _("Parameter not set: {parameter}")
                 msg = msg.format(parameter=parameter)
                 return callback.error(msg)
-            if para_getter:
+            if para_getter and not is_empty_value(value):
                 value = para_getter(value)
             return callback.ok(value)
         config_params = {}
@@ -13967,7 +14187,7 @@ class OTPmeObject(OTPmeBaseObject):
             except Exception:
                 para_getter = None
             value = self.config_params[para]
-            if para_getter:
+            if para_getter and not is_empty_value(value):
                 try:
                     value = para_getter(value)
                 except Exception as e:

@@ -472,11 +472,16 @@ a.navbar-user:hover {
   color: #1c1e21;
   box-sizing: border-box;
 }
-/* OATH OTP field: centered + spaced-out digits for legibility.
-   Password fields keep the normal look. */
-.deploy-card input[type="text"] {
-  letter-spacing: 4px;
-  text-align: center;
+.deploy-card select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #ccd0d5;
+  border-radius: 8px;
+  font-size: 15px;
+  margin-bottom: 14px;
+  background-color: #fff;
+  color: #1c1e21;
+  box-sizing: border-box;
 }
 .deploy-card input[type="text"]:focus,
 .deploy-card input[type="password"]:focus {

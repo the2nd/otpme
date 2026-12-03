@@ -94,15 +94,28 @@ sets it in the SSO portal, an administrator with **pin**.
 **tiqr_require_pin** in **otpme**(7) makes it a must.
 
 **otp_push**  
-A password that has an OTP sent to the user. The token has a password of
-its own, the push password, made when the token is added. A login with
-it always fails, and is not counted as a failed login. Instead another
-OTP token of the same user makes an OTP (**push_token**), and a script
-sends it to the user, e.g. by SMS. The user then logs in with that OTP,
-which the OTP token checks. The script is **default_otp_push_script** in
-**otpme**(7), or the one of **push_script** below.  
-Not finished: where the push is sent to is still a value on the token,
-not the phone number of the user.
+A password, and an OTP that is sent to the user, e.g. by SMS or by mail.
+The token has a password of its own, the push password, made when the
+token is added. The user logs in twice. The first login, with the push
+password, fails and has an OTP of six digits sent. It is not counted as
+a failed login. The second login is with the push password and the OTP
+behind it, as one word: **secret** and **123456** are
+**secret123456**.  
+Both are normal logins. So this also works with a program that asks for
+a password only once, e.g. a VPN client, a graphical login or an
+application that uses LDAP. It does not work with MSCHAP and 802.1X.  
+The OTP is good for five minutes, for one login, and for the access
+group the user logged in to. A wrong OTP is counted as a failed login,
+and after three wrong ones with the right password the OTP is gone.
+Within a minute no other OTP is sent, and within an hour not more than
+**otp_push_max_per_hour**, see **otpme**(7). After that the push
+password is counted as a failed login, too.  
+How the OTP gets to the user is under **OTP Push Token** below.  
+The SSO portal asks for the OTP on a page of its own, after the push
+password. There the OTP is typed alone.  
+On another site the home site of the user makes, sends and checks the
+OTP, also if it trusts that site. So it has to be reachable. Failed
+logins count on the site of the login.
 
 **script_otp**  
 A one-time password that a script of yours checks, not OTPme.
@@ -1156,28 +1169,80 @@ here because the type shares its commands with the OTP tokens.
 
 ## OTP Push Token
 
-**push_token *token* *otp_token***  
-Which OTP token of the same user the pushed OTP is made from. By name,
-not as a path, and it has to be an OTP token.
+A script sends the OTP. A new token gets the one of
+**default_otp_push_script**, see **otpme**(7). The **push_script.sh**
+that OTPme ships sends it by mail. For SMS you have to write your own.
 
-**phone_number *token* \[*number*\]**  
-Where the OTP is sent.  
-This is a value on the token, not the phone number of the user — see
-**otp_push** under **TOKEN TYPES** above.
+It runs on a node, as **PUSH_SCRIPT_USER** of **otpme.conf**(5). It is
+called with three arguments:
 
-**push_script *token* *script***  
-The script that delivers it. Without one the default of the realm is
-used, **default_otp_push_script** in **otpme**(7).
+> 1.  the user name,
+>
+> 2.  the phone number, if the OTP is sent by SMS, else empty,
+>
+> 3.  the mail address, if it is sent by mail, else empty.
+
+**PUSH_TYPE** in its environment is **sms** or **mail**. The OTP is in
+**OTP**. It is not an argument, as every user of the node can see those.
+
+The script of **default_otp_push_script** also gets the access data of
+the gateway, in **API_URL**, **API_USERNAME**, **API_KEY** and
+**API_PASSWORD**. They are the parameters **push_token_api_url** and so
+on, see **otpme**(7). For the mail it gets the SMTP relay
+(**smtp_relay_server** and so on) in **SMTP_SERVER**, **SMTP_PORT**,
+**SMTP_STARTTLS**, **SMTP_AUTH**, **SMTP_USERNAME** and
+**SMTP_PASSWORD**, and **push_token_mail_from** in **MAIL_FROM**. The
+user name and the password are there only with **smtp_relay_auth**.  
+One that is not set is not there. Another script set with
+**push_script** gets none of them.
+
+The login waits for the script for up to 20 seconds. A script that ends
+with an error makes the OTP useless.
+
+**push_script *token* *script* **--** \[*script_options*\]**  
+Set the script that sends the OTP, e.g. **scripts/send_otp.sh**. Needs
+the ACL **assign** on the script.  
+Without options it is called as above, which is the same as **%USERNAME
+%PHONE_NUMBER %MAIL \[OTP\]**: **%***NAME* is an argument,
+**\[***NAME***\]** an environment variable.
+
+**push_target *token* **mail**\|**sms** \[*target*\] \[*address*\]**  
+Set how the OTP is sent, and where to. **push_token_types** says which
+of the two are allowed, see **otpme**(7). The targets are:
+
+**mail**  
+The mail address of the user, from the attribute **mail**. Only for
+**mail**, and the default there.
+
+**recovery_mail**  
+The recovery mail address of the user. Only for **mail**.
+
+**mobile**  
+The phone number of the user, from the attribute **mobile**. Only for
+**sms**, and the default there.
+
+**custom**  
+The *address*, which is kept in the token. A phone number has to be like
+**+491701234567**.  
+An admin may always set one, others only with
+**push_token_custom_address**, and a phone number only if it starts with
+one of **push_token_phone_prefixes**.
+
+With **push_token_mail_attribute** or **push_token_phone_attribute** the
+OTP always goes to the address in that attribute of the user, and there
+is no target to choose.  
+If there is no address, no OTP is sent. OTPme does not use another one.
+A token with nothing set sends to **mail**.  
+Needs the ACL **edit:push_target**. **show_config** shows the target
+with **view:push_target** and the address with **view:push_address**.
 
 **password** \[**--generate**\] \[**--weak-password**\] *token* \[*password*\]  
 Set the password of the token. See the password token above for
 **--weak-password**.
 
-**enable_mschap *token* / **disable_mschap** *token***  
-Allow this token for MSCHAP, or stop allowing it.
-
-**remove_nt_hash *token***  
-Remove the NT hash used for MSCHAP.
+**test *token***  
+Asks for the push password and sends an OTP, to test the script. No
+login takes that OTP.
 
 ## FIDO2
 
@@ -1395,9 +1460,8 @@ brackets:
 > (counter_check_range), change_encrypt_public_key (encrypt_public_key),
 > change_key_type (key_type), change_mode (mode), change_offline_expiry
 > (offline_expiry), change_offline_unused_expiry
-> (offline_unused_expiry), change_password (password),
-> change_phone_number (phone_number), change_pin (pin),
-> change_push_script (push_script), change_push_token (push_token),
+> (offline_unused_expiry), change_password (password), change_pin (pin),
+> change_push_script (push_script), change_push_target (push_target),
 > change_sign_public_key (sign_public_key), change_ssh_public_key
 > (ssh_public_key), change_timedrift_tolerance (timedrift_tolerance),
 > change_validity_time (validity_time), del_sign, deploy,

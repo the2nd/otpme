@@ -19,14 +19,16 @@ from otpme.lib.exceptions import *
 
 logger = config.logger
 
-def run(script_uuid, options, username, otp, phone_number=None,
-    script_type=None, user=None, group=None, groups=None, **kwargs):
+def run(script_uuid, options, username, otp, phone_number=None, mail=None,
+    push_type=None, token_uuid=None, script_type=None, user=None, group=None,
+    groups=None, **kwargs):
     """ Run push script to deliver OTP to user. """
     # Create dictionary with variables that will be passed to delivery script.
     variables = {}
     variables["username"] = username
     variables["otp"] = otp
     variables["phone_number"] = phone_number
+    variables["mail"] = mail
 
     result = backend.search(object_type="script",
                             attribute="uuid",
@@ -44,6 +46,18 @@ def run(script_uuid, options, username, otp, phone_number=None,
     _script = decode(s.script, "base64")
     script_signatures = s.signatures
 
+    # The access data of the gateway. Only in the environment and not in
+    # the variables: those may be used as arguments, which anybody sees.
+    script_env = os.environ.copy()
+    # No option: the tokens there are have theirs stored.
+    if push_type:
+        script_env["PUSH_TYPE"] = push_type
+    token = None
+    if token_uuid:
+        token = backend.get_object(object_type="token", uuid=token_uuid)
+    if token:
+        script_env.update(token.get_api_env(s.uuid))
+
     # Run push script.
     script_returncode, \
     script_stdout, \
@@ -53,13 +67,11 @@ def run(script_uuid, options, username, otp, phone_number=None,
                             options=options,
                             script=_script,
                             variables=variables,
+                            script_env=script_env,
                             signatures=script_signatures,
                             user=user, group=group,
                             groups=groups,
                             call=False)
-    # Make sure script output is string.
-    script_stdout = script_stdout.decode()
-    script_stderr = script_stderr.decode()
     # Check push script returncode.
     if script_returncode != 0:
         msg = _("Push script failed: {error}")

@@ -398,8 +398,8 @@ cmd_help = {
 
 
     'do_sync'      : {
-                    '_cmd_usage_help' : _('Usage: otpme-tool do_sync [--realm <realm>] [--site <site>] [--resync] [--offline] [--sync-older-objects] [--ignore-changed-objects] [--remove-orphan-objects] {objects|token_counters|used_otps|nsscache|ssh_authorized_keys}'),
-                    'cmd'   :   '--realm :"realm": --site :"site": --resync :resync=True: --ignore-changed-objects :ignore_changed_objects=True: --sync-older-objects :sync_older_objects=True: --remove-orphan-objects :remove_orphan_objects=True: --offline :offline=True: <|object|>',
+                    '_cmd_usage_help' : _('Usage: otpme-tool do_sync [--realm <realm>] [--site <site>] [--resync] [--offline] [--sync-older-objects] [--ignore-changed-objects] [--remove-orphan-objects] [--request-site-cert] {objects|sites|token_counters|used_otps|nsscache|ssh_authorized_keys}'),
+                    'cmd'   :   '--realm :"realm": --site :"site": --resync :resync=True: --ignore-changed-objects :ignore_changed_objects=True: --sync-older-objects :sync_older_objects=True: --remove-orphan-objects :remove_orphan_objects=True: --request-site-cert :request_site_cert=True: --offline :offline=True: <|object|>',
                     '_help' :   {
                                     'cmd'                       : _('Do a manual hostd sync.'),
                                     '--realm <realm>'           : _('Realm to sync.'),
@@ -409,6 +409,7 @@ cmd_help = {
                                     '--sync-older-objects'      : _('Sync objects even if they are older than the local ones.'),
                                     '--ignore-changed-objects'  : _('Sync objects even if they changed while syncing.'),
                                     '--remove-orphan-objects'   : _('Remove local objects of types this host no longer syncs.'),
+                                    '--request-site-cert'       : _('Take the site certs from the peer, e.g. after a renew_cert of a site (sites only).'),
                                 },
                 },
 

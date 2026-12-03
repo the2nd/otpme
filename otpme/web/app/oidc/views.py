@@ -312,45 +312,40 @@ def discovery():
 # ---------------------------------------------------------------------------
 
 
-@oidc_bp.route('/avatar/<string:user_uuid>', methods=['GET'])
-def avatar(user_uuid):
-    """ Public avatar endpoint -- serves user.photo as image/jpeg.
+@oidc_bp.route('/avatar/<string:client_uuid>/<string:user_uuid>/<string:signature>',
+            methods=['GET'])
+def avatar(client_uuid, user_uuid, signature):
+    """ Serves user.photo as image/jpeg, in the size the client wants
+    (oidc_avatar_dimensions).
 
     Used by RPs that follow the ``picture`` claim as a downloadable
     URL (e.g. Nextcloud user_oidc) rather than consuming a data: URI
-    inline. The user UUID is the obscurity guard; UUIDs aren't
-    enumerable and the URL is only minted into tokens that already
-    identify the holder.
+    inline. Nobody is logged in here, and the UUID of a user is no
+    secret (LDAP has it as entryUUID): ssod checks the signature, which
+    only the claim carries.
 
-    Accepts the UUID with or without ``.jpg`` suffix (helps caches /
+    Accepts the signature with or without ``.jpg`` suffix (helps caches /
     browsers infer the file type). ``<string:>`` (not ``<path:>``)
-    rejects slashes in the segment, and we further enforce a strict
-    UUID format check before passing through to ssod -- defense in
-    depth against weird path strings landing in the audit log.
+    rejects slashes in the segments, and we further enforce a strict
+    format before passing through to ssod -- defense in depth against
+    weird path strings landing in the audit log.
     """
-    return _avatar_response(user_uuid)
-
-
-@oidc_bp.route('/avatar/<string:client_uuid>/<string:user_uuid>', methods=['GET'])
-def client_avatar(client_uuid, user_uuid):
-    """ The avatar in the size the client wants (oidc_avatar_dimensions).
-    This is the URL the picture claim carries; the one without a client
-    is kept for the tokens issued before. """
-    return _avatar_response(user_uuid, client_uuid=client_uuid)
-
-
-def _avatar_response(user_uuid, client_uuid=None):
+    import re
     import base64
     from otpme.lib import stuff
-    if user_uuid.endswith('.jpg'):
-        user_uuid = user_uuid[:-4]
+    if signature.endswith('.jpg'):
+        signature = signature[:-4]
     if not stuff.is_uuid(user_uuid):
         return make_response('', 404)
-    command_args = {'user_uuid': user_uuid}
-    if client_uuid is not None:
-        if not stuff.is_uuid(client_uuid):
-            return make_response('', 404)
-        command_args['client_uuid'] = client_uuid
+    if not stuff.is_uuid(client_uuid):
+        return make_response('', 404)
+    if not re.fullmatch('[0-9a-f]{64}', signature):
+        return make_response('', 404)
+    command_args = {
+                    'user_uuid'     : user_uuid,
+                    'client_uuid'   : client_uuid,
+                    'signature'     : signature,
+                    }
     status, response = _send_oidc_command('oidc_avatar', command_args)
     if status is None or not status:
         return make_response('', 404)
@@ -363,7 +358,8 @@ def _avatar_response(user_uuid, client_uuid=None):
         return make_response('', 404)
     resp = make_response(photo_bytes, 200)
     resp.headers['Content-Type'] = 'image/jpeg'
-    resp.headers['Cache-Control'] = 'public, max-age=86400'
+    # Private: the URL is for whoever got the claim.
+    resp.headers['Cache-Control'] = 'private, max-age=86400'
     return resp
 
 

@@ -14,6 +14,11 @@ Users mount it on their hosts with a token, see
 below.
 A share can be encrypted.
 .PP
+After a mount the host sets a larger readahead on the mountpoint with \fBsudo\fR.
+That needs \fBBIN_DIR\fR in \fI/etc/otpme/otpme.conf\fR and the sudo rule that comes with OTPme on every host where users mount shares, see
+.BR otpme\-mount (1).
+Without them a mount still works, only slower on large reads.
+.PP
 A share has two scripts.
 The \fBadd script\fR runs once, when the share is added, on the node that adds it.
 It creates the directory of the share.

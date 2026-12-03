@@ -45,6 +45,7 @@ Only an admin may.
 .B del \fItrash_id\fR
 Remove the entry for good.
 It names the objects of the entry and asks first; \fB\-f\fR does not ask.
+Anyone else than an admin removes only their own, and only where \fBallow_non_admin_trash_empty\fR allows it (default: true), the same as for \fBempty\fR.
 .TP
 .B empty
 Remove every entry for good.

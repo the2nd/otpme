@@ -340,17 +340,24 @@ Show for each site and sync type when the last sync run started, and how it went
 Every user may run it.
 On a node the objects of its own site are not listed, see \fBsync\fR.
 .TP
-\fBdo_sync\fR [\fB\-\-realm\fR \fIrealm\fR] [\fB\-\-site\fR \fIsite\fR] [\fB\-\-resync\fR] [\fB\-\-offline\fR] [\fB\-\-sync\-older\-objects\fR] [\fB\-\-ignore\-changed\-objects\fR] [\fB\-\-remove\-orphan\-objects\fR] \fIsync_type\fR
+\fBdo_sync\fR [\fB\-\-realm\fR \fIrealm\fR] [\fB\-\-site\fR \fIsite\fR] [\fB\-\-resync\fR] [\fB\-\-offline\fR] [\fB\-\-sync\-older\-objects\fR] [\fB\-\-ignore\-changed\-objects\fR] [\fB\-\-remove\-orphan\-objects\fR] [\fB\-\-request\-site\-cert\fR] \fIsync_type\fR
 Do a sync here and now, without hostd: it connects to syncd itself and waits until the sync is done.
 It works when hostd does not run.
 If it cannot connect, it uses what an earlier sync left in the sync cache on disk.
+That cache has no \fBsites\fR, so that type fails then.
 Only root may do this.
-The sync types: \fBobjects\fR, \fBtoken_counters\fR, \fBused_otps\fR, \fBnsscache\fR and \fBssh_authorized_keys\fR, which also writes the \fBauthorized_keys\fR files.
+The sync types: \fBobjects\fR, \fBsites\fR, \fBtoken_counters\fR, \fBused_otps\fR, \fBnsscache\fR and \fBssh_authorized_keys\fR, which also writes the \fBauthorized_keys\fR files.
 .RS
 .TP
 .B \-\-realm \fIrealm\fR, \-\-site \fIsite\fR
 The site to sync with.
 The default is the site of this host.
+.br
+\fBsites\fR gets the realm and the sites from this one site, and deletes none.
+A host, and a node that is not the master node, sync them from their own site only.
+The master node cannot do that, it needs \fB\-\-site\fR: any site on the realm master site, else the realm master site.
+It does nothing while its site is in maintenance.
+On a node the OTPme daemons have to run.
 .TP
 .B \-\-resync
 Compare every object, not only the ones that changed since the last sync.
@@ -370,6 +377,10 @@ Also take objects that changed on the site while the sync ran.
 Also remove local objects of a type this host no longer syncs.
 A normal sync never names those objects, so nothing else takes them away.
 It runs only after a sync that finished and left no object behind.
+.TP
+.B \-\-request\-site\-cert
+Take the site certs anew, see \fBsync\fR.
+For \fBsites\fR only.
 .RE
 .TP
 .B force_sync \fIobject_id\fR

@@ -33,6 +33,8 @@ from otpme.lib import multiprocessing
 from otpme.lib.audit import emit_audit
 from otpme.lib.protocols.oidc_helpers import verify_pkce as _verify_pkce_helper
 from otpme.lib.protocols.oidc_helpers import compute_acr as _compute_acr_helper
+from otpme.lib.protocols.oidc_helpers import sign_avatar as _sign_avatar
+from otpme.lib.protocols.oidc_helpers import verify_avatar as _verify_avatar
 from otpme.lib import stuff
 from otpme.lib.encoding.base import encode
 from otpme.lib.encoding.base import decode
@@ -45,6 +47,7 @@ from otpme.lib.protocols.otpme_server import OTPmeServer1
 from otpme.lib.daemon.clusterd import add_cluster_state
 from otpme.lib.daemon.clusterd import cluster_sync_state_delete
 from otpme.lib.token.tiqr import tiqr as tiqr_token
+from otpme.lib.token.otp_push import otp_push as otp_push_token
 from otpme.lib.classes.otpme_object import DEFAULT_INFO_LANGUAGE
 from otpme.lib.classes.data_objects.photo import read_photo
 from otpme.lib.classes.data_objects.photo import resize_image
@@ -149,6 +152,14 @@ MAINTENANCE_COMMANDS = (
     "disable_totp_token",
     "change_totp_pin",
     "change_tiqr_pin",
+    "otp_push_add_begin",
+    "otp_push_add_verify",
+    "otp_push_target_begin",
+    "otp_push_target_verify",
+    "change_otp_push_password",
+    "del_otp_push_token",
+    "enable_otp_push_token",
+    "disable_otp_push_token",
     "promote_token",
     "set_admin_access_state",
     "set_recovery_mail",
@@ -182,7 +193,7 @@ SSO_RECOVERY_TOKEN_BYTES = 32
 # attestation, tiqr enrollment grant, plain-password change). Adding
 # a new token type = add a branch in ``recovery_deploy_begin`` +
 # ``recovery_deploy_verify`` + this tuple.
-SSO_RECOVERY_DEPLOY_TYPES = ("totp", "fido2", "tiqr", "password")
+SSO_RECOVERY_DEPLOY_TYPES = ("totp", "fido2", "tiqr", "otp_push", "password")
 
 # Object types a portal may hand the home site of a user, see
 # OTPmeSsoP1.sso_mirror_portal_objects().
@@ -193,7 +204,7 @@ MIRROR_PORTAL_OBJECT_TYPES = ("role", "accessgroup")
 # makes promoting it meaningful: you can see the thing you are choosing.
 # Passkeys are deliberately out -- they are meant as peers of the login
 # token, not as the token the recovery flow looks for.
-PROMOTABLE_TOKEN_TYPES = ("tiqr", "fido2", "totp")
+PROMOTABLE_TOKEN_TYPES = ("tiqr", "fido2", "totp", "otp_push")
 
 # Name prefixes are built by OTPmeSsoP1._token_name_prefix(), which is
 # the one place both ends go through: the add flows name tokens with it
@@ -213,12 +224,14 @@ MGMT_ALLOW_PARAMS = {
             "fido2":    "sso_allow_fido2_mgmt",
             "tiqr":     "sso_allow_tiqr_mgmt",
             "totp":     "sso_allow_totp_mgmt",
+            "otp_push": "sso_allow_otp_push_mgmt",
             }
 
 # Token types the portal can provision, and the parameter that says
 # whether a user may be handed one. Order is what the deploy page shows.
-DEPLOY_TOKEN_TYPES = ("totp", "fido2", "tiqr", "password")
+DEPLOY_TOKEN_TYPES = ("totp", "fido2", "tiqr", "otp_push", "password")
 DEPLOY_ALLOW_PARAMS = {
+            "otp_push": "sso_allow_otp_push_deploy",
             "totp":     "sso_allow_totp_deploy",
             "fido2":    "sso_allow_fido2_deploy",
             "tiqr":     "sso_allow_tiqr_deploy",
@@ -233,6 +246,7 @@ DEPLOY_TYPE_ENABLED_PARAMS = {
             "fido2":    "sso_allow_fido2",
             "tiqr":     "sso_allow_tiqr",
             "totp":     "sso_allow_totp",
+            "otp_push": "sso_allow_otp_push",
             }
 
 REGISTER_BEFORE = []
@@ -846,6 +860,10 @@ class OTPmeSsoP1(OTPmeServer1):
                 if forward_args is None:
                     return self.build_response(False,
                             {'message':'tiqr is not enabled.', 'status':False})
+            if token_type == "otp_push" \
+            and self._push_enroll_refused("deploy_begin", user):
+                return self.build_response(False,
+                        {'message':'PUSH_NOT_ALLOWED', 'status':False})
             return self.ssod_redirect_command(command="deploy_begin",
                                             user=user,
                                             command_args=forward_args,
@@ -883,6 +901,10 @@ class OTPmeSsoP1(OTPmeServer1):
             log_msg = log_msg.format(user_name=user.name)
             self.logger.info(log_msg)
             return self.build_response(True, response)
+        if token_type == "otp_push" \
+        and self._push_enroll_refused("deploy_begin", user):
+            return self.build_response(False,
+                    {'message':'PUSH_NOT_ALLOWED', 'status':False})
         # Remove old sso-deploy token if it exists (e.g. from a previous
         # attempt). Our own staging slot only -- another portal's
         # half-finished deploy is none of our business.
@@ -946,6 +968,20 @@ class OTPmeSsoP1(OTPmeServer1):
             log_msg = log_msg.format(user_name=user.name)
             self.logger.info(log_msg)
             return self.build_response(True, response)
+        if token_type == "otp_push":
+            push_id, error = self._push_enroll_begin(user, deploy_name,
+                                                    command_args,
+                                                    device_name)
+            if error is not None:
+                return self.build_response(False,
+                                {'message':error, 'status':False})
+            response = {
+                        'token_type'                : token_type,
+                        'deploy_token_name'         : deploy_name,
+                        'deploy_login_token_name'   : login_token_name,
+                        'push_id'                   : push_id,
+                    }
+            return self.build_response(True, response)
         # Create sso-deploy token (OATH or FIDO2) under the user.
         try:
             user.add_token(token_name=deploy_name,
@@ -963,12 +999,12 @@ class OTPmeSsoP1(OTPmeServer1):
             log_msg = log_msg.format(user_name=user.name, e=e)
             self.logger.critical(log_msg)
             response = {'message':'DEPLOY_FAILED', 'status':False}
-            return self.build_response(status, response)
+            return self.build_response(False, response)
         # Get deploy token.
         deploy_token = user.token(deploy_name)
         if not deploy_token:
             response = {'message':'DEPLOY_FAILED', 'status':False}
-            return self.build_response(status, response)
+            return self.build_response(False, response)
         # Build response.
         response = {
                     'token_type'                : token_type,
@@ -1012,7 +1048,7 @@ class OTPmeSsoP1(OTPmeServer1):
             log_msg = log_msg.format(e=e)
             self.logger.warning(log_msg)
             response = {'message':'DEPLOY_FAILED', 'status':False}
-            return self.build_response(status, response)
+            return self.build_response(False, response)
         # No PIN: the user chooses it with the first code, see
         # _deploy_check_pin(). The one add_token() made stays inside,
         # only for checking that code.
@@ -1022,6 +1058,190 @@ class OTPmeSsoP1(OTPmeServer1):
         log_msg = log_msg.format(user_name=user.name, token_type=token_type)
         self.logger.info(log_msg)
         return self.build_response(True, response)
+
+    def _push_enroll_refused(self, command, user):
+        """ Is a push token not to be set up here (trusts)?
+
+        The site of the portal sees the push password and hands on where
+        the OTP goes: it could have put an address of its own there, and
+        the OTP that confirms it would go to that address too. So it is
+        asked on both sites, each by its own list. """
+        reason = None
+        if user.site != config.site:
+            if not self._trusts_user_home_site(user, "sso_allow_otp_push_trusts"):
+                reason = f"site {user.site} not in sso_allow_otp_push_trusts"
+            else:
+                # Not one that could not be used to sign in here.
+                my_site = backend.get_object(object_type="site",
+                                            uuid=config.site_uuid)
+                if my_site.get_config_parameter("sso_allow_otp_push") is False:
+                    reason = "sso_allow_otp_push=False"
+        elif self._from_other_site_node():
+            if not self._site_trusts_site(self.peer.site,
+                                        "sso_allow_otp_push_trusts"):
+                reason = f"peer site {self.peer.site} not in sso_allow_otp_push_trusts"
+        if reason is None:
+            return False
+        log_msg = _("Push token refused: {command}: {user}: {reason}", log=True)[1]
+        log_msg = log_msg.format(command=command, user=user.name, reason=reason)
+        self.logger.info(log_msg)
+        return True
+
+    def _add_push_options(self, user, response, key):
+        """ Home side: the ways the user may have the OTP sent. Without
+        any, or without the trust, the type is not offered. """
+        if "otp_push" not in response[key]:
+            return
+        options = []
+        if not self._push_enroll_refused("push_options", user):
+            options = otp_push_token.get_push_options(user)
+        if options:
+            response['push_options'] = [list(x) for x in options]
+            return
+        response[key] = [x for x in response[key] if x != "otp_push"]
+
+    def _drop_untrusted_push(self, user, response, key):
+        """ As _drop_untrusted_tiqr(), for push tokens. """
+        if not isinstance(response, dict):
+            return response
+        types = response.get(key)
+        if not isinstance(types, list) or "otp_push" not in types:
+            return response
+        if not self._push_enroll_refused("push_options", user):
+            return response
+        response = dict(response)
+        response.pop('push_options', None)
+        response[key] = [x for x in types if x != "otp_push"]
+        return response
+
+    def _push_choice(self, user, command_args):
+        """ How the user wants the OTP sent: (type, target, address).
+        None for what the page does not offer. """
+        push_type = command_args.get('push_type')
+        push_target = command_args.get('push_target')
+        push_address = command_args.get('push_address')
+        if not isinstance(push_type, str) \
+        or not isinstance(push_target, (str, type(None))) \
+        or not isinstance(push_address, (str, type(None))):
+            return None
+        # An address only where the page offers one.
+        options = otp_push_token.get_push_options(user)
+        if (push_type, push_target or None) not in [x[:2] for x in options]:
+            return None
+        return push_type, push_target or None, push_address or None
+
+    def _push_send_enroll_otp(self, token, target=None):
+        """ Send the OTP that confirms an address: the one of <token>, or
+        a new <target> for it. Returns (push ID, error). """
+        try:
+            return token.send_otp(otp_push_token.ENROLL_GROUP, target), None
+        except LimitReached as e:
+            self.logger.warning(str(e))
+            return None, "PUSH_LIMIT"
+        except Exception as e:
+            log_msg = _("Error sending OTP to user: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            self.logger.warning(log_msg)
+            return None, "PUSH_FAILED"
+
+    def _push_enroll_begin(self, user, token_name, command_args,
+        device_name=None):
+        """ Make the push token <token_name> as the user wants it and
+        send the OTP that confirms its address. The token is in no
+        access group, role or group until that OTP came back.
+
+        Returns (push ID, error). With an error there is no token. """
+        password = command_args.get('push_password')
+        if not isinstance(password, str) or not password:
+            return None, "Password required."
+        if command_args.get('push_password_confirm') != password:
+            return None, "Passwords do not match."
+        target = self._push_choice(user, command_args)
+        if target is None:
+            return None, "PUSH_NOT_ALLOWED"
+        callback = self.get_callback()
+        callback.raise_exception = True
+        error = "DEPLOY_FAILED"
+        try:
+            # What the password policy says is for the user.
+            user.add_token(token_name=token_name,
+                            token_type="otp_push",
+                            password=password,
+                            no_token_infos=True,
+                            force=True,
+                            verify_acls=False,
+                            run_policies=True,
+                            callback=callback)
+            user._write(callback=callback)
+            token = user.token(token_name)
+            if not token:
+                return None, error
+            token.set_push_target(*target, callback=callback)
+            # What its owner calls it, see deploy_begin().
+            if device_name:
+                token.change_device_name(device_name,
+                                        force=True,
+                                        verify_acls=False,
+                                        run_policies=False,
+                                        callback=callback)
+            token._write(callback=callback)
+        except Exception as e:
+            log_msg = _("Failed to add push token for user '{user}': {e}", log=True)[1]
+            log_msg = log_msg.format(user=user.name, e=e)
+            self.logger.warning(log_msg)
+            self._push_enroll_drop(user, token_name)
+            return None, str(e) or error
+        push_id, error = self._push_send_enroll_otp(token)
+        if error is None:
+            log_msg = _("Push token enrollment started for user '{user}'.", log=True)[1]
+            log_msg = log_msg.format(user=user.name)
+            self.logger.info(log_msg)
+            return push_id, None
+        self._push_enroll_drop(user, token_name)
+        return None, error
+
+    def _push_enroll_drop(self, user, token_name):
+        """ Remove a push token that was not confirmed. """
+        callback = self.get_callback()
+        try:
+            if not user.token(token_name):
+                return
+            user.del_token(token_name=token_name,
+                            force=True,
+                            verify_acls=False,
+                            run_policies=False,
+                            add_to_trash=False,
+                            callback=callback)
+            user._write(callback=callback)
+        except Exception as e:
+            log_msg = _("Failed to remove unconfirmed push token of user '{user}': {e}", log=True)[1]
+            log_msg = log_msg.format(user=user.name, e=e)
+            self.logger.warning(log_msg)
+
+    def _push_enroll_verify(self, user, token, token_data):
+        """ Check the OTP that confirms the address. Returns an error or
+        None. After the third wrong one the user has to start again. """
+        error = self._push_enroll_check(token, token_data)
+        # Not for a request that just names no OTP.
+        if error == "PUSH_EXPIRED" and isinstance(token_data.get('push_id'), str):
+            self._push_enroll_drop(user, token.name)
+        return error
+
+    def _push_enroll_check(self, token, token_data):
+        """ _push_enroll_verify(), but the token stays. """
+        otp = token_data.get('otp')
+        push_id = token_data.get('push_id')
+        if not isinstance(otp, str) or not otp.strip():
+            return "OTP required."
+        if not isinstance(push_id, str):
+            return "PUSH_EXPIRED"
+        if token.verify_push_id(push_id=push_id,
+                                otp=otp.strip(),
+                                access_group=otp_push_token.ENROLL_GROUP):
+            return None
+        if otp_push_token.get_push_state(push_id):
+            return "Invalid OTP. Please try again."
+        return "PUSH_EXPIRED"
 
     def _redeploy_refused(self, user):
         """ Is this a re-deploy of the login token the config refuses?
@@ -1124,6 +1344,8 @@ class OTPmeSsoP1(OTPmeServer1):
                                     mgmt=True)
             response = self._drop_untrusted_tiqr(user, response,
                                                 "token_types")
+            response = self._drop_untrusted_push(user, response,
+                                                "token_types")
             # The terms are ours, not the home site's.
             if status and isinstance(response, dict):
                 pending = self._sso_terms_pending(user, command_args)
@@ -1133,6 +1355,7 @@ class OTPmeSsoP1(OTPmeServer1):
         allowed = [tt for tt in DEPLOY_TOKEN_TYPES
                    if self._deploy_type_allowed(user, tt)]
         response = {'token_types': allowed, 'status': True}
+        self._add_push_options(user, response, "token_types")
         # The terms the user has to accept before the deploy, see
         # _check_sso_terms().
         pending = self._sso_terms_pending(user, command_args)
@@ -1280,6 +1503,13 @@ class OTPmeSsoP1(OTPmeServer1):
             if not deploy_token.has_auth_data():
                 return self._deploy_refused(user, 'Phone not enrolled yet.',
                                             waiting=True)
+        elif deploy_token.token_type == "otp_push":
+            if self._push_enroll_refused("deploy_verify", user):
+                return self._deploy_refused(user, 'PUSH_NOT_ALLOWED')
+            push_error = self._push_enroll_verify(user, deploy_token,
+                                                token_data)
+            if push_error is not None:
+                return self._deploy_refused(user, push_error)
         else:
             otp = str(token_data.get('otp', ''))
             if not otp:
@@ -2979,6 +3209,21 @@ class OTPmeSsoP1(OTPmeServer1):
             return None
         try:
             token_oid = oid.get(object_id=token_full_oid, resolve=True)
+            # A push token got its name just now, and the sync may have
+            # brought it under the old one. Two objects must not have one
+            # UUID, so that one goes first, as in the sync.
+            old_oid = None
+            if token_oc.get('UUID'):
+                old_oid = backend.get_oid(token_oc['UUID'], instance=True)
+            if old_oid and old_oid.full_oid != token_oid.full_oid:
+                old_token = backend.get_object(old_oid)
+                if old_token is None \
+                or old_oid.object_type != "token" \
+                or old_token.owner_uuid != user.uuid:
+                    msg = _("Duplicate UUID: {old_oid}")
+                    msg = msg.format(old_oid=old_oid)
+                    raise OTPmeException(msg)
+                backend.delete_object(old_oid, cluster=True)
             # Not in maintenance. Every flow that gets here is refused
             # there (MAINTENANCE_COMMANDS), and a write that starts in
             # between is refused by the backend. The sync brings the
@@ -4846,6 +5091,476 @@ class OTPmeSsoP1(OTPmeServer1):
                         ip=client_ip)
         return self.build_response(True, {'status':True})
 
+    def _push_card_refused(self, command, user):
+        """ Is the settings card of push tokens not for this user? On
+        both sites the trusts and the parameters, as on deploy. """
+        reason = None
+        if self._push_enroll_refused(command, user):
+            return True
+        if not self._mgmt_allowed(user, "sso_allow_otp_push_mgmt"):
+            reason = "sso_allow_otp_push_mgmt=False"
+        elif user.get_config_parameter("sso_allow_otp_push") is False:
+            reason = "sso_allow_otp_push=False"
+        if reason is None:
+            return False
+        log_msg = _("Push token refused: {command}: {user}: {reason}", log=True)[1]
+        log_msg = log_msg.format(command=command, user=user.name, reason=reason)
+        self.logger.info(log_msg)
+        return True
+
+    def _push_card_begin(self, command, username, sso_jwt, command_args,
+        step_up=False):
+        """ What every command of the card asks first, on both sites.
+        Returns (user, None), or (None, the answer). """
+        try:
+            user = self.verify_sso_jwt(username, sso_jwt)
+        except Exception as e:
+            log_msg = _("SSO JWT verification failed: {e}", log=True)[1]
+            log_msg = log_msg.format(e=e)
+            self.logger.warning(log_msg)
+            return None, self.build_response(False,
+                            {'message':'JWT_INVALID', 'status':False})
+        if step_up:
+            refused = self._step_up_required(user,
+                                        "deploy_otp_push_token_reauth",
+                                        command_args)
+            if refused is not None:
+                return None, refused
+        if self._push_card_refused(command, user):
+            return None, self.build_response(False,
+                    {'message':'PUSH_DISABLED', 'status':False})
+        return user, None
+
+    def _push_card_forward(self, command, user, command_args):
+        """ Hand a command to the home site of the user. """
+        forward_args = dict(command_args)
+        # Of no use to the commands that did not ask for one.
+        forward_args['_step_up_verified'] = True
+        return self.ssod_redirect_command(command=command,
+                                        user=user,
+                                        command_args=forward_args,
+                                        mgmt=True)
+
+    def _push_card_error(self, message):
+        return self.build_response(False, {'message':message, 'status':False})
+
+    def _push_staging_name(self, command_args):
+        """ Where a push token is until its OTP came back. Not the slot
+        of the deploy, the two must not remove each other's token. """
+        return f"sso-push-{config.realm}-{self._portal_site(command_args)}"
+
+    def _get_user_push_token(self, user, command_args):
+        """ One of the user's own push tokens, by name. Only the ones the
+        card lists, see _get_user_totp_token(). """
+        token_name = command_args.get('token_name')
+        if not isinstance(token_name, str) or not token_name:
+            return None
+        token = user.token(token_name)
+        if token is None or token.token_type != "otp_push":
+            return None
+        if token.name != self._sso_token_name(command_args) \
+        and not token.name.startswith(
+                        self._token_name_prefix("otp_push", command_args)):
+            return None
+        return token
+
+    def list_otp_push_tokens(self, username, sso_jwt, command_args):
+        """ The user's push tokens, as list_totp_tokens(). The addresses
+        are masked. """
+        try:
+            user = self.verify_sso_jwt(username, sso_jwt)
+        except Exception as e:
+            log_msg = _("SSO JWT verification failed: {e}", log=True)[1]
+            log_msg = log_msg.format(e=e)
+            self.logger.warning(log_msg)
+            return self.build_response(False,
+                            {'message':'JWT_INVALID', 'status':False})
+        if self._push_card_refused("list_otp_push_tokens", user):
+            return self.build_response(True, {'otp_push_tokens': [],
+                                            'allowed': False,
+                                            'status': True})
+        if user.site != config.site:
+            # Read only, so no need to go to the master.
+            return self.ssod_redirect_command(command="list_otp_push_tokens",
+                                            user=user,
+                                            command_args=command_args)
+        sso_token_name = self._sso_token_name(command_args)
+        prefix = self._token_name_prefix("otp_push", command_args)
+        tokens = []
+        for token in user.get_tokens(token_type="otp_push",
+                                    skip_disabled=False,
+                                    resolve_destination_token=False,
+                                    return_type="instance"):
+            if token.name != sso_token_name \
+            and not token.name.startswith(prefix):
+                continue
+            push_type, address = token.get_masked_address(user)
+            tokens.append({
+                        'name'          : token.name,
+                        'device_name'   : self._token_label(token) or token.name,
+                        'enabled'       : bool(token.enabled),
+                        'is_sso_token'  : token.name == sso_token_name,
+                        'is_current'    : _is_current_token(token),
+                        'push_type'     : push_type,
+                        'push_address'  : address,
+                    })
+        sso_token = user.token(sso_token_name)
+        sso_token_label = None
+        sso_token_suggested_label = None
+        sso_token_ask_label = True
+        if sso_token is not None:
+            sso_token_label = self._token_label(sso_token) or sso_token.name
+            sso_token_suggested_label, sso_token_ask_label = \
+                            self._suggest_displaced_token_label(user,
+                                                        sso_token,
+                                                        command_args)
+        options = otp_push_token.get_push_options(user)
+        return self.build_response(True, {
+                            'otp_push_tokens': tokens,
+                            'push_options': [list(x) for x in options],
+                            'max_tokens': self._max_card_tokens(user, "otp_push"),
+                            'allowed': True,
+                            'sso_token_name': sso_token_name,
+                            'sso_token_type': (sso_token.token_type
+                                            if sso_token else None),
+                            'sso_token_label': sso_token_label,
+                            'sso_token_suggested_label': sso_token_suggested_label,
+                            'sso_token_ask_label': sso_token_ask_label,
+                            'sso_token_managed': self._sso_token_managed(user,
+                                                                sso_token),
+                            'status': True})
+
+    def otp_push_add_begin(self, username, sso_jwt, command_args):
+        """ Start adding a push token: make it in the staging slot and
+        send the OTP that shows that the address is right. """
+        user, refused = self._push_card_begin("otp_push_add_begin",
+                                            username, sso_jwt, command_args,
+                                            step_up=True)
+        if user is None:
+            return refused
+        if user.site != config.site:
+            return self._push_card_forward("otp_push_add_begin", user,
+                                        command_args)
+        device_name, refused = self._deploy_device_name(user, "otp_push",
+                                                        command_args)
+        if refused is None:
+            refused = self._card_token_limit_reached(user, "otp_push",
+                                                    command_args)
+        if refused is not None:
+            return refused
+        staging_name = self._push_staging_name(command_args)
+        self._push_enroll_drop(user, staging_name)
+        push_id, error = self._push_enroll_begin(user, staging_name,
+                                                command_args, device_name)
+        if error is not None:
+            return self._push_card_error(error)
+        return self.build_response(True, {'push_id':push_id, 'status':True})
+
+    def otp_push_add_verify(self, username, sso_jwt, command_args):
+        """ Check the OTP and put the push token into service: it gets
+        its name and the reach of the token the user signed in with. """
+        user, refused = self._push_card_begin("otp_push_add_verify",
+                                            username, sso_jwt, command_args)
+        if user is None:
+            return refused
+        if user.site != config.site:
+            # See totp_enroll_verify(): the token is mirrored here.
+            status, remote_resp = self._remote_ssod_call(user=user,
+                                            command="otp_push_add_verify",
+                                            extra_args=dict(command_args),
+                                            mgmt=True)
+            if not status or not isinstance(remote_resp, dict):
+                return self.build_response(False, remote_resp)
+            self._mirror_remote_token(user, remote_resp, flow="otp_push")
+            return self.build_response(True, {
+                        'status'        : True,
+                        'sync_pending'  : True,
+                    })
+        staging_name = self._push_staging_name(command_args)
+        token = user.token(staging_name)
+        if token is None or token.token_type != "otp_push":
+            return self._push_card_error("PUSH_EXPIRED")
+        # Asked again: two adds may have been started side by side.
+        prefix = self._token_name_prefix("otp_push", command_args)
+        token_name = sso_helpers.sanitize_token_name(token.device_name,
+                                                    prefix=prefix)
+        if not token_name or user.token(token_name):
+            return self._push_card_error("A token with this name already exists.")
+        refused = self._card_token_limit_reached(user, "otp_push",
+                                                command_args)
+        if refused is not None:
+            return refused
+        error = self._push_enroll_verify(user, token, command_args)
+        if error is not None:
+            return self._push_card_error(error)
+        callback = self.get_callback()
+        callback.raise_exception = True
+        try:
+            token.rename(new_name=token_name,
+                        force=True,
+                        verify_acls=False,
+                        callback=callback)
+            callback.write_modified_objects()
+        except Exception as e:
+            log_msg = _("Failed to add push token for user '{user}': {e}", log=True)[1]
+            log_msg = log_msg.format(user=user.name, e=e)
+            self.logger.warning(log_msg)
+            self._push_enroll_drop(user, staging_name)
+            return self._push_card_error(str(e))
+        self._mirror_login_token_memberships(user, token,
+                                            config.auth_token,
+                                            callback,
+                                            flow="otp_push")
+        emit_audit("Crypto", "otp_push_token_enrolled",
+                        user=user.name,
+                        token=token.rel_path,
+                        device_name=token.device_name)
+        response = self._token_sync_config(token, {'status':True},
+                                        config.auth_token)
+        return self.build_response(True, response)
+
+    def otp_push_target_begin(self, username, sso_jwt, command_args):
+        """ Send an OTP to the new target of a push token. The token
+        keeps the old one until that OTP came back. """
+        user, refused = self._push_card_begin("otp_push_target_begin",
+                                            username, sso_jwt, command_args,
+                                            step_up=True)
+        if user is None:
+            return refused
+        if user.site != config.site:
+            return self._push_card_forward("otp_push_target_begin", user,
+                                        command_args)
+        token = self._get_user_push_token(user, command_args)
+        if token is None:
+            return self._push_card_error("UNKNOWN_TOKEN")
+        push_choice = self._push_choice(user, command_args)
+        if push_choice is None:
+            return self._push_card_error("PUSH_NOT_ALLOWED")
+        try:
+            target = token.check_push_target(*push_choice)
+        except ValueError as e:
+            return self._push_card_error(str(e))
+        push_id, error = self._push_send_enroll_otp(token, target)
+        if error is not None:
+            return self._push_card_error(error)
+        return self.build_response(True, {'push_id':push_id, 'status':True})
+
+    def otp_push_target_verify(self, username, sso_jwt, command_args):
+        """ Check the OTP and set the new target of the push token. """
+        user, refused = self._push_card_begin("otp_push_target_verify",
+                                            username, sso_jwt, command_args)
+        if user is None:
+            return refused
+        if user.site != config.site:
+            return self._push_card_forward("otp_push_target_verify", user,
+                                        command_args)
+        token = self._get_user_push_token(user, command_args)
+        if token is None:
+            return self._push_card_error("UNKNOWN_TOKEN")
+        # What the OTP was sent for, and not what this request says. Read
+        # first, the OTP uses the state up.
+        state = otp_push_token.get_push_state(command_args.get('push_id'))
+        target = (state or {}).get('target')
+        if not target:
+            return self._push_card_error("PUSH_EXPIRED")
+        error = self._push_enroll_check(token, command_args)
+        if error is not None:
+            return self._push_card_error(error)
+        old_address = None
+        try:
+            old_address = token._get_push_address(user)
+        except OTPmeException:
+            pass
+        callback = self.get_callback()
+        callback.raise_exception = True
+        try:
+            token.set_push_target(*target, callback=callback)
+            token._write(callback=callback)
+        except Exception as e:
+            log_msg = _("Failed to set push target of token '{token}': {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
+            return self._push_card_error(str(e))
+        emit_audit("Crypto", "otp_push_target_changed",
+                        user=user.name,
+                        token=token.rel_path,
+                        push_type=token.push_type,
+                        push_target=token.push_target,
+                        ip=command_args.get('client_ip'))
+        self._push_target_notice(user, token, old_address)
+        return self.build_response(True, {'status':True})
+
+    def _push_target_notice(self, user, token, old_address):
+        """ Tell the old address that the OTPs go elsewhere now: the last
+        the owner hears if it was not them. Mail only, the script of an
+        SMS takes an OTP and no text. Never fatal. """
+        try:
+            if not old_address \
+            or old_address[0] != otp_push_token.PUSH_MAIL \
+            or old_address == token._get_push_address(user):
+                return
+            mail_from = user.get_config_parameter("push_token_mail_from")
+            server = user.get_config_parameter("smtp_relay_server")
+            if not mail_from or not server:
+                log_msg = _("Not sending notice about new push target: push_token_mail_from or smtp_relay_server not set.", log=True)[1]
+                self.logger.info(log_msg)
+                return
+            username = None
+            password = None
+            if user.get_config_parameter("smtp_relay_auth"):
+                username = user.get_config_parameter("smtp_relay_username")
+                password = user.get_config_parameter("smtp_relay_password")
+            subject = _("Your one-time passwords are sent to another address")
+            message = _("The one-time passwords of the token '{token}' are no longer sent to this address. If you did not change this, please contact your administrator.")
+            message = message.format(token=token.rel_path)
+            from otpme.lib.mail import send_mail
+            send_mail(mail_from=mail_from,
+                    mail_to=old_address[1],
+                    subject=subject,
+                    message=message,
+                    server=server,
+                    port=user.get_config_parameter("smtp_relay_port") or 25,
+                    starttls=bool(user.get_config_parameter("smtp_relay_starttls")),
+                    username=username,
+                    password=password,
+                    timeout=10)
+        except Exception as e:
+            log_msg = _("Failed to send notice about new push target: {token}: {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
+
+    def change_otp_push_password(self, username, sso_jwt, command_args):
+        """ Set a new push password on one of the user's own push tokens.
+
+        No current one asked: the step-up is the proof, as for
+        change_totp_pin(). """
+        user, refused = self._push_card_begin("change_otp_push_password",
+                                            username, sso_jwt, command_args,
+                                            step_up=True)
+        if user is None:
+            return refused
+        if user.site != config.site:
+            return self._push_card_forward("change_otp_push_password", user,
+                                        command_args)
+        token = self._get_user_push_token(user, command_args)
+        if token is None:
+            return self._push_card_error("UNKNOWN_TOKEN")
+        # change_password() asks for an empty one.
+        password = command_args.get('push_password')
+        if not isinstance(password, str) or not password:
+            return self._push_card_error("Password required.")
+        if command_args.get('push_password_confirm') != password:
+            return self._push_card_error("Passwords do not match.")
+        client_ip = command_args.get('client_ip')
+        callback = self.get_callback()
+        callback.raise_exception = True
+        try:
+            # The password policy is asked in there.
+            token.change_password(password=password,
+                                force=True,
+                                verify_acls=False,
+                                run_policies=False,
+                                callback=callback)
+            token._write(callback=callback)
+        except Exception as e:
+            emit_audit("Auth", "password_change_failed",
+                            level='warning',
+                            user=user.name,
+                            token=token.rel_path,
+                            reason='policy_or_write_error',
+                            error=str(e),
+                            ip=client_ip)
+            return self._push_card_error(str(e))
+        emit_audit("Auth", "password_changed",
+                        user=user.name,
+                        token=token.rel_path,
+                        ip=client_ip)
+        return self.build_response(True, {'status':True})
+
+    def del_otp_push_token(self, username, sso_jwt, command_args):
+        """ Delete one of the user's own push tokens. Not the SSO token
+        and not the one of the session, see del_tiqr_token(). """
+        user, refused = self._push_card_begin("del_otp_push_token",
+                                            username, sso_jwt, command_args)
+        if user is None:
+            return refused
+        if user.site != config.site:
+            return self._push_card_forward("del_otp_push_token", user,
+                                        command_args)
+        token = self._get_user_push_token(user, command_args)
+        if token is None:
+            return self._push_card_error("UNKNOWN_TOKEN")
+        if token.name == self._sso_token_name(command_args):
+            return self._push_card_error("Cannot delete the default token. Make another token the default token first.")
+        if _is_current_token(token):
+            return self._push_card_error("Cannot delete the token you are currently signed in with.")
+        token_path = token.rel_path
+        callback = self.get_callback()
+        callback.raise_exception = True
+        try:
+            add_to_trash = self._add_to_trash(user,
+                                        "add_otp_push_token_to_trash")
+            user.del_token(token_name=token.name,
+                            force=True,
+                            verify_acls=False,
+                            run_policies=True,
+                            add_to_trash=add_to_trash,
+                            callback=callback)
+            user._write(callback=callback)
+        except Exception as e:
+            log_msg = _("Failed to delete push token '{token}': {e}", log=True)[1]
+            log_msg = log_msg.format(token=token_path, e=e)
+            self.logger.warning(log_msg)
+            return self._push_card_error(str(e))
+        emit_audit("Crypto", "otp_push_token_deleted",
+                        user=user.name,
+                        token=token_path)
+        return self.build_response(True, {'status':True})
+
+    def _set_otp_push_token_enabled(self, command, username, sso_jwt,
+        command_args, enable):
+        """ Shared body of enable/disable_otp_push_token. """
+        user, refused = self._push_card_begin(command, username, sso_jwt,
+                                            command_args)
+        if user is None:
+            return refused
+        if user.site != config.site:
+            return self._push_card_forward(command, user, command_args)
+        token = self._get_user_push_token(user, command_args)
+        if token is None:
+            return self._push_card_error("UNKNOWN_TOKEN")
+        if not enable:
+            if token.name == self._sso_token_name(command_args):
+                return self._push_card_error("Cannot disable the default token.")
+            if _is_current_token(token):
+                return self._push_card_error("Cannot disable the token you are currently signed in with.")
+        callback = self.get_callback()
+        callback.raise_exception = True
+        try:
+            change = token.enable if enable else token.disable
+            change(force=True, verify_acls=False, run_policies=True,
+                callback=callback)
+            token._write(callback=callback)
+        except Exception as e:
+            log_msg = _("Failed to change push token '{token}': {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
+            return self._push_card_error(str(e))
+        return self.build_response(True, {'status':True,
+                                        'enabled':bool(enable)})
+
+    def enable_otp_push_token(self, username, sso_jwt, command_args):
+        """ Enable one of the user's own push tokens. """
+        return self._set_otp_push_token_enabled("enable_otp_push_token",
+                                                username, sso_jwt,
+                                                command_args, True)
+
+    def disable_otp_push_token(self, username, sso_jwt, command_args):
+        """ Disable one of the user's own push tokens. """
+        return self._set_otp_push_token_enabled("disable_otp_push_token",
+                                                username, sso_jwt,
+                                                command_args, False)
+
     def _deploy_device_name(self, user, token_type, command_args):
         """ The label a token gets at deploy time, checked up front.
 
@@ -5413,8 +6128,27 @@ class OTPmeSsoP1(OTPmeServer1):
             return False
         return bool(getattr(auth_token, "sso_deploy", False))
 
-    def _step_up_required(self, user, parameter, command_args):
+    def _push_attributes(self, user):
+        """ The attributes the OTP of a push token of the user goes to,
+        in lower case. A disabled one counts, it can be enabled again.
+
+        True for all attributes: of a user of another site we do not
+        have what says where the OTP goes, but that there is a token. """
+        attributes = []
+        for token in user.get_tokens(token_type="otp_push",
+                                    skip_disabled=False,
+                                    resolve_destination_token=False,
+                                    return_type="instance"):
+            if user.site != config.site:
+                return True
+            attribute = token.get_push_attribute()
+            if attribute:
+                attributes.append(attribute.lower())
+        return attributes
+
+    def _step_up_required(self, user, parameter, command_args, always=False):
         """ Make the user prove themselves again, if this flow says so.
+        <always>: whatever the parameter says.
 
         Returns a STEP_UP_REQUIRED response to hand back, or None when
         the way is clear. Every caller of it is about to give out a new
@@ -5432,7 +6166,8 @@ class OTPmeSsoP1(OTPmeServer1):
         across sites. A foreign user's home site is told the answer
         with the _step_up_verified marker, which is only worth
         anything from a node. """
-        if not self._step_up_missing(user, parameter, command_args):
+        if not self._step_up_missing(user, parameter, command_args,
+                                    always=always):
             return None
         log_msg = _("Step-up required for '{user}': {parameter}", log=True)[1]
         log_msg = log_msg.format(user=user.name, parameter=parameter)
@@ -5490,6 +6225,10 @@ class OTPmeSsoP1(OTPmeServer1):
                                             "deploy_totp_token_reauth",
                                             command_args,
                                             margin=STEP_UP_ADD_MARGIN),
+                'otp_push'  : self._step_up_missing(user,
+                                            "deploy_otp_push_token_reauth",
+                                            command_args,
+                                            margin=STEP_UP_ADD_MARGIN),
                 'device'    :self._step_up_missing(user,
                                             "deploy_device_token_reauth",
                                             command_args,
@@ -5499,13 +6238,22 @@ class OTPmeSsoP1(OTPmeServer1):
                                             command_args,
                                             margin=STEP_UP_ADD_MARGIN),
             }
+        # The attributes that need one even if the profile does not.
+        missing['profile_attributes'] = []
+        if self._step_up_missing(user,
+                                "sso_profile_edit_reauth",
+                                command_args,
+                                margin=STEP_UP_ADD_MARGIN,
+                                always=True):
+            missing['profile_attributes'] = self._push_attributes(user)
         return self.build_response(True, {
                 'step_up_missing'   : missing,
                 'step_up_max_age'   : self._step_up_max_age(user),
                 'status'            : True,
             })
 
-    def _step_up_missing(self, user, parameter, command_args, margin=0):
+    def _step_up_missing(self, user, parameter, command_args, margin=0,
+        always=False):
         """ The question _step_up_required() answers, as a plain yes.
 
         For the callers that only need to know in advance -- the deploy
@@ -5522,7 +6270,7 @@ class OTPmeSsoP1(OTPmeServer1):
         required = user.get_config_parameter(parameter)
         if required is None:
             required = True
-        if not required:
+        if not required and not always:
             return False
         max_age = self._step_up_max_age(user)
         max_age = max(max_age - margin, max_age // 2)
@@ -5803,8 +6551,13 @@ class OTPmeSsoP1(OTPmeServer1):
             self.logger.warning(log_msg)
             return self.build_response(False,
                             {'message':'JWT_INVALID', 'status':False})
+        # Who changes where an OTP goes to gets the next one.
+        push_attributes = self._push_attributes(user)
+        always = push_attributes is True \
+                or attribute.lower() in push_attributes
         step_up = self._step_up_required(user, "sso_profile_edit_reauth",
-                                        command_args)
+                                        command_args,
+                                        always=always)
         if step_up is not None:
             return step_up
         if user.site != config.site:
@@ -6401,6 +7154,8 @@ class OTPmeSsoP1(OTPmeServer1):
                                         mgmt=True)
             response = self._drop_untrusted_tiqr(user, response,
                                                 "allowed_deploy_types")
+            response = self._drop_untrusted_push(user, response,
+                                                "allowed_deploy_types")
             # The terms are ours, not the home site's, and only for a
             # recovery that creates the SSO token.
             if status and isinstance(response, dict) \
@@ -6418,7 +7173,8 @@ class OTPmeSsoP1(OTPmeServer1):
         # recovery-complete UI renders the same button set the
         # regular /deploy page would.
         allowed_deploy_types = [tt for tt in DEPLOY_TOKEN_TYPES
-                                if self._deploy_type_allowed(user, tt)]
+                                if tt in SSO_RECOVERY_DEPLOY_TYPES
+                                and self._deploy_type_allowed(user, tt)]
         if sso_token is None:
             # A token to create: its type is the one asked about.
             allowed_deploy_types = [tt for tt in allowed_deploy_types
@@ -6430,19 +7186,22 @@ class OTPmeSsoP1(OTPmeServer1):
                     'sso_token_type':       None,
                     'allowed_deploy_types': allowed_deploy_types,
                 }
+            self._add_push_options(user, response, "allowed_deploy_types")
             # The terms the user has to accept first, see
             # _check_sso_terms().
             pending = self._recovery_sso_terms_pending(user, command_args)
             if pending is not None:
                 response['sso_terms'] = pending
             return self.build_response(True, response)
-        return self.build_response(True, {
+        response = {
                 'valid':                True,
                 'status':               True,
                 'sso_token_name':       sso_token.name,
                 'sso_token_type':       sso_token.token_type,
                 'allowed_deploy_types': allowed_deploy_types,
-            })
+            }
+        self._add_push_options(user, response, "allowed_deploy_types")
+        return self.build_response(True, response)
 
     def _recovery_gate(self, username, command_args):
         """ Shared prelude for every recovery-deploy command: input
@@ -6513,6 +7272,9 @@ class OTPmeSsoP1(OTPmeServer1):
                                                 user, command_args)
                 if forward_args is None:
                     return self._recovery_invalid()
+            if token_type == "otp_push" \
+            and self._push_enroll_refused("recovery_deploy_begin", user):
+                return self._recovery_invalid()
             return self.ssod_redirect_command(command="recovery_deploy_begin",
                                             user=user,
                                             command_args=forward_args,
@@ -6526,7 +7288,7 @@ class OTPmeSsoP1(OTPmeServer1):
         # policy allows it. Unlike deploy_begin an unknown type is
         # refused here rather than left to add_token: this path is
         # unauthenticated, and it answers everything the same way.
-        if token_type not in DEPLOY_ALLOW_PARAMS:
+        if token_type not in SSO_RECOVERY_DEPLOY_TYPES:
             return self._recovery_invalid()
         if not self._deploy_type_allowed(user, token_type):
             return self._recovery_invalid()
@@ -6553,6 +7315,9 @@ class OTPmeSsoP1(OTPmeServer1):
             log_msg = log_msg.format(u=user.name)
             self.logger.info(log_msg)
             return self.build_response(True, response)
+        if token_type == "otp_push" \
+        and self._push_enroll_refused("recovery_deploy_begin", user):
+            return self._recovery_invalid()
         callback = self.get_callback()
         callback.raise_exception = True
         # Remove leftover sso-deploy token from a previous attempt. Our
@@ -6626,6 +7391,23 @@ class OTPmeSsoP1(OTPmeServer1):
             log_msg = _("Recovery deploy started for user '{u}' (type 'tiqr').", log=True)[1]
             log_msg = log_msg.format(u=user.name)
             self.logger.info(log_msg)
+            return self.build_response(True, response)
+        if token_type == "otp_push":
+            push_id, error = self._push_enroll_begin(user, deploy_name,
+                                                    command_args,
+                                                    device_name)
+            # A real message, as for the device name above: the password
+            # and the address are what the user typed and can fix.
+            if error is not None:
+                return self.build_response(False,
+                                {'message': error, 'status': False})
+            response = {
+                        'token_type'                : token_type,
+                        'deploy_token_name'         : deploy_name,
+                        'deploy_login_token_name'   : sso_token_name,
+                        'push_id'                   : push_id,
+                        'status'                    : True,
+                    }
             return self.build_response(True, response)
         try:
             user.add_token(token_name=deploy_name,
@@ -6940,6 +7722,14 @@ class OTPmeSsoP1(OTPmeServer1):
                     msg = _("Phone not enrolled yet.")
                     return self.build_response(False,
                                     {'message': msg, 'status': False})
+            elif deploy_token.token_type == "otp_push":
+                if self._push_enroll_refused("recovery_deploy_verify", user):
+                    return self._recovery_invalid()
+                push_error = self._push_enroll_verify(user, deploy_token,
+                                                    token_data)
+                if push_error is not None:
+                    return self.build_response(False,
+                                    {'message': push_error, 'status': False})
             else:
                 otp = str(token_data.get('otp', ''))
                 if not otp:
@@ -9294,29 +10084,27 @@ class OTPmeSsoP1(OTPmeServer1):
                 claims['name'] = f"{given} {sn}"
             claims['preferred_username'] = user.name
             # ``picture`` per OIDC Core 1.0 §5.4 (part of profile scope).
-            # We point at the public /oidc/avatar/<uuid>.jpg endpoint
-            # (served by oidc_avatar) instead of inlining the photo as
-            # a data: URI. Inline data: URIs blow past gunicorn's
-            # request-line limit when the ID Token is round-tripped
-            # via ``/end_session?id_token_hint=...`` and bloat
-            # cookies. The endpoint is public, with the user UUID as
-            # the obscurity guard.
+            # We point at the /oidc/avatar endpoint (served by
+            # oidc_avatar) instead of inlining the photo as a data:
+            # URI. Inline data: URIs blow past gunicorn's request-line
+            # limit when the ID Token is round-tripped via
+            # ``/end_session?id_token_hint=...`` and bloat cookies.
+            # Nobody authenticates there, so the URL is signed.
             #
             # With the client in the path, so the avatar can be handed
             # out in the size that client wants (oidc_avatar_dimensions).
-            # Nobody authenticates at that URL -- whoever puts another
-            # client there gets the same photo in another size.
             site_obj = None
-            if read_photo(user.uuid):
+            if client is not None and read_photo(user.uuid):
                 site_obj = backend.get_object(object_type="site",
                                               uuid=config.site_uuid)
+                signature = None
                 if site_obj is not None and getattr(site_obj, 'sso_fqdn', None):
-                    avatar_path = f"/oidc/avatar/{user.uuid}.jpg"
-                    if client is not None:
-                        avatar_path = (f"/oidc/avatar/{client.uuid}"
-                                        f"/{user.uuid}.jpg")
+                    signature = _sign_avatar(site_obj.sso_secret,
+                                            client.uuid, user.uuid)
+                if signature:
                     claims['picture'] = (
-                        f"https://{site_obj.sso_fqdn}{avatar_path}"
+                        f"https://{site_obj.sso_fqdn}/oidc/avatar"
+                        f"/{client.uuid}/{user.uuid}/{signature}.jpg"
                     )
             # Remaining profile claims per OIDC Core 1.0 §5.4. Emit
             # whatever the user has populated; missing claims are
@@ -10167,12 +10955,19 @@ class OTPmeSsoP1(OTPmeServer1):
             'active': True,
             'scope': oidc_session.scope or "",
             'client_id': client.name,
-            'username': user.name,
             'token_type': 'Bearer',
             'sub': sub,
             'aud': client.name,
             'iss': issuer,
         }
+        # OPTIONAL (RFC 7662 §2.2). The name is the same for every
+        # client, so it would undo a pairwise sub. With "profile" the
+        # client is told it anyway (preferred_username). What counts is
+        # the client that asks, the sub is made for it as well.
+        subject_type = getattr(client, 'oidc_subject_type', 'public')
+        if subject_type != "pairwise" \
+        or "profile" in (oidc_session.scope or "").split():
+            response['username'] = user.name
         if token_kind == 'access':
             response['exp'] = oidc_session.access_token_expires_at
         # No fixed `exp` for refresh tokens -- their lifetime is
@@ -11177,10 +11972,9 @@ class OTPmeSsoP1(OTPmeServer1):
     def oidc_avatar(self, command_args):
         """ Serve a user's avatar (jpegPhoto) as base64 JPEG.
 
-        Public, unauthenticated endpoint -- the user UUID in the URL
-        is the obscurity guard (UUIDs aren't enumerable and the
-        ``picture`` claim is only minted into tokens that already
-        identify the user). Used by RPs (e.g. Nextcloud user_oidc)
+        Unauthenticated endpoint -- the signature in the URL is the
+        guard, see sign_avatar(). The UUID of a user is none, LDAP hands
+        it out as entryUUID. Used by RPs (e.g. Nextcloud user_oidc)
         that follow ``claims.picture`` as a downloadable URL instead
         of consuming a data: URI inline.
 
@@ -11188,28 +11982,25 @@ class OTPmeSsoP1(OTPmeServer1):
         error otherwise. The web layer decodes and serves with
         Content-Type: image/jpeg.
 
-        With ``client_uuid`` -- the picture claim carries it -- resized
-        to that client's oidc_avatar_dimensions. Without, as stored: the
-        URL tokens issued before still point there.
+        Resized to the oidc_avatar_dimensions of the client.
         """
         user_uuid = command_args.get("user_uuid")
-        if not user_uuid:
+        client_uuid = command_args.get("client_uuid")
+        site = backend.get_object(object_type="site", uuid=config.site_uuid)
+        sso_secret = getattr(site, 'sso_secret', None)
+        # The signature first: without it nobody is told whether there is
+        # such a user or client.
+        if not _verify_avatar(sso_secret, client_uuid, user_uuid,
+                            command_args.get("signature")):
             return self.build_response(False, {
                 'error': 'not_found',
             })
-        client = None
-        client_uuid = command_args.get("client_uuid")
-        if client_uuid is not None:
-            if not stuff.is_uuid(client_uuid):
-                return self.build_response(False, {
-                    'error': 'not_found',
-                })
-            client = backend.get_object(object_type="client",
-                                        uuid=client_uuid)
-            if client is None:
-                return self.build_response(False, {
-                    'error': 'not_found',
-                })
+        client = backend.get_object(object_type="client",
+                                    uuid=client_uuid)
+        if client is None:
+            return self.build_response(False, {
+                'error': 'not_found',
+            })
         # Straight from the photo object, without loading the user: the
         # UUID is all read_photo() needs, and it refuses anything else.
         photo = read_photo(user_uuid)
@@ -11217,8 +12008,6 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(False, {
                 'error': 'not_found',
             })
-        if client is None:
-            return self.build_response(True, {'photo': photo})
         try:
             dimensions = get_dimensions("oidc_avatar_dimensions", client)
             if dimensions:
@@ -11485,6 +12274,15 @@ class OTPmeSsoP1(OTPmeServer1):
                             "disable_totp_token",
                             "change_totp_pin",
                             "change_tiqr_pin",
+                            "list_otp_push_tokens",
+                            "otp_push_add_begin",
+                            "otp_push_add_verify",
+                            "otp_push_target_begin",
+                            "otp_push_target_verify",
+                            "change_otp_push_password",
+                            "del_otp_push_token",
+                            "enable_otp_push_token",
+                            "disable_otp_push_token",
                             "promote_token",
                             "list_device_tokens",
                             "add_device_token",
@@ -11952,6 +12750,51 @@ class OTPmeSsoP1(OTPmeServer1):
             log_msg = _("Processing command change_tiqr_pin.", log=True)[1]
             self.logger.info(log_msg)
             return self.change_tiqr_pin(username, sso_jwt, command_args)
+
+        if command == "list_otp_push_tokens":
+            log_msg = _("Processing command list_otp_push_tokens.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.list_otp_push_tokens(username, sso_jwt, command_args)
+
+        if command == "otp_push_add_begin":
+            log_msg = _("Processing command otp_push_add_begin.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.otp_push_add_begin(username, sso_jwt, command_args)
+
+        if command == "otp_push_add_verify":
+            log_msg = _("Processing command otp_push_add_verify.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.otp_push_add_verify(username, sso_jwt, command_args)
+
+        if command == "otp_push_target_begin":
+            log_msg = _("Processing command otp_push_target_begin.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.otp_push_target_begin(username, sso_jwt, command_args)
+
+        if command == "otp_push_target_verify":
+            log_msg = _("Processing command otp_push_target_verify.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.otp_push_target_verify(username, sso_jwt, command_args)
+
+        if command == "change_otp_push_password":
+            log_msg = _("Processing command change_otp_push_password.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.change_otp_push_password(username, sso_jwt, command_args)
+
+        if command == "del_otp_push_token":
+            log_msg = _("Processing command del_otp_push_token.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.del_otp_push_token(username, sso_jwt, command_args)
+
+        if command == "enable_otp_push_token":
+            log_msg = _("Processing command enable_otp_push_token.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.enable_otp_push_token(username, sso_jwt, command_args)
+
+        if command == "disable_otp_push_token":
+            log_msg = _("Processing command disable_otp_push_token.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.disable_otp_push_token(username, sso_jwt, command_args)
 
         if command == "promote_token":
             log_msg = _("Processing command promote_token.", log=True)[1]

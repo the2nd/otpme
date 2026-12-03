@@ -12,6 +12,12 @@ otpme-share - manage OTPme file shares
 directory on the nodes of the site. Users mount it on their hosts with a
 token, see **add_token** below. A share can be encrypted.
 
+After a mount the host sets a larger readahead on the mountpoint with
+**sudo**. That needs **BIN_DIR** in */etc/otpme/otpme.conf* and the sudo
+rule that comes with OTPme on every host where users mount shares, see
+**otpme-mount**(1). Without them a mount still works, only slower on
+large reads.
+
 A share has two scripts. The **add script** runs once, when the share is
 added, on the node that adds it. It creates the directory of the share.
 The **mount script** runs every time a user mounts the share, on the

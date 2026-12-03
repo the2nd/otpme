@@ -16,7 +16,8 @@
     // what the token is called once the SSO role moves to another one,
     // so it has to exist by then -- and asking afterwards is not an
     // option, the user is somewhere else entirely at that point.
-    // Mirrors DEVICE_NAME_TOKEN_TYPES in sso1.py.
+    // Mirrors DEVICE_NAME_TOKEN_TYPES in sso1.py. Not otp_push: its own
+    // step asks for the name (push_deploy.js).
     const DEVICE_NAME_TYPES = ['tiqr', 'fido2', 'totp'];
     // Which type the name step is collecting for.
     let pendingTokenType = null;
@@ -69,6 +70,12 @@
         // start. Ask for it first, then come back here with it.
         if (DEVICE_NAME_TYPES.includes(tokenType) && !deviceName) {
             showDeviceNameStep(tokenType);
+            return;
+        }
+
+        // A push token needs to know first how to send the OTP.
+        if (tokenType === 'otp_push') {
+            window.PushDeploy.show();
             return;
         }
 
@@ -313,6 +320,44 @@
         }
     }
 
+    // ---- Push token ----
+
+    // Its steps are in push_deploy.js.
+
+    async function pushBegin(body) {
+        const urls = getUrls();
+        const resp = await fetchJSON(urls.urlDeployBegin, {
+            method: 'POST',
+            body: JSON.stringify(withTerms(body)),
+        });
+        const result = await resp.json();
+        if (resp.ok) return true;
+        if (result.step_up_required) {
+            window.location.assign(urls.urlReauth + '?next='
+                    + encodeURIComponent(urls.deployPath || '/deploy'));
+            return false;
+        }
+        throw new Error(result.error || '');
+    }
+
+    async function pushVerify(otp) {
+        const resp = await fetchJSON(getUrls().urlDeployVerify, {
+            method: 'POST',
+            body: JSON.stringify(withTerms({otp: otp})),
+        });
+        const result = await resp.json();
+        if (!resp.ok) {
+            const error = new Error(result.error || '');
+            error.pushExpired = !!result.push_expired;
+            throw error;
+        }
+        document.getElementById('deployStatus').textContent =
+                result.message + ' Redirecting...';
+        setTimeout(() => {
+            window.location.href = result.redirect;
+        }, 1500);
+    }
+
     async function verifyOtp() {
         const urls = getUrls();
         const i18n = getI18n();
@@ -381,6 +426,7 @@
                 startDeploy(pendingTokenType, deviceName);
             });
         }
+        window.PushDeploy.wire({begin: pushBegin, verify: pushVerify});
         const verifyBtn = document.getElementById('verifyBtn');
         if (verifyBtn) {
             verifyBtn.addEventListener('click', verifyOtp);

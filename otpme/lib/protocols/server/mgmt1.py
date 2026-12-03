@@ -1693,9 +1693,11 @@ class OTPmeMgmtP1(OTPmeServer1):
                     policy_oid = oid.get(policy_oid)
                     if not backend.object_exists(policy_oid):
                         continue
+                    policy = backend.get_object(object_id=policy_oid)
                     move_object.add_policy(policy_name,
                                         force=True,
-                                        verify_acls=False)
+                                        verify_acls=False,
+                                        check_permissions=not policy.admin_only)
                 move_object._write()
                 moved_objects[x_src_oid.full_oid] = {}
                 moved_objects[x_src_oid.full_oid]['uuid'] = move_object.uuid
@@ -1741,9 +1743,11 @@ class OTPmeMgmtP1(OTPmeServer1):
                     policy_oid = oid.get(policy_oid)
                     if not backend.object_exists(policy_oid):
                         continue
+                    policy = backend.get_object(object_id=policy_oid)
                     move_object.add_policy(policy_name,
                                         force=True,
-                                        verify_acls=False)
+                                        verify_acls=False,
+                                        check_permissions=not policy.admin_only)
                 move_object._write()
                 moved_objects[x_src_oid.full_oid] = {}
                 moved_objects[x_src_oid.full_oid]['uuid'] = move_object.uuid
@@ -1806,9 +1810,11 @@ class OTPmeMgmtP1(OTPmeServer1):
                     policy_oid = oid.get(policy_oid)
                     if not backend.object_exists(policy_oid):
                         continue
+                    policy = backend.get_object(object_id=policy_oid)
                     move_object.add_policy(policy_name,
                                         force=True,
-                                        verify_acls=False)
+                                        verify_acls=False,
+                                        check_permissions=not policy.admin_only)
                 move_object._write()
                 moved_objects[x_src_oid.full_oid] = {}
                 moved_objects[x_src_oid.full_oid]['uuid'] = move_object.uuid
@@ -2823,6 +2829,16 @@ class OTPmeMgmtP1(OTPmeServer1):
                 message = "MGMT_INCOMPLETE_COMMAND"
                 status = False
                 return self.build_response(status, message)
+            # Removing one entry for good is what empty does for all of
+            # them, so the same parameter decides. Without it a user
+            # who may not empty the trash removed their entries one by
+            # one.
+            if not self.is_admin and config.auth_token:
+                allow_trash_del = config.auth_token.get_config_parameter("allow_non_admin_trash_empty")
+                if not allow_trash_del:
+                    status = False
+                    response = _("You need to be admin to run this command.")
+                    return self.build_response(status, response)
 
             try:
                 status, \

@@ -247,8 +247,9 @@ A site gets every parameter when it is created, so one that a later
 OTPme version brings is not on an older site until this is run. A
 parameter that is already set is not changed.
 
-It adds the base ACL groups the site is missing, and gives the ones it
-has the ACLs this OTPme version says, see **otpme-aclgroup**(1).
+It adds the base ACL groups the site is missing, and to the ones it has
+the ACLs a new OTPme version brings, but none that an admin removed, see
+**otpme-aclgroup**(1).
 
 It runs the upgrades the site has not had yet. An upgrade is a change
 that has to happen once to a site an older OTPme version set up. Each
@@ -305,14 +306,16 @@ pending. The upgrades so far:
 >
 > **8 (0.3.0a288)**  
 > An ACL group holds the groups it inherits from now, not the groups
-> that inherit from it. This turns the lists round, and puts the base
-> ACL groups in place again, so a base group inherits only what OTPme
-> says, see **otpme-aclgroup**(1).
+> that inherit from it. This turns the lists round.
 >
 > **9 (0.3.0a289)**  
 > Writes the terms of use OTPme brings into the English info of the
 > site, see **info** below, when that text has no **Version:** line or
 > is empty. A text with that line is kept.
+>
+> **10 (0.3.0a293)**  
+> Adds the unit of the software bundles, see **otpme-swbundle**(1), and
+> makes it their default unit in the default units policy.
 >
 > **11 (0.3.0a293)**  
 > LDAP gives **createTimestamp** and **modifyTimestamp** in the LDAP
@@ -326,6 +329,37 @@ pending. The upgrades so far:
 > it finds objects. Before it found none. This writes every user, group,
 > role and unit of the site again, and the site. The realm is written on
 > its master site. The objects keep the time of their last change.
+>
+> **13 (0.3.0a295)**  
+> Realm users could read all scripts that come with OTPme, the push
+> script too. This takes the ACL **dump** of the realm user role from
+> those that do not run on the client. Your own scripts and the ACLs of
+> others stay as they are.
+>
+> **14 (0.3.0a295)**  
+> An admin may change the base ACL groups now, see
+> **otpme-aclgroup**(1). This makes them hold the defaults one last
+> time, so nothing of an older version is left in them.
+>
+> **15 (0.3.0a295)**  
+> The users of the roles in a disabled role were still members of its
+> groups on the hosts. This takes them out of the groups, unless they
+> are a member in another way.
+>
+> **16 (0.3.0a295)**  
+> Realm users could read every attribute of every user. This takes
+> **user:view:attribute** out of the ACL group **REALM_USERS**. The
+> public attributes are entries of their own in it now, see
+> **otpme-aclgroup**(1).
+>
+> **17 (0.3.0a295)**  
+> Takes the public attributes out of **ldif_whitelist_attributes** of
+> the site, where a first version of upgrade 16 put them. A list with
+> only some of them stays as it is, and so does the list of a token.
+> Removes the config parameter **ldif_blacklist_attributes**, which is
+> gone. It names the objects with **ldap_verify_acls** set to false:
+> they get the attributes in the whitelist and no others now, so set
+> what they need, see **otpme**(7).
 
 It stores the objects of the site in the format of the new version. A
 new version may store an object in another way. The command writes every
@@ -338,10 +372,13 @@ else is changed in between. When it is done, the site is at the version
 of its nodes and maintenance ends. Maintenance that was switched on with
 **maintenance on** stays on.
 
-The command does not start while a node of the site is offline or runs
-another version; it says which node. A disabled node does not count. If
-the command fails or is cut short, the site stays in maintenance. Run it
-again; it goes on where it stopped.
+The command does not start while a node of the site is offline, has not
+caught up with the master yet, or runs another version; it says which
+node. A disabled node does not count. Nor does it start while the
+cluster is not ready on the master node, for example during a master
+failover. It writes nothing then. If the command fails or is cut short,
+the site stays in maintenance. Run it again; it goes on where it
+stopped.
 
 **--all**  
 Look at every object, and not only at those that are known to be in the

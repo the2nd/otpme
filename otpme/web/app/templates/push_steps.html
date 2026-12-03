@@ -1,0 +1,41 @@
+{# The steps of a push token, for deploy.html and recover_complete.html:
+   how the OTP is sent and the push password, then the OTP that shows
+   that it arrives. Driven by push_deploy.js. #}
+<div id="push-i18n"
+     data-label-need-password="{{ gettext('Please enter a new password.') }}"
+     data-label-passwords-mismatch="{{ gettext('New passwords do not match.') }}"
+     data-label-need-name="{{ gettext('Please enter a name.') }}"
+     data-label-need-address="{{ gettext('Please enter the address or phone number.') }}"
+     data-label-need-push-otp="{{ gettext('Please enter the one-time password we sent you.') }}"
+     data-label-sending-otp="{{ gettext('Sending one-time password...') }}"
+     data-label-otp-sent="{{ gettext('We sent you a one-time password. Please enter it here.') }}"
+     data-label-verifying-otp="{{ gettext('Verifying OTP...') }}"
+     data-label-deployment-failed="{{ gettext('Deployment failed.') }}"
+     data-label-verify-failed="{{ gettext('Verification failed.') }}"
+     class="is-hidden"></div>
+<div id="step-push" class="is-hidden">
+  <label for="pushDeviceName">{{ gettext("Name") }}</label>
+  <input type="text" id="pushDeviceName" autocomplete="off" placeholder="{{ gettext('e.g. my mail, my mobile') }}">
+  <label for="pushOption">{{ gettext("Send the one-time password by") }}</label>
+  <select id="pushOption">
+    {% for push_type, push_target, label in push_options %}
+    <option data-push-type="{{ push_type }}" data-push-target="{{ push_target }}">{{ label }}</option>
+    {% endfor %}
+  </select>
+  <div id="pushAddressBox" class="is-hidden">
+    <label for="pushAddress">{{ gettext("Address or phone number") }}</label>
+    <input type="text" id="pushAddress" autocomplete="off" placeholder="{{ gettext('e.g. alice@example.org or +491701234567') }}">
+  </div>
+  <label for="pushPassword">{{ gettext("Choose a password") }}</label>
+  <input type="password" id="pushPassword" autocomplete="new-password">
+  <label for="pushPasswordConfirm">{{ gettext("Confirm New Password") }}</label>
+  <input type="password" id="pushPasswordConfirm" autocomplete="new-password">
+  <p class="deploy-hint">{{ gettext("You sign in with this password. Then we send you a one-time password.") }}</p>
+  <button type="button" id="pushSendBtn" class="btn btn-primary w-full">{{ gettext("Send one-time password") }}</button>
+</div>
+<div id="step-push-otp" class="is-hidden">
+  <label for="pushOtp">{{ gettext("One-Time Password") }}</label>
+  <input type="password" id="pushOtp" maxlength="10" inputmode="numeric" autocomplete="one-time-code">
+  <button type="button" id="pushVerifyBtn" class="btn btn-primary w-full">{{ gettext("Verify & Activate") }}</button>
+  <button type="button" id="pushBackBtn" class="btn btn-secondary w-full">{{ gettext("Back") }}</button>
+</div>

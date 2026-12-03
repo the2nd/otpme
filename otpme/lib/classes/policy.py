@@ -578,6 +578,10 @@ class Policy(OTPmeObject):
         self.object_types = []
         # Allow only one policy of this type per object.
         self.allow_multiple = False
+        # Whether only an admin may assign and remove it. An object that
+        # comes with it (from a template, a default policy or another
+        # site) gets it whoever does that.
+        self.admin_only = False
         # Default OTPme policy exception.
         self.policy_exception = PolicyException
         self.acl_inheritance_enabled = False

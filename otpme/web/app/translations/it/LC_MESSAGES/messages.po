@@ -979,6 +979,174 @@ msgstr "Si accede con questo PIN seguito dal codice dell'app."
 msgid "One-Time Password"
 msgstr "Password monouso"
 
+#: templates/otp_push.html:10
+msgid "We sent you a one-time password. Please enter it here."
+msgstr "Le abbiamo inviato una password monouso. La inserisca qui."
+
+#: views.py
+msgid "This way to send the one-time password is not allowed."
+msgstr "Questo modo di inviare la password monouso non è consentito."
+
+#: views.py
+msgid "Too many one-time passwords were sent. Please try again later."
+msgstr "Sono state inviate troppe password monouso. Riprovi più tardi."
+
+#: views.py
+msgid "The one-time password could not be sent."
+msgstr "Non è stato possibile inviare la password monouso."
+
+#: views.py
+msgid "The one-time password is no longer valid. Please start again."
+msgstr "La password monouso non è più valida. Ricominci da capo."
+
+#: views.py
+msgid "SMS to another number"
+msgstr "SMS a un altro numero"
+
+#: views.py
+msgid "E-mail to another address"
+msgstr "E-mail a un altro indirizzo"
+
+#: views.py
+msgid "SMS to"
+msgstr "SMS a"
+
+#: views.py
+msgid "E-mail to"
+msgstr "E-mail a"
+
+#: templates/deploy.html
+msgid "Please enter the address or phone number."
+msgstr "Inserisca l'indirizzo o il numero di telefono."
+
+#: templates/deploy.html
+msgid "Please enter the one-time password we sent you."
+msgstr "Inserisca la password monouso che Le abbiamo inviato."
+
+#: templates/deploy.html
+msgid "Sending one-time password..."
+msgstr "Invio della password monouso..."
+
+#: templates/deploy.html
+msgid "One-Time Password by Message"
+msgstr "Password monouso tramite messaggio"
+
+#: views.py
+msgid "Push tokens are not enabled."
+msgstr "I token push non sono abilitati."
+
+#: templates/settings.html views.py
+msgid "Failed to list push tokens."
+msgstr "Impossibile caricare i token push."
+
+#: views.py
+msgid "No address: no one-time password can be sent"
+msgstr "Nessun indirizzo: non è possibile inviare una password monouso"
+
+#: templates/settings.html views.py
+msgid "Failed to delete push token."
+msgstr "Impossibile eliminare il token push."
+
+#: templates/settings.html views.py
+msgid "Failed to update push token."
+msgstr "Impossibile modificare il token push."
+
+#: templates/push_steps.html
+msgid "Please enter a name."
+msgstr "Inserisca un nome."
+
+#: templates/push_steps.html templates/settings.html
+msgid "Name"
+msgstr "Nome"
+
+#: templates/push_steps.html templates/settings.html
+msgid "e.g. my mail, my mobile"
+msgstr "ad es. la mia e-mail, il mio cellulare"
+
+#: templates/settings.html
+msgid "No push tokens set up yet."
+msgstr "Nessun token push configurato."
+
+#: templates/settings.html
+msgid "Push token added."
+msgstr "Token push aggiunto."
+
+#: templates/settings.html
+msgid "The address was changed."
+msgstr "L'indirizzo è stato modificato."
+
+#: templates/settings.html
+msgid "There is no address a one-time password could be sent to."
+msgstr "Non c'è alcun indirizzo a cui inviare una password monouso."
+
+#: templates/settings.html
+msgid "Change address"
+msgstr "Modifica indirizzo"
+
+#: templates/settings.html
+msgid "New address for \"{name}\". We send a one-time password there, and the old address stays until you enter it."
+msgstr "Nuovo indirizzo per \"{name}\". Vi inviamo una password monouso e il vecchio indirizzo resta finché non la inserisce."
+
+#: templates/settings.html
+msgid "New password for \"{name}\"."
+msgstr "Nuova password per \"{name}\"."
+
+#: templates/settings.html
+msgid "Delete push token \"{name}\"?"
+msgstr "Eliminare il token push \"{name}\"?"
+
+#: templates/settings.html
+msgid "Push token deleted."
+msgstr "Token push eliminato."
+
+#: templates/settings.html
+msgid "Sign in with a password of your own. Then we send you a one-time password."
+msgstr "Acceda con una password propria. Poi le inviamo una password monouso."
+
+#: templates/settings.html
+msgid "Add push token"
+msgstr "Aggiungi token push"
+
+#: templates/settings.html
+msgid "Push tokens"
+msgstr "Token push"
+
+#: templates/deploy.html
+msgid "Set Up One-Time Password by Message"
+msgstr "Configurare la password monouso tramite messaggio"
+
+#: templates/deploy.html
+msgid "Send the one-time password by"
+msgstr "Inviare la password monouso tramite"
+
+#: templates/deploy.html
+msgid "Address or phone number"
+msgstr "Indirizzo o numero di telefono"
+
+#: templates/deploy.html
+msgid "e.g. alice@example.org or +491701234567"
+msgstr "ad es. alice@example.org o +491701234567"
+
+#: templates/deploy.html
+msgid "Choose a password"
+msgstr "Scelga una password"
+
+#: templates/deploy.html
+msgid "You sign in with this password. Then we send you a one-time password."
+msgstr "Acceda con questa password. Poi Le inviamo una password monouso."
+
+#: templates/deploy.html
+msgid "Send one-time password"
+msgstr "Inviare la password monouso"
+
+#: views.py
+msgid "Wrong one-time password."
+msgstr "Password monouso errata."
+
+#: views.py
+msgid "The one-time password is no longer valid. Please sign in again."
+msgstr "La password monouso non è più valida. Acceda di nuovo."
+
 #: templates/deploy.html:152 templates/recover_complete.html:163
 msgid "Enter OTP from app"
 msgstr "Inserisci l'OTP dall'app"

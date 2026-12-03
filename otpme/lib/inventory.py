@@ -143,7 +143,9 @@ commands = {
                                             'kernel', 'reboot_required',
                                             'otpme_version',
                                             'hardware', 'host',
-                                            'upgradable'],
+                                            'upgradable',
+                                            'cert_valid_from',
+                                            'cert_valid_until'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -436,6 +438,110 @@ def parse_hardware_search(expression):
         return name, attribute, {'value':f"{value}=*"}
     return name, attribute, {'value':value}
 
+# The ways a day may be written in a date search: 02.12.2026 and
+# 2026-12-02.
+DATE_FORMATS = ("%d.%m.%Y", "%Y-%m-%d")
+
+def parse_date(value):
+    """ The start of the day <value> names, as a Unix timestamp, in the
+    local time of where this runs: a node, the commands of
+    otpme-inventory are jobs of mgmtd. format_date() shows the dates in
+    the same time, so a day that is shown is the day that is found. """
+    value = value.strip()
+    for x_format in DATE_FORMATS:
+        try:
+            day = time.strptime(value, x_format)
+        except ValueError:
+            continue
+        return int(time.mktime(day))
+    msg = _("Invalid date: {value} (e.g. 02.12.2026 or 2026-12-02)")
+    msg = msg.format(value=value)
+    raise OTPmeException(msg)
+
+def next_day(day_start):
+    """ The start of the day after the one that starts at <day_start>.
+
+    By the calendar and not by adding 86400: a day that has a change of
+    summer time is 23 or 25 hours long. """
+    day = time.localtime(day_start)
+    return int(time.mktime((day.tm_year, day.tm_mon, day.tm_mday + 1,
+                            0, 0, 0, 0, 0, -1)))
+
+def parse_date_search(expression):
+    """ What "--cert-valid-until" and "--cert-valid-from" say, taken
+    apart: an operator and a day, "<=02.12.2026" or ">2026-12-02".
+    Without an operator it is that day.
+
+    The index holds the time to the second. A day is a span of time, so
+    each operator asks for the part of the time line it means:
+    "<=02.12.2026" is everything before the next day begins, ">" is
+    everything from the next day on, and "=" is the day itself.
+
+    The index compares one way only (see index_search()), so the bounds
+    are strictly greater and strictly less. Returns the lower bound and
+    the upper bound; one of them may be None.
+    """
+    expression = expression.strip()
+    operator = "="
+    # The two-character ones first: "<" is in "<=" as well.
+    for x_operator in (">=", "<=", ">", "<", "="):
+        if expression.startswith(x_operator):
+            operator = x_operator
+            expression = expression[len(x_operator):]
+            break
+    day_start = parse_date(expression)
+    day_end = next_day(day_start)
+    if operator == "<":
+        return None, day_start
+    if operator == "<=":
+        return None, day_end
+    if operator == ">":
+        return day_end - 1, None
+    if operator == ">=":
+        return day_start - 1, None
+    return day_start - 1, day_end
+
+def date_value_matches(value, greater_than, less_than):
+    """ Whether one timestamp is within the bounds of a date search. """
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return False
+    if greater_than is not None and not value > greater_than:
+        return False
+    if less_than is not None and not value < less_than:
+        return False
+    return True
+
+def search_dates(attribute, expression):
+    """ The UUIDs of the hosts whose <attribute> is within the date
+    search <expression>, see parse_date_search().
+
+    One bound goes to the index. A day ("=") has two, and the index
+    takes one per search, so the other is asked of what it found. """
+    greater_than, less_than = parse_date_search(expression)
+    if greater_than is not None:
+        search = {'greater_than':greater_than}
+    else:
+        search = {'less_than':less_than}
+    inventories = backend.search(object_type="host_inventory",
+                                attribute=attribute,
+                                return_type="instance",
+                                **search)
+    found = set()
+    for x_inventory in inventories:
+        value = x_inventory._get_index_value(attribute)
+        if not date_value_matches(value, greater_than, less_than):
+            continue
+        found.add(x_inventory.host_uuid)
+    return found
+
+def format_date(timestamp):
+    """ A timestamp of the inventory, the way it is shown. """
+    if timestamp is None:
+        return "-"
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(timestamp)))
+
 def show_inventory(host, _caller="API", callback=default_callback, **kwargs):
     """ The system of a host, and how many packages it has. """
     host_object = get_host(host, callback=callback)
@@ -457,7 +563,11 @@ def show_inventory(host, _caller="API", callback=default_callback, **kwargs):
     kernel = "-"
     reboot_required = "-"
     otpme_version = "-"
+    cert_valid_from = "-"
+    cert_valid_until = "-"
     if inventory:
+        cert_valid_from = format_date(inventory.cert_valid_from)
+        cert_valid_until = format_date(inventory.cert_valid_until)
         os_name = inventory.os or "-"
         os_version = inventory.os_version or "-"
         arch = inventory.arch or "-"
@@ -475,6 +585,8 @@ def show_inventory(host, _caller="API", callback=default_callback, **kwargs):
             f"kernel: {kernel}",
             f"reboot_required: {reboot_required}",
             f"otpme_version: {otpme_version}",
+            f"cert_valid_from: {cert_valid_from}",
+            f"cert_valid_until: {cert_valid_until}",
             f"packages: {packages}",
             ]
     # The three that say which machine this is. The rest of the
@@ -566,7 +678,8 @@ def list_packages(host, package_filter=None, _caller="API",
 
 def search_inventory(package=None, os_version=None, kernel=None,
     reboot_required=None, otpme_version=None, hardware=None, host=None,
-    upgradable=None, _caller="API", callback=default_callback, **kwargs):
+    upgradable=None, cert_valid_from=None, cert_valid_until=None,
+    _caller="API", callback=default_callback, **kwargs):
     """ The hosts that have a package, run a system version, a kernel
     or an OTPme version, wait for a reboot, or are built a certain way.
 
@@ -594,13 +707,27 @@ def search_inventory(package=None, os_version=None, kernel=None,
     the system of the host offers a newer version, see
     search_upgradable(). <package> then says which packages.
 
+    <cert_valid_from> and <cert_valid_until> are an operator and a day:
+    "<=02.12.2026" finds the hosts whose host certificate runs out on
+    that day or before. See parse_date_search().
+
     Whatever is given has to match, so they narrow each other down.
     """
     if not package and not os_version and not kernel \
     and not reboot_required and not otpme_version \
-    and not hardware and not host and not upgradable:
-        msg = _("Need a package, an OS version, a kernel, a reboot, an OTPme version, a hardware field or a host.")
+    and not hardware and not host and not upgradable \
+    and not cert_valid_from and not cert_valid_until:
+        msg = _("Need a package, an OS version, a kernel, a reboot, an OTPme version, a hardware field, a certificate date or a host.")
         return callback.error(msg)
+    # Checked before anything is searched, so a mistyped date is said
+    # as such and not as "No hosts found".
+    for x_expression in (cert_valid_from, cert_valid_until):
+        if not x_expression:
+            continue
+        try:
+            parse_date_search(x_expression)
+        except OTPmeException as e:
+            return callback.error(str(e))
     # The hosts still in the running. None means every host of our
     # site; each of the filters below takes hosts out of it.
     host_uuids = None
@@ -678,6 +805,16 @@ def search_inventory(package=None, os_version=None, kernel=None,
         else:
             host_uuids &= hw_uuids
 
+    for x_attribute, x_expression in (("cert_valid_from", cert_valid_from),
+                                    ("cert_valid_until", cert_valid_until)):
+        if not x_expression:
+            continue
+        cert_uuids = search_dates(x_attribute, x_expression)
+        if host_uuids is None:
+            host_uuids = cert_uuids
+        else:
+            host_uuids &= cert_uuids
+
     if upgradable:
         return search_upgradable(host_uuids, package=package,
                                 callback=callback)
@@ -689,6 +826,8 @@ def search_inventory(package=None, os_version=None, kernel=None,
                                 otpme_version=otpme_version,
                                 hardware_field=hardware and hw_name,
                                 hardware_search=hardware and hw_search,
+                                cert_valid_from=bool(cert_valid_from),
+                                cert_valid_until=bool(cert_valid_until),
                                 callback=callback)
 
     return search_packages(host_uuids, package, callback=callback)
@@ -1045,6 +1184,7 @@ def hardware_value_matches(value, search):
 
 def show_search_hosts(host_uuids, os_version=None, kernel=None,
     otpme_version=None, hardware_field=None, hardware_search=None,
+    cert_valid_from=False, cert_valid_until=False,
     callback=default_callback):
     """ The hosts a search without a package found.
 
@@ -1068,7 +1208,8 @@ def show_search_hosts(host_uuids, os_version=None, kernel=None,
             continue
         line = x_host.name
         inventory = None
-        if os_version or kernel or otpme_version or hardware_field:
+        if os_version or kernel or otpme_version or hardware_field \
+        or cert_valid_from or cert_valid_until:
             inventory = get_host_inventory(x_host.uuid)
         if os_version:
             line = f"{line} {inventory and inventory.os_version or '-'}"
@@ -1076,6 +1217,10 @@ def show_search_hosts(host_uuids, os_version=None, kernel=None,
             line = f"{line} {inventory and inventory.kernel or '-'}"
         if otpme_version:
             line = f"{line} {inventory and inventory.otpme_version or '-'}"
+        if cert_valid_from:
+            line = f"{line} {format_date(inventory and inventory.cert_valid_from)}"
+        if cert_valid_until:
+            line = f"{line} {format_date(inventory and inventory.cert_valid_until)}"
         if hardware_field:
             x_hardware = {}
             if inventory:

@@ -31,6 +31,7 @@ from otpme.web.app import app
 from otpme.web.app import csrf
 from otpme.web.app import limiter
 from otpme.web.app.forms import LoginForm
+from otpme.web.app.forms import OtpPushForm
 
 from otpme.lib import jwt
 from otpme.lib import stuff
@@ -197,6 +198,12 @@ def _ssod_error_message(response, default):
                 'PIN refused by policy.'    : gettext("The PIN was refused by policy."),
                 'Failed to set the PIN.'    : gettext("PIN change failed."),
                 'Phone not enrolled yet.'   : gettext("Phone not enrolled yet."),
+                # A push token, see _push_enroll_begin() in sso1.py.
+                'PUSH_NOT_ALLOWED'          : gettext("This way to send the one-time password is not allowed."),
+                'PUSH_LIMIT'                : gettext("Too many one-time passwords were sent. Please try again later."),
+                'PUSH_FAILED'               : gettext("The one-time password could not be sent."),
+                'PUSH_DISABLED'             : gettext("Push tokens are not enabled."),
+                'PUSH_EXPIRED'              : gettext("The one-time password is no longer valid. Please start again."),
             }
         message = response.get('message')
         if message in pin_messages:
@@ -564,7 +571,10 @@ def _send_ssod_command(command, extra_args=None, default_error=None, mgmt=False,
         error_msg = _ssod_error_message(response, default_error)
         if error_messages and error_msg in error_messages:
             error_msg = error_messages[error_msg]
-        return None, (jsonify({"error": error_msg}), 400)
+        error = {"error": error_msg}
+        if _push_expired(response):
+            error['push_expired'] = True
+        return None, (jsonify(error), 400)
     return response, None
 
 @app.route('/settings/device_tokens', methods=['GET'])
@@ -1307,6 +1317,153 @@ def change_totp_pin():
     return jsonify({"status": "ok"})
 
 
+@app.route('/settings/otp_push', methods=['GET'])
+@login_required
+@limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
+def list_otp_push_tokens():
+    """ The user's push tokens. Same shape as the TOTP listing, plus the
+    ways to have the OTP sent. """
+    response, error = _send_ssod_command(
+            command="list_otp_push_tokens",
+            default_error=gettext("Failed to list push tokens."))
+    if error:
+        return error
+    if not isinstance(response, dict):
+        response = {}
+    options = _push_option_labels(response.get('push_options'))
+    tokens = response.get('otp_push_tokens') or []
+    for token in tokens:
+        # As the choice names them, without what may be chosen.
+        if token.get('push_address'):
+            [(_type, _target, label)] = _push_option_labels(
+                    [(token.get('push_type'), None, token['push_address'])])
+        else:
+            label = gettext("No address: no one-time password can be sent")
+        token['address_label'] = label
+    return jsonify({"otp_push_tokens": tokens,
+                    "push_options": [{'type': x[0], 'target': x[1],
+                                    'label': x[2]} for x in options],
+                    "allowed": bool(response.get('allowed', False)),
+                    "max_tokens": _card_max_tokens(response),
+                    "sso_token": {
+                        'name'      : response.get('sso_token_name'),
+                        'type'      : response.get('sso_token_type'),
+                        'label'     : response.get('sso_token_label'),
+                        'suggested' : response.get('sso_token_suggested_label'),
+                        'ask_label' : bool(response.get('sso_token_ask_label', True)),
+                        'managed'   : bool(response.get('sso_token_managed', False)),
+                    }})
+
+
+def _otp_push_command(command, data, names, default_error, token=True):
+    """ Send a command of the push token card, with <names> out of what
+    the page sent. <token>: for one of the user's tokens. """
+    extra_args = {name: data.get(name) for name in names}
+    if token:
+        token_name = (data.get('name') or '').strip()
+        if not token_name:
+            return None, (jsonify({"error": gettext("Token name is required.")}), 400)
+        extra_args['token_name'] = token_name
+    return _send_ssod_command(command=command, extra_args=extra_args,
+                            default_error=default_error, mgmt=True)
+
+
+@app.route('/settings/otp_push/begin', methods=['POST'])
+@login_required
+@limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
+def otp_push_begin():
+    """ Have the OTP sent that confirms a new push token, or the new
+    target of the one given with 'name'. """
+    data = request.json or {}
+    failed = gettext("The one-time password could not be sent.")
+    token_name = (data.get('name') or '').strip()
+    if token_name:
+        response, error = _otp_push_command("otp_push_target_begin", data,
+                                            PUSH_TARGET_ARGS, failed)
+    else:
+        if not (data.get('device_name') or '').strip():
+            return jsonify({"error": gettext("Device name is required.")}), 400
+        response, error = _otp_push_command("otp_push_add_begin", data,
+                                            PUSH_ARGS + ('device_name',),
+                                            failed, token=False)
+    if error:
+        return error
+    push_id = response.get('push_id') if isinstance(response, dict) else None
+    if not push_id:
+        return jsonify({"error": failed}), 500
+    # What it is for as well: the OTP comes with a request of its own.
+    flask_session['otp_push_setup'] = [push_id, token_name]
+    return jsonify({"status": "ok"})
+
+
+@app.route('/settings/otp_push/verify', methods=['POST'])
+@login_required
+@limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
+def otp_push_verify():
+    """ The OTP of otp_push_begin(). """
+    setup = flask_session.get('otp_push_setup')
+    if not setup:
+        return jsonify({"error": gettext("The one-time password is no longer valid. Please start again."),
+                        "push_expired": True}), 400
+    push_id, token_name = setup
+    data = request.json or {}
+    extra_args = {'push_id': push_id, 'otp': (data.get('otp') or '').strip()}
+    command = "otp_push_add_verify"
+    if token_name:
+        command = "otp_push_target_verify"
+        extra_args['token_name'] = token_name
+    response, error = _send_ssod_command(
+            command=command,
+            extra_args=extra_args,
+            default_error=gettext("Verification failed."),
+            mgmt=True)
+    if error:
+        return error
+    flask_session.pop('otp_push_setup', None)
+    sync_pending = isinstance(response, dict) and response.get('sync_pending')
+    return jsonify({"status": "ok", "sync_pending": bool(sync_pending)})
+
+
+@app.route('/settings/otp_push/password', methods=['POST'])
+@login_required
+@limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
+def change_otp_push_password():
+    """ Set a new push password on one of the user's push tokens. """
+    _response, error = _otp_push_command("change_otp_push_password",
+                                        request.json or {},
+                                        PUSH_PASSWORD_ARGS,
+                                        gettext("Password change failed."))
+    if error:
+        return error
+    return jsonify({"status": "ok"})
+
+
+@app.route('/settings/otp_push/delete', methods=['POST'])
+@login_required
+@limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
+def del_otp_push_token():
+    _response, error = _otp_push_command("del_otp_push_token",
+                                        request.json or {}, (),
+                                        gettext("Failed to delete push token."))
+    if error:
+        return error
+    return jsonify({"status": "ok"})
+
+
+@app.route('/settings/otp_push/toggle', methods=['POST'])
+@login_required
+@limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
+def toggle_otp_push_token():
+    data = request.json or {}
+    enable = bool(data.get('enabled'))
+    command = "enable_otp_push_token" if enable else "disable_otp_push_token"
+    _response, error = _otp_push_command(command, data, (),
+                                        gettext("Failed to update push token."))
+    if error:
+        return error
+    return jsonify({"status": "ok", "enabled": enable})
+
+
 @app.route('/settings/promote', methods=['POST'])
 @login_required
 @limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
@@ -1854,6 +2011,11 @@ def change_language():
 
 # ---- SSO Token Deploy (enrollment) ----
 
+# What the page sends to set up a push token (push_deploy.js).
+PUSH_TARGET_ARGS = ('push_type', 'push_target', 'push_address')
+PUSH_PASSWORD_ARGS = ('push_password', 'push_password_confirm')
+PUSH_ARGS = PUSH_TARGET_ARGS + PUSH_PASSWORD_ARGS
+
 @app.route('/deploy')
 @login_required
 def deploy():
@@ -1891,7 +2053,7 @@ def deploy():
     if isinstance(sso_deploy, str) and sso_deploy is not True:
         deploy_token_types = [sso_deploy]
     else:
-        deploy_token_types = ["totp", "fido2", "tiqr"]
+        deploy_token_types = ["totp", "fido2", "tiqr", "otp_push"]
         # Filter by per-user/unit/site config (sso_allow_totp_deploy,
         # sso_allow_fido2_deploy, sso_allow_tiqr_deploy). Best-effort:
         # if the query fails, fall back to the full list — deploy_begin
@@ -1903,6 +2065,13 @@ def deploy():
             if isinstance(ssod_types, list):
                 deploy_token_types = [tt for tt in deploy_token_types
                                       if tt in ssod_types]
+    # How the OTP of a push token can be sent. Without any there is none.
+    push_options = []
+    if isinstance(response, dict):
+        push_options = _push_option_labels(response.get('push_options'))
+    if not push_options:
+        deploy_token_types = [tt for tt in deploy_token_types
+                              if tt != "otp_push"]
     deploy_optional = bool(flask_session.get('sso_deploy_optional'))
     # The terms of use the user accepts first (sso_confirm_terms).
     sso_terms = None
@@ -1912,7 +2081,35 @@ def deploy():
                            title=gettext('Token Enrollment'),
                            deploy_token_types=deploy_token_types,
                            deploy_optional=deploy_optional,
+                           push_options=push_options,
                            sso_terms=sso_terms)
+
+def _push_expired(response):
+    """ Is the OTP of a push token gone? The page then starts again. """
+    if not isinstance(response, dict):
+        return False
+    return response.get('message') in ('PUSH_EXPIRED', 'PUSH_NOT_ALLOWED')
+
+def _push_option_labels(options):
+    """ The ways to have an OTP sent, as (type, target, label) for the
+    page. ssod gives (type, target, masked address). """
+    if not isinstance(options, list):
+        return []
+    labels = []
+    for push_type, target, address in options:
+        if target == "custom":
+            if push_type == "sms":
+                label = gettext("SMS to another number")
+            else:
+                label = gettext("E-mail to another address")
+        else:
+            if push_type == "sms":
+                label = gettext("SMS to")
+            else:
+                label = gettext("E-mail to")
+            label = f"{label} {address}"
+        labels.append((push_type, target or "", label))
+    return labels
 
 @app.route('/deploy/begin', methods=['POST'])
 @login_required
@@ -1928,7 +2125,7 @@ def deploy_begin():
     else:
         # User can choose.
         token_type = data.get('token_type', 'totp')
-        if token_type not in ('totp', 'fido2', 'tiqr'):
+        if token_type not in ('totp', 'fido2', 'tiqr', 'otp_push'):
             return jsonify({"error": gettext("Invalid token type.")}), 400
     # Send request to authd.
     sso_jwt = request.cookies.get('otpme_jwt')
@@ -1944,11 +2141,14 @@ def deploy_begin():
                     # session is asking.
                     'session_uuid'      : request.cookies.get('otpme_sso_session'),
                 }
-    if token_type in ("tiqr", "fido2", "totp"):
+    if token_type in ("tiqr", "fido2", "totp", "otp_push"):
         # For tiqr it also becomes the enrollment's token name; for
         # all of them it is the name the token keeps when the SSO role
         # is handed to another one. ssod refuses without it.
         verify_args['device_name'] = (data.get('device_name') or '').strip()
+    if token_type == "otp_push":
+        for name in PUSH_ARGS:
+            verify_args[name] = data.get(name)
     verify_args.update(_sso_terms_args(data))
     ssod_conn = get_ssod_conn(g.user.name, mgmt=True)
     try:
@@ -1990,6 +2190,8 @@ def deploy_begin():
     flask_session['deploy_token_name'] = deploy_data['deploy_token_name']
     flask_session['deploy_login_token_name'] = deploy_data['deploy_login_token_name']
     flask_session['deploy_token_type'] = token_type
+    # Of this begin, or none: an older OTP is not good any more.
+    flask_session['deploy_push_id'] = deploy_data.get('push_id')
     # Build response. No PIN: the user chooses it (deploy_verify()).
     # pin_required: whether the tiqr step asks for one.
     response_data = {
@@ -2011,6 +2213,8 @@ def deploy_verify():
     login_token_name = flask_session.get('deploy_login_token_name')
     if not deploy_name or not login_token_name:
         return jsonify({"error": gettext("No deployment in progress.")}), 400
+    if flask_session.get('deploy_token_type') == "otp_push":
+        token_data['push_id'] = flask_session.get('deploy_push_id')
     # Send request to authd.
     sso_jwt = request.cookies.get('otpme_jwt')
     client_ip = check_forwarded_for()[0]
@@ -2040,7 +2244,8 @@ def deploy_verify():
         ssod_conn.close()
     if not status:
         error_msg = _ssod_error_message(verify_data, "Failed to verify token deploy.")
-        return jsonify({"error": error_msg}), 400
+        return jsonify({"error": error_msg,
+                        "push_expired": _push_expired(verify_data)}), 400
     # Update login token pass_type to match the newly deployed token so the
     # settings page reflects the correct token (password vs PIN change).
     deploy_token_type = flask_session.get('deploy_token_type')
@@ -2048,6 +2253,7 @@ def deploy_verify():
                     'totp'  : 'otp',
                     'hotp'  : 'otp',
                     'fido2' : 'smartcard',
+                    'otp_push' : 'otp_push',
                 }
     new_pass_type = pass_type_map.get(deploy_token_type)
     if new_pass_type:
@@ -2058,6 +2264,7 @@ def deploy_verify():
     flask_session.pop('deploy_token_name', None)
     flask_session.pop('deploy_login_token_name', None)
     flask_session.pop('deploy_token_type', None)
+    flask_session.pop('deploy_push_id', None)
     log_msg = f"SSO deploy completed for user '{g.user.name}', token '{login_token_name}'."
     logger.info(log_msg)
     return jsonify({
@@ -2393,6 +2600,21 @@ def login():
     finally:
         if authd_conn is not None:
             authd_conn.close()
+    # The push password of an otp_push token was right: the OTP is asked
+    # on a page of its own.
+    if not auth_status \
+    and isinstance(auth_response, dict) \
+    and auth_response.get('otp_push') and auth_response.get('push_id'):
+        flask_session['otp_push_id'] = auth_response['push_id']
+        flask_session['otp_push_username'] = username
+        flask_session['otp_push_reauth'] = reauth_mode
+        if reauth_mode:
+            flask_session['reauth_mode'] = True
+            if reauth_next:
+                flask_session['reauth_next'] = reauth_next
+        return redirect(url_for('login_otp_push', _external=True, _scheme='https'))
+    # Whatever comes next is not the login an OTP was sent for.
+    _clear_otp_push_session()
     if not auth_status:
         flash(gettext("Login failed."))
         if reauth_mode:
@@ -2475,6 +2697,118 @@ def login():
     _refresh_admin_access_state_post_login(username, sso_jwt, session_uuid)
     return resp
 
+def _clear_otp_push_session():
+    """ Drop what a finished or abandoned push token login left behind. """
+    flask_session.pop('otp_push_id', None)
+    flask_session.pop('otp_push_username', None)
+    flask_session.pop('otp_push_reauth', None)
+
+
+def _otp_push_username_key():
+    """ Rate-limit key for /login/push, as _tiqr_otp_username_key(): the
+    user whose login is in progress. """
+    username = (flask_session.get('otp_push_username') or '').strip().lower()
+    if username:
+        return f"otp-push-user:{username}"
+    from otpme.web.app import _ratelimit_key
+    return _ratelimit_key()
+
+
+def _otp_push_back(reauth_mode):
+    """ The page the push password was typed into. """
+    endpoint = 'reauth' if reauth_mode else 'login'
+    return redirect(url_for(endpoint, _external=True, _scheme='https'))
+
+
+@app.route('/login/push', methods=['GET', 'POST'])
+@limiter.limit(_rate_limit_login_user, key_func=_otp_push_username_key,
+               methods=['POST'])
+@limiter.limit(_rate_limit_login, methods=['POST'])
+def login_otp_push():
+    """ The OTP of an otp_push token, after its push password.
+
+    The password is not kept for it. The push ID is, in the browser's
+    session: authd gave it for the password, and it is good for this OTP
+    only. authd counts a wrong one as a failed login (otp_push_auth).
+    """
+    push_id = flask_session.get('otp_push_id')
+    username = flask_session.get('otp_push_username')
+    reauth_mode = bool(flask_session.get('otp_push_reauth'))
+    logged_in = bool(g.user and g.user.is_authenticated)
+    # A step-up is of the session there is, and a login where there is
+    # none: what does not fit is left over from another one.
+    if not push_id or not username or reauth_mode != logged_in:
+        _clear_otp_push_session()
+        return redirect(url_for('index' if logged_in else 'login',
+                                _external=True, _scheme='https'))
+    form = OtpPushForm()
+    if not form.validate_on_submit():
+        return render_template('otp_push.html',
+                               title=gettext('Sign In'),
+                               form=form,
+                               reauth=reauth_mode)
+    push_args = {
+                    'username'      : username,
+                    'push_id'       : push_id,
+                    'otp'           : ''.join(form.otp.data.split()),
+                    'client'        : config.sso_client_name,
+                    'client_ip'     : check_forwarded_for()[0],
+                    'sso_challenge' : stuff.gen_secret(len=32),
+                }
+    if reauth_mode:
+        push_args['reauth'] = True
+        push_args['session_uuid'] = request.cookies.get('otpme_sso_session')
+    authd_conn = None
+    try:
+        authd_conn = get_authd_conn(username)
+        status, \
+        status_code, \
+        auth_response, \
+        binary_data = authd_conn.send(command="otp_push_auth",
+                                    command_args=push_args)
+    except Exception as e:
+        log_msg = _("Failed to authenticate user: {user_name}", log=True)[1]
+        log_msg = log_msg.format(user_name=username)
+        log_msg = f"{log_msg}: {e}"
+        logger.warning(log_msg)
+        flash(gettext("Login failed."))
+        return redirect(url_for('login_otp_push', _external=True, _scheme='https'))
+    finally:
+        if authd_conn is not None:
+            authd_conn.close()
+    if not status:
+        if isinstance(auth_response, dict) \
+        and auth_response.get('otp_push_status') == 'expired':
+            _clear_otp_push_session()
+            flash(gettext("The one-time password is no longer valid. Please sign in again."))
+            return _otp_push_back(reauth_mode)
+        flash(gettext("Wrong one-time password."))
+        return redirect(url_for('login_otp_push', _external=True, _scheme='https'))
+    _clear_otp_push_session()
+    if reauth_mode:
+        flask_session.pop('reauth_mode', None)
+        target = (_safe_next_url(flask_session.pop('reauth_next', None))
+                  or url_for('index', _external=True, _scheme='https'))
+        return redirect(target)
+    resp = _finish_sso_login(username, auth_response)
+    # It answers a script, this page is a form: the same cookies, and a
+    # redirect. Anything else it gives is one already.
+    if not resp.is_json:
+        return resp
+    redirect_resp = make_response(redirect(resp.get_json()['redirect']))
+    for cookie in resp.headers.getlist('Set-Cookie'):
+        redirect_resp.headers.add('Set-Cookie', cookie)
+    return redirect_resp
+
+
+@app.route('/login/push/cancel', methods=['GET'])
+def login_otp_push_cancel():
+    """ "Cancel" on the page of the OTP. """
+    reauth_mode = bool(flask_session.get('otp_push_reauth'))
+    _clear_otp_push_session()
+    return _otp_push_back(reauth_mode)
+
+
 def _do_sso_logout(response, skip_backchannel_client=None,
                    skip_backchannel=False):
     """ Terminate the user's SSO session on authd and clear local state.
@@ -2510,6 +2844,7 @@ def _do_sso_logout(response, skip_backchannel_client=None,
     # required guard and break the login).
     flask_session.pop('reauth_mode', None)
     flask_session.pop('reauth_next', None)
+    _clear_otp_push_session()
     # Drop the per-user /get_apps cache so a re-login (possibly with a
     # different token / different access-group membership) doesn't
     # briefly see the previous session's app tiles.
@@ -2716,7 +3051,8 @@ def _send_ssod_command_unauth(command, extra_args, default_error=None,
         ssod_conn.close()
     if not status:
         error_msg = _ssod_error_message(response, default_error)
-        return None, (jsonify({"error": error_msg}), 400)
+        return None, (jsonify({"error": error_msg,
+                            "push_expired": _push_expired(response)}), 400)
     return response, None
 
 
@@ -2840,13 +3176,19 @@ def recover_complete():
     sso_terms = response.get('sso_terms')
     if not isinstance(sso_terms, dict):
         sso_terms = None
+    deploy_token_types = response.get('allowed_deploy_types') or []
+    push_options = _push_option_labels(response.get('push_options'))
+    if not push_options:
+        deploy_token_types = [tt for tt in deploy_token_types
+                              if tt != "otp_push"]
     return render_template('recover_complete.html',
                            title=gettext('Recover Your Account'),
                            recovery_username=username,
                            recovery_token=raw_token,
                            sso_token_name=response.get('sso_token_name') or '',
                            sso_token_type=response.get('sso_token_type') or '',
-                           deploy_token_types=response.get('allowed_deploy_types') or [],
+                           deploy_token_types=deploy_token_types,
+                           push_options=push_options,
                            sso_terms=sso_terms)
 
 
@@ -2871,6 +3213,9 @@ def recover_complete_begin():
     device_name = (data.get('device_name') or '').strip()
     if device_name:
         extra_args['device_name'] = device_name
+    if token_type == "otp_push":
+        for name in PUSH_ARGS:
+            extra_args[name] = data.get(name)
     extra_args.update(_sso_terms_args(data))
     response, error = _send_ssod_command_unauth(
             command="recovery_deploy_begin",

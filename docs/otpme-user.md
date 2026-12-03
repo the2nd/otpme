@@ -798,7 +798,8 @@ Remove an LDAP object class from the user.
 
 **show_ldif** \[**-a** *attr1,attr2*\] *user*  
 Show the user as LDIF, the way LDAP hands them out. **-a** shows only
-the attributes you name.
+the attributes you name. A photo is cut short unless you name
+**jpegPhoto**.
 
 ## Extension Management
 

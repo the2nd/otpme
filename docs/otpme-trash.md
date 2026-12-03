@@ -51,7 +51,9 @@ Write the configuration of one object of the entry to stdout, by the OID
 
 **del *trash_id***  
 Remove the entry for good. It names the objects of the entry and asks
-first; **-f** does not ask.
+first; **-f** does not ask. Anyone else than an admin removes only their
+own, and only where **allow_non_admin_trash_empty** allows it (default:
+true), the same as for **empty**.
 
 **empty**  
 Remove every entry for good. Anyone else than an admin removes only

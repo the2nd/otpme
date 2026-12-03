@@ -284,6 +284,12 @@ class ScriptToken(Token):
             logger.warning(log_msg)
             return None
 
+        # A script that declines does not know more than "not mine".
+        # None lets the login go on with the next token, False would end
+        # it, and the password of another token would not be tried.
+        if not auth_script_result:
+            return None
+
         return auth_script_result
 
     def enable_auth_script(self, callback: JobCallback=default_callback, **kwargs):

@@ -32,6 +32,9 @@ def register():
     # browser polls from somewhere else entirely, so the answer is
     # handed to the other nodes the same way the WebAuthn states are.
     multiprocessing.register_shared_dict("tiqr_auth_results")
+    # The OTPs otp_push tokens sent. The login with it may reach another
+    # node than the one that had it sent.
+    multiprocessing.register_shared_dict("otp_push_states")
 
 class AuthDaemon(OTPmeDaemon):
     """ AuthDaemon """

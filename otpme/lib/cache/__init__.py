@@ -83,8 +83,6 @@ index_search_cache = FuncCache(name="index_search_cache",
 # Methods to configure on init().
 ldif_cache = FuncCache(name="ldif_cache",
                     default_cache="default")
-config_cache = FuncCache(name="config_cache",
-                        default_cache="default")
 #instance_cache = FuncCache(name="instance_cache")
 index_acl_cache = FuncCache(name="index_acl_cache",
                             default_cache="default")
@@ -100,26 +98,9 @@ unit_members_cache = FuncCache(name="unit_members",
 object_list_cache = FuncCache(name="object_list_cache",
                             default_cache="default",
                             clear_on_object_types=config.tree_object_types)
-assigned_role_cache = FuncCache(name="assigned_role",
-                            shared=True,
-                            default_cache="default",
-                            clear_on_object_types=['token', 'role', 'accessgroup'])
-assigned_device_cache = FuncCache(name="assigned_device",
-                            shared=True,
-                            default_cache="default",
-                            clear_on_object_types=['device', 'role', 'group', 'accessgroup', 'share'])
-assigned_host_cache = FuncCache(name="assigned_host",
-                            shared=True,
-                            default_cache="default",
-                            clear_on_object_types=['host', 'role', 'group', 'accessgroup', 'share'])
-assigned_token_cache = FuncCache(name="assigned_token",
-                            shared=True,
-                            default_cache="default",
-                            clear_on_object_types=config.tree_object_types)
-user_tokens_cache = FuncCache(name="user_tokens",
-                            shared=True,
-                            default_cache="default",
-                            clear_on_object_types=['user', 'token', 'role', 'accessgroup'])
+# There were assigned_role/device/host/token caches here, for the
+# is_assigned_*() methods, and user_tokens for User._get_tokens(). They
+# are gone, see OTPmeObject.is_assigned_token() and User._get_tokens().
 
 # Get cache handler.
 process_cache = LRUCache()
@@ -141,19 +122,13 @@ def init():
     from otpme.lib import config
     global caches
     global ldif_cache
-    global config_cache
     #global instance_cache
     global index_acl_cache
     global ldap_search_cache
     global object_list_cache
     global index_search_cache
-    global user_tokens_cache
-    global assigned_role_cache
-    global assigned_host_cache
-    global assigned_token_cache
     global decode_acl_cache
     global supported_acls_cache
-    global assigned_device_cache
     ## Add instance cache with per object type caching.
     #def get_object_type(func_args, func_kwargs):
     #    """ Get object type from function args. """
@@ -276,34 +251,10 @@ def init():
     ldif_cache.cache_key_func = get_uniq_method_name
     ldif_cache._cache_kwargs['ignore_args'] = ['callback']
     ldif_cache._cache_kwargs['ignore_classes'] = ['OTPmeBaseObject']
-    # Config cache.
-    config_cache.cache_key_func = get_uniq_method_name
-    config_cache._cache_kwargs['ignore_args'] = ['callback']
-    config_cache._cache_kwargs['ignore_classes'] = ['OTPmeBaseObject']
     # Supported ACLs cache.
     supported_acls_cache.cache_key_func = get_uniq_method_name
     supported_acls_cache._cache_kwargs['ignore_args'] = ['callback']
     supported_acls_cache._cache_kwargs['ignore_classes'] = ['OTPmeBaseObject']
-    # Assigned role cache.
-    user_tokens_cache.cache_key_func = get_uniq_method_name
-    user_tokens_cache._cache_kwargs['ignore_args'] = ['callback']
-    user_tokens_cache._cache_kwargs['ignore_classes'] = ['OTPmeBaseObject']
-    # Assigned role cache.
-    assigned_role_cache.cache_key_func = get_uniq_method_name
-    assigned_role_cache._cache_kwargs['ignore_args'] = ['callback']
-    assigned_role_cache._cache_kwargs['ignore_classes'] = ['OTPmeBaseObject']
-    # Assigned host cache.
-    assigned_host_cache.cache_key_func = get_uniq_method_name
-    assigned_host_cache._cache_kwargs['ignore_args'] = ['callback']
-    assigned_host_cache._cache_kwargs['ignore_classes'] = ['OTPmeBaseObject']
-    # Assigned device cache.
-    assigned_device_cache.cache_key_func = get_uniq_method_name
-    assigned_device_cache._cache_kwargs['ignore_args'] = ['callback']
-    assigned_device_cache._cache_kwargs['ignore_classes'] = ['OTPmeBaseObject']
-    # Assigned token cache.
-    assigned_token_cache.cache_key_func = get_uniq_method_name
-    assigned_token_cache._cache_kwargs['ignore_args'] = ['callback']
-    assigned_token_cache._cache_kwargs['ignore_classes'] = ['OTPmeBaseObject']
     # Unit members cache.
     unit_members_cache.cache_key_func = get_uniq_method_name
     unit_members_cache._cache_kwargs['ignore_args'] = ['callback']
@@ -318,16 +269,11 @@ def init():
             # ACL cache gets cleared by UUID and expiry.
             #index_acl_cache,
             pass_hash_cache,
-            user_tokens_cache,
             object_list_cache,
             ldap_schema_cache,
             index_search_cache,
             unit_members_cache,
             oid_from_path_cache,
-            assigned_host_cache,
-            assigned_role_cache,
-            assigned_token_cache,
-            assigned_device_cache,
             supported_acls_cache,
             decode_acl_cache,
             ]

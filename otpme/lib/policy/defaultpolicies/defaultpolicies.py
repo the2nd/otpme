@@ -406,6 +406,11 @@ class DefaultpoliciesPolicy(Policy):
         if policy.uuid not in self.default_policies.get(object_type, []):
             return callback.error(_("Policy not added for this object type."))
 
+        # New objects would no longer get it.
+        if policy.admin_only and kwargs.get('verify_acls', True):
+            if not policy.check_permissions(callback=callback):
+                return callback.error()
+
         msg = _("Remove default policy '{default_policy}' for {object_type} from policy '{policy_name}'?: ")
         msg = msg.format(default_policy=policy_name,
                         object_type=object_type,

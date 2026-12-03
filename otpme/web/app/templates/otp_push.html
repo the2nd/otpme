@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block content %}
+{# The OTP of an otp_push token, after its push password. A page of its
+   own, without a script: it works where login.js does not. #}
+<div class="login-wrapper">
+  <div class="login-card">
+    <h1>{% if reauth %}{{ gettext("Re-authenticate") }}{% else %}{{ gettext("Sign In") }}{% endif %}</h1>
+    <p>{{ gettext("We sent you a one-time password. Please enter it here.") }}</p>
+    <form action="{{ url_for('login_otp_push', _external=True, _scheme='https') }}" method="post">
+        {{ form.hidden_tag() }}
+        <label for="otp">{{ gettext("One-Time Password") }}</label>
+        {{ form.otp(size=80, id="otp", class="", inputmode="numeric", autocomplete="one-time-code", autofocus=true, value="") }}
+        {% for error in form.otp.errors %}
+          <span class="error-msg">[{{ error }}]</span>
+        {% endfor %}
+        <div class="login-buttons">
+          <input type="submit" value="{% if reauth %}{{ gettext('Re-authenticate') }}{% else %}{{ gettext('Sign In') }}{% endif %}" class="btn btn-primary">
+        </div>
+        <div class="login-buttons">
+          <a href="{{ url_for('login_otp_push_cancel', _external=True, _scheme='https') }}" class="btn btn-secondary">{{ gettext("Cancel") }}</a>
+        </div>
+    </form>
+    <div class="logo-container">
+      <img src="{{ url_for('sso_logo', _external=True, _scheme='https') }}" alt="{{ gettext('Logo') }}" class="logo">
+    </div>
+  </div>
+</div>
+{% endblock %}

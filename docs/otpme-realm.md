@@ -346,7 +346,7 @@ The realm as LDAP sees it. **-a** prints only those attributes.
 It shows the attributes in **ldif_whitelist_attributes**, see
 **otpme**(7), and the ones you have **view:attribute:*attribute*** for;
 the others are left out. By default that leaves **dn**, **objectClass**
-and **entryUUID** of a realm.
+and **entryUUID** of a realm. An admin sees all.
 
 ## Configuration and Attributes
 

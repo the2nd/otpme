@@ -38,6 +38,7 @@ from otpme.lib.protocols import status_codes
 from otpme.lib.protocols import tiqr_helpers
 from otpme.lib.protocols.otpme_server import OTPmeServer1
 from otpme.lib.token.tiqr import tiqr as tiqr_token
+from otpme.lib.token.otp_push import otp_push as otp_push_token
 from otpme.lib.daemon.clusterd import add_cluster_state
 from otpme.lib.daemon.clusterd import cluster_sync_state_delete
 
@@ -188,6 +189,19 @@ def _sso_allow_totp_for_user(user):
     return bool(value)
 
 
+def _sso_allow_otp_push_for_user(user):
+    """ Home-side resolution of the ``sso_allow_otp_push`` cascade
+    (user → unit → site) for signing in to the portal with a push token.
+    Fail-open like the TOTP one. """
+    try:
+        value = user.get_config_parameter("sso_allow_otp_push")
+    except Exception:
+        return True
+    if value is None:
+        return True
+    return bool(value)
+
+
 def _sso_allowed_token_types(user):
     """ The token types a login to the SSO portal may use, for
     AuthHandler's ``allowed_token_types``. None when no type is switched
@@ -195,14 +209,18 @@ def _sso_allowed_token_types(user):
 
     Same two answers as _get_tiqr_tokens(): the account's cascade, and
     for an account of another site also the portal's own site. """
-    totp_allowed = _sso_allow_totp_for_user(user)
-    if user.site != config.site \
-    and not _sso_allowed_here("sso_allow_totp"):
-        totp_allowed = False
-    if totp_allowed:
+    refused = []
+    for token_type, parameter, allowed in (
+                ("totp", "sso_allow_totp", _sso_allow_totp_for_user),
+                ("otp_push", "sso_allow_otp_push", _sso_allow_otp_push_for_user)):
+        if not allowed(user):
+            refused.append(token_type)
+        elif user.site != config.site and not _sso_allowed_here(parameter):
+            refused.append(token_type)
+    if not refused:
         return None
     return [token_type for token_type in config.get_sub_object_types("token")
-            if token_type != "totp"]
+            if token_type not in refused]
 
 
 # Per-process cache for the decoy HMAC seed -- derived from the site's
@@ -2233,13 +2251,88 @@ class OTPmeAuthP1(OTPmeServer1):
         return self.verify_redirect_jwt(response, verify_token, token,
                                     jwt_challenge, jwt_reason)
 
+    def _get_push_accessgroup(self, access_group):
+        """ The accessgroup of a login to another site, which the OTP of
+        an otp_push token is for. As "<site>/<name>", and of the site
+        that asks: no site gets an OTP for a login to another one. """
+        if not access_group or access_group.count("/") != 1:
+            return None
+        ag_site, ag_name = access_group.split("/")
+        if not self.peer or ag_site != self.peer.site:
+            return None
+        result = backend.search(object_type="accessgroup",
+                                attribute="name",
+                                value=ag_name,
+                                realm=config.realm,
+                                site=ag_site,
+                                return_type="instance")
+        if not result:
+            return None
+        return result[0]
+
+    def _otp_push_refused(self, user, push_ag, command_args):
+        """ Does sso_allow_otp_push refuse this login to another site?
+
+        By the accessgroup and not by what the command says: a step-up
+        and a site that trusts us do not say that it is for the portal.
+        What the portal allows travels in the command, the account's
+        cascade is ours. """
+        if not push_ag or push_ag.name != config.sso_access_group:
+            return False
+        if command_args.get('_otp_push_allowed_here') is not False \
+        and _sso_allow_otp_push_for_user(user):
+            return False
+        log_msg = _("Push tokens are not allowed for the SSO portal (sso_allow_otp_push): {user}", log=True)[1]
+        log_msg = log_msg.format(user=user.name)
+        self.logger.warning(log_msg)
+        return True
+
+    def _token_verify_push(self, token, password, push_ag, push_id):
+        """ Verify an otp_push token of ours for a login to another site.
+        The OTP is made, sent and checked here, its site: the script and
+        its access data are nowhere else. Counted and blocked there.
+
+        Returns (status, what to answer). With an answer the login is
+        no failed one, but for 'otp_push_limit'. """
+        if not password or not push_ag or not token.enabled:
+            return None, {}
+        if not push_ag.is_assigned_token(token.uuid):
+            return None, {}
+        if push_id:
+            if token.verify_push_id(push_id=push_id,
+                                    otp=password,
+                                    access_group=push_ag.uuid):
+                return True, {}
+            return None, {}
+        status = token.verify_push(password=password,
+                                access_group=push_ag.uuid)
+        if status is True:
+            return True, {}
+        if not status:
+            return None, {}
+        try:
+            push_id = token.send_otp(push_ag.uuid)
+        except LimitReached as e:
+            self.logger.warning(str(e))
+            return None, {'otp_push_limit':True}
+        except Exception as e:
+            log_msg = _("Error sending OTP to user: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            self.logger.warning(log_msg)
+            push_id = None
+        return None, {'otp_push':True, 'push_id':push_id}
+
     def reauth_redirect_password(self, user, token, verify_token,
-        password, client, client_ip):
+        password, client, client_ip, otp_push_id=None):
         """ Cross-site password/OTP reauth: same shape as ``reauth_redirect``
         but sends ``token_verify`` (clear-text) to the token's home site
         instead of ``token_verify_smartcard``. Used from the ``verify``
         reauth branch when the SSO session's auth token (or its dst
-        token) lives elsewhere. """
+        token) lives elsewhere.
+
+        Returns (status, answer of the home site): a wrong password, a
+        site that was not reached and an OTP that was sent are not the
+        same to the caller. """
         jwt_reason = "DST_TOKEN_VERIFY"
         jwt_challenge = stuff.gen_secret(32)
         verify_args = {
@@ -2250,19 +2343,27 @@ class OTPmeAuthP1(OTPmeServer1):
                     'password'          : password,
                     'client'            : client,
                     'client_ip'         : client_ip,
+                    # Not jwt_access_group, the JWT of a step-up is for
+                    # none. It says what an OTP is for.
+                    'push_access_group' : f"{config.site}/{config.sso_access_group}",
                     }
+        if otp_push_id:
+            verify_args['otp_push_id'] = otp_push_id
         status, \
         response = self.authd_redirect_command(command="token_verify",
                                             user=user,
                                             command_args=verify_args,
                                             site=verify_token.site)
+        if not isinstance(response, dict):
+            response = {}
         if not status:
             log_msg = _("Reauth: redirected password verify failed: {token}", log=True)[1]
             log_msg = log_msg.format(token=verify_token.rel_path)
             self.logger.warning(log_msg)
-            return False
-        return self.verify_redirect_jwt(response, verify_token, token,
+            return False, response
+        status = self.verify_redirect_jwt(response, verify_token, token,
                                     jwt_challenge, jwt_reason)
+        return status, response
 
     def verify_redirect_jwt(self, response, dst_token, src_token,
         jwt_challenge, jwt_reason):
@@ -2506,12 +2607,28 @@ class OTPmeAuthP1(OTPmeServer1):
                 message = message.format(access_group=jwt_access_group)
                 return self.build_response(status, message)
             jwt_ag = result[0]
+        # An otp_push token: the login to the other site it is for, the
+        # push ID when the OTP comes alone, and what to answer.
+        otp_push_id = command_args.get('otp_push_id')
+        push_ag = None
+        push_result = {}
+        push_state_found = False
+        if command == "token_verify":
+            push_ag = self._get_push_accessgroup(
+                                command_args.get('push_access_group')
+                                or jwt_access_group)
+            if otp_push_id and otp_push_token.get_push_state(otp_push_id):
+                push_state_found = True
         src_token = None
         dst_token = None
         auth_token = None
         tried_tokens = []
         redirect_response = None
         for x_token in user_tokens:
+            # What comes with a push ID is its OTP, and no password of
+            # any other token.
+            if otp_push_id and x_token.pass_type != "otp_push":
+                continue
             # Whose assignment this is asks about the token that was
             # selected, not about the one holding the secret: a link is
             # what gets assigned to an accessgroup, what its destination
@@ -2568,6 +2685,25 @@ class OTPmeAuthP1(OTPmeServer1):
                     redirect_response = response
                     auth_token = x_token
                     break
+            if command == "token_verify" \
+            and x_token.pass_type == "otp_push":
+                if dot1x_auth:
+                    continue
+                # Before the verify: that sends the OTP.
+                if self._otp_push_refused(user, push_ag, command_args):
+                    continue
+                tried_tokens.append(x_token.oid.read_oid)
+                push_status, push_result = self._token_verify_push(x_token,
+                                                            password,
+                                                            push_ag,
+                                                            otp_push_id)
+                if push_status is True:
+                    auth_token = x_token
+                    break
+                # The push password was right: no token after it.
+                if push_result:
+                    break
+                continue
             if command == "token_verify":
                 if x_token.pass_type != "static":
                     if x_token.pass_type != "otp":
@@ -2621,8 +2757,16 @@ class OTPmeAuthP1(OTPmeServer1):
             auth_token = x_token
             break
 
+        # The third wrong OTP used it up, or it was gone before.
+        if otp_push_id and not auth_token \
+        and not otp_push_token.get_push_state(otp_push_id):
+            push_result = {
+                        'otp_push_status'   : 'expired',
+                        'otp_push_wrong'    : push_state_found,
+                        }
+
         # Try temp password.
-        if not auth_token \
+        if not auth_token and not push_result and not otp_push_id \
         and (command == "token_verify_mschap" or command == "token_verify"):
             for x_token in user_tokens:
                 _verify_token = x_token
@@ -2677,6 +2821,10 @@ class OTPmeAuthP1(OTPmeServer1):
                 log_msg = _("Token '{token}' is not a valid token type for this request (sso_allow_totp).", log=True)[1]
                 log_msg = log_msg.format(token=auth_token.rel_path)
                 self.logger.warning(log_msg)
+                auth_token = None
+            # Its temp password, the rest was not verified above.
+            elif auth_token_type == "otp_push" \
+            and self._otp_push_refused(user, push_ag, command_args):
                 auth_token = None
 
         _jwt = None
@@ -2757,6 +2905,7 @@ class OTPmeAuthP1(OTPmeServer1):
                         'status'    : auth_status,
                         'message'   : "Auth failed.",
                         }
+            auth_response.update(push_result)
             # Debug only, and not for the audit log. The site that asks
             # tries the tokens of a login one by one (AuthHandler), so a
             # token that does not match is "try the next one" and no
@@ -2809,6 +2958,282 @@ class OTPmeAuthP1(OTPmeServer1):
             return False
         return bool(default_token.count_fails)
 
+    def _otp_push_response(self, push_id):
+        """ What the portal gets when an OTP was sent: no login yet. """
+        return {
+                'message'   : 'OTP sent.',
+                'status'    : False,
+                'otp_push'  : True,
+                'push_id'   : push_id,
+                }
+
+    def _redirect_not_counted(self, answer):
+        """ Is a refusal of another site (token_verify) no failed login?
+        It was not reached, the push password was right, or the OTP was
+        gone before this one was typed. """
+        if not isinstance(answer, dict):
+            return False
+        if answer.get('message') == "REDIRECT_CONN_FAILED":
+            return True
+        if answer.get('otp_push'):
+            return True
+        if answer.get('otp_push_status') == 'expired':
+            return not answer.get('otp_push_wrong')
+        return False
+
+    def _get_sso_accessgroup(self):
+        """ The SSO accessgroup of our site. """
+        result = backend.search(object_type="accessgroup",
+                                attribute="name",
+                                value=config.sso_access_group,
+                                realm=config.realm,
+                                site=config.site,
+                                return_type="instance")
+        if not result:
+            return None
+        return result[0]
+
+    def _get_reauth_session(self, user, session_uuid, client_ip):
+        """ The SSO session of a step-up, None if it is not one of the
+        user. """
+        sso_session = None
+        if session_uuid:
+            sso_session = backend.get_object(object_type="session",
+                                            uuid=session_uuid)
+        if sso_session is None or sso_session.user_uuid != user.uuid:
+            emit_audit("Auth", "reauth_failed",
+                            level='warning',
+                            user=user.name,
+                            session=session_uuid,
+                            reason='session_user_mismatch',
+                            ip=client_ip)
+            return None
+        return sso_session
+
+    def otp_push_auth(self, user, client, client_ip, sso_challenge, command_args):
+        """ The OTP of an otp_push token, typed into the portal after the
+        push password. The push ID, which the portal got for the
+        password, stands for it. A wrong OTP counts as a failed login. """
+        push_id = command_args.get('push_id')
+        otp = command_args.get('otp')
+        reauth = bool(command_args.get('reauth', False))
+        failed = {'message':'Login failed.', 'status':False}
+        expired = {'status':False, 'otp_push_status':'expired'}
+        if client != config.sso_client_name:
+            return self.build_response(False, failed)
+        if not push_id or not otp:
+            return self.build_response(False, failed)
+        otp = str(otp)
+        # The OTP of a token of another site is checked there.
+        if user.site != config.site:
+            if not reauth:
+                return self.do_redirect_auth(user=user,
+                                            auth_type="clear-text",
+                                            sso_challenge=sso_challenge,
+                                            password=otp,
+                                            client=client,
+                                            client_ip=client_ip,
+                                            otp_push_id=push_id)
+            status, response = self._otp_push_reauth_redirect(user, push_id,
+                                            otp, client, client_ip,
+                                            command_args.get('session_uuid'))
+            return self.build_response(status, response)
+        state = otp_push_token.get_push_state(push_id)
+        if not state:
+            return self.build_response(False, expired)
+        token = backend.get_object(object_type="token",
+                                    uuid=state['token_uuid'])
+        sso_ag = self._get_sso_accessgroup()
+        if not token or not sso_ag:
+            return self.build_response(False, failed)
+        # Of this user, and sent for a login to the portal.
+        if token.owner_uuid != user.uuid \
+        or state['access_group'] != sso_ag.uuid:
+            log_msg = _("Push ID is not one of this login: {user}", log=True)[1]
+            log_msg = log_msg.format(user=user.name)
+            self.logger.warning(log_msg)
+            return self.build_response(False, failed)
+        if reauth:
+            status, response = self._otp_push_reauth(user, token, push_id,
+                                            otp, sso_ag, client_ip,
+                                            command_args.get('session_uuid'))
+        else:
+            status, response = self._otp_push_login(user, token, push_id,
+                                            otp, client, client_ip,
+                                            sso_challenge)
+        # The third wrong one used it up, the portal starts again.
+        if not status and not otp_push_token.get_push_state(push_id):
+            response = expired
+        return self.build_response(status, response)
+
+    def _otp_push_login(self, user, token, push_id, otp, client, client_ip,
+        sso_challenge):
+        """ See otp_push_auth(). Accessgroup, policies, the block, the
+        count and the session are those of every login. """
+        failed = {'message':'Login failed.', 'status':False}
+        try:
+            auth_response = user.authenticate(auth_type="clear-text",
+                                    auth_mode="auto",
+                                    peer=self.peer,
+                                    client=client,
+                                    client_ip=client_ip,
+                                    realm_login=False,
+                                    realm_logout=False,
+                                    password=otp,
+                                    otp_push_id=push_id,
+                                    user_token=token,
+                                    allowed_token_types=_sso_allowed_token_types(user),
+                                    ecdh_curve=self.ecdh_curve)
+        except Exception as e:
+            log_msg = _("Push token authentication failed: {e}", log=True)[1]
+            log_msg = log_msg.format(e=e)
+            self.logger.critical(log_msg)
+            return False, failed
+        if not auth_response['status']:
+            return False, failed
+        auth_token = auth_response.pop('token', None)
+        if not auth_token:
+            return False, failed
+        jwt_ag = f"{config.site}/{config.sso_access_group}"
+        try:
+            sso_jwt = self.gen_jwt(username=user.name,
+                                token=auth_token,
+                                reason="SSO_AUTH",
+                                challenge=sso_challenge,
+                                access_group=jwt_ag,
+                                sso=True)
+        except AccessDenied as e:
+            log_msg = _("Unable to gen SSO JWT: {e}", log=True)[1]
+            log_msg = log_msg.format(e=e)
+            self.logger.warning(log_msg)
+            return False, failed
+        auth_response['sso_jwt'] = sso_jwt
+        auth_response['app_data'] = self.get_apps(auth_token)
+        return True, auth_response
+
+    def _otp_push_reauth(self, user, token, push_id, otp, sso_ag, client_ip,
+        session_uuid):
+        """ See otp_push_auth(): the step-up of a session there is. No
+        login, so the block and the count are done here. """
+        failed = {'message':'Login failed.', 'status':False}
+        sso_session = self._get_reauth_session(user, session_uuid, client_ip)
+        if not sso_session:
+            return False, failed
+        # With the token the session was made with, and no other.
+        if sso_session.auth_token != token.uuid \
+        or not token.enabled or not user.enabled:
+            return False, failed
+        if self._redirect_user_blocked(user, sso_ag.name):
+            return False, failed
+        allowed_token_types = _sso_allowed_token_types(user)
+        if allowed_token_types \
+        and token.token_type not in allowed_token_types:
+            return False, failed
+        if not token.verify_push_id(push_id=push_id,
+                                    otp=otp,
+                                    access_group=sso_ag.uuid,
+                                    session_uuid=sso_session.uuid):
+            fail_hash = stuff.get_one_iter_hash(user.name,
+                                                f"otp-push:{push_id}:{otp}",
+                                                quiet=True)
+            self._count_redirect_fail(user, sso_ag.name, fail_hash)
+            emit_audit("Auth", "reauth_failed",
+                            level='warning',
+                            user=user.name,
+                            token=token.name,
+                            reason='token_verify_failed',
+                            ip=client_ip)
+            return False, failed
+        return self._otp_push_reauth_done(user, token, sso_session, client_ip)
+
+    def _otp_push_reauth_redirect(self, user, push_id, otp, client, client_ip,
+        session_uuid):
+        """ _otp_push_reauth() for a user of another site: it checks the
+        OTP, all the rest is of our session and our accessgroup. """
+        failed = {'message':'Login failed.', 'status':False}
+        sso_ag = self._get_sso_accessgroup()
+        sso_session = self._get_reauth_session(user, session_uuid, client_ip)
+        if not sso_ag or not sso_session:
+            return False, failed
+        token = backend.get_object(object_type="token",
+                                    uuid=sso_session.auth_token)
+        if not token or token.pass_type != "otp_push" \
+        or token.owner_uuid != user.uuid \
+        or not token.enabled or not user.enabled:
+            return False, failed
+        if self._redirect_user_blocked(user, sso_ag.name):
+            return False, failed
+        allowed_token_types = _sso_allowed_token_types(user)
+        if allowed_token_types \
+        and token.token_type not in allowed_token_types:
+            return False, failed
+        try:
+            status, \
+            answer = self.reauth_redirect_password(user=user,
+                                                token=token,
+                                                verify_token=token,
+                                                password=otp,
+                                                client=client,
+                                                client_ip=client_ip,
+                                                otp_push_id=push_id)
+        except Exception as e:
+            log_msg = _("Reauth: cross-site password verify failed: {err}", log=True)[1]
+            log_msg = log_msg.format(err=e)
+            self.logger.warning(log_msg)
+            return False, failed
+        if status:
+            return self._otp_push_reauth_done(user, token, sso_session,
+                                            client_ip)
+        if not self._redirect_not_counted(answer):
+            fail_hash = stuff.get_one_iter_hash(user.name,
+                                                f"otp-push:{push_id}:{otp}",
+                                                quiet=True)
+            self._count_redirect_fail(user, sso_ag.name, fail_hash)
+        emit_audit("Auth", "reauth_failed",
+                        level='warning',
+                        user=user.name,
+                        token=token.name,
+                        reason='token_verify_failed',
+                        ip=client_ip)
+        if answer.get('otp_push_status') == 'expired':
+            return False, {'status':False, 'otp_push_status':'expired'}
+        return False, failed
+
+    def _otp_push_reauth_done(self, user, token, sso_session, client_ip):
+        """ The step-up worked out. """
+        failed = {'message':'Login failed.', 'status':False}
+        try:
+            sso_session.update_reauth_time(wait_for_cluster_writes=True)
+        except Exception as e:
+            log_msg = _("Reauth: failed to persist reauth_time: {err}", log=True)[1]
+            log_msg = log_msg.format(err=e)
+            self.logger.warning(log_msg)
+            return False, failed
+        emit_audit("Auth", "reauth_success",
+                        user=user.name,
+                        token=token.name,
+                        session=sso_session.session_id,
+                        ip=client_ip)
+        return True, {'message':'ok', 'status':True}
+
+    def _otp_push_reauth_begin(self, user, token, password, sso_ag):
+        """ The push password of a step-up: True with the OTP behind it,
+        the push ID of the OTP that was sent without. None if it is
+        wrong, or no OTP may be sent any more. """
+        result = token.verify_push(password=password,
+                                access_group=sso_ag.uuid)
+        if result is True:
+            return True
+        if not result:
+            return None
+        try:
+            return token.send_otp(sso_ag.uuid)
+        except Exception as e:
+            log_msg = _("Error sending OTP to user: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            self.logger.warning(log_msg)
+            return None
+
     def _redirect_user_blocked(self, user, access_group):
         """ Is <user> blocked in our <access_group>? For a login whose
         token another site verifies (token_verify): that site neither
@@ -2854,7 +3279,7 @@ class OTPmeAuthP1(OTPmeServer1):
 
     def do_redirect_auth(self, user, auth_type, sso_challenge=None,
         password=None, mschap_challenge=None, mschap_response=None,
-        access_group=None, client=None, client_ip=None):
+        access_group=None, client=None, client_ip=None, otp_push_id=None):
         # Get authd connection.
         try:
             authd_conn = connections.get("authd",
@@ -2896,6 +3321,9 @@ class OTPmeAuthP1(OTPmeServer1):
                         'jwt_challenge'     : redirect_challenge,
                         'jwt_access_group'  : access_group,
                     }
+        # The password is the OTP an otp_push token sent.
+        if otp_push_id:
+            verify_args['otp_push_id'] = otp_push_id
         _auth_client = None
         auth_ag = access_group
         if client == config.sso_client_name:
@@ -2910,6 +3338,7 @@ class OTPmeAuthP1(OTPmeServer1):
             # home site and would otherwise only see the account's own
             # cascade -- see redirect_fido2_complete().
             verify_args['_totp_allowed_here'] = _sso_allowed_here("sso_allow_totp")
+            verify_args['_otp_push_allowed_here'] = _sso_allowed_here("sso_allow_otp_push")
         else:
             if client:
                 _auth_client = backend.get_object(object_type="client",
@@ -3003,7 +3432,13 @@ class OTPmeAuthP1(OTPmeServer1):
             # password once, a MSCHAP request by its response.
             fail_hash = None
             if count_fails:
-                if auth_type == "mschap":
+                if self._redirect_not_counted(redirect_auth_response):
+                    fail_hash = None
+                elif otp_push_id:
+                    fail_hash = stuff.get_one_iter_hash(user.name,
+                                            f"otp-push:{otp_push_id}:{password}",
+                                            quiet=True)
+                elif auth_type == "mschap":
                     fail_hash = mschap_response
                 elif password:
                     fail_hash = stuff.get_one_iter_hash(user.name,
@@ -3011,6 +3446,18 @@ class OTPmeAuthP1(OTPmeServer1):
                                                         quiet=True)
             if fail_hash:
                 self._count_redirect_fail(user, _auth_ag.name, fail_hash)
+            if isinstance(redirect_auth_response, dict):
+                push_id = redirect_auth_response.get('push_id')
+                # The portal only, as in auth_user().
+                if push_id and client == config.sso_client_name:
+                    return self.build_response(False,
+                                            self._otp_push_response(push_id))
+                # The push ID stands for the password, nobody else is to
+                # have it, nor the log.
+                redirect_auth_response.pop('push_id', None)
+                if redirect_auth_response.get('otp_push_status') == 'expired':
+                    return self.build_response(False,
+                                {'status':False, 'otp_push_status':'expired'})
             message, log_msg = _("Remote authentication failed: {user}: {e}", log=True)
             log_msg = log_msg.format(user=user.name, e=redirect_auth_response)
             message = message.format(user=user.name, e=redirect_auth_response)
@@ -3125,6 +3572,11 @@ class OTPmeAuthP1(OTPmeServer1):
                     'message': _("Application in maintenance mode."),
                     'group_maintenance': True,
                 }
+            elif auth_response.get('otp_push_id') \
+            and client == config.sso_client_name:
+                # The push password was right and the OTP is on its way:
+                # the portal asks for it, see otp_push_auth().
+                message = self._otp_push_response(auth_response['otp_push_id'])
             else:
                 message = _("Authentication failed.")
             return self.build_response(status, message)
@@ -3214,6 +3666,7 @@ class OTPmeAuthP1(OTPmeServer1):
                             "tiqr_auth_status",
                             "tiqr_auth_otp",
                             "tiqr_auth_pin",
+                            "otp_push_auth",
                         ]
 
         # Check if we got a valid command.
@@ -3397,6 +3850,8 @@ class OTPmeAuthP1(OTPmeServer1):
             auth_type = "smartcard"
         if command.startswith("tiqr_auth_"):
             auth_type = "smartcard"
+        if command == "otp_push_auth":
+            auth_type = "clear-text"
 
         # Set log variables.
         self.log_auth_mode = auth_mode
@@ -3463,7 +3918,9 @@ class OTPmeAuthP1(OTPmeServer1):
             if token_auth_data is None:
                 if smartcard_data is None:
                     if mschap_challenge is None or mschap_response is None:
-                        incomplete_command = True
+                        # It has the OTP and the push ID instead.
+                        if command != "otp_push_auth":
+                            incomplete_command = True
         if incomplete_command:
             status = False
             message = _("Incomplete command.")
@@ -3503,6 +3960,12 @@ class OTPmeAuthP1(OTPmeServer1):
 
         # Set proctitle to contain username.
         self.set_proctitle(username)
+
+        if command == "otp_push_auth":
+            log_msg = _("Processing command otp_push_auth.", log=True)[1]
+            self.logger.info(log_msg)
+            return self.otp_push_auth(user, client, client_ip,
+                                    sso_challenge, command_args)
 
         # Step-up reauth via the plain "verify" command: the SSO portal
         # bounces the user through /reauth for sensitive actions and
@@ -3560,23 +4023,53 @@ class OTPmeAuthP1(OTPmeServer1):
                     return self.build_response(False, {
                         'message': 'Login failed.', 'status': False,
                     })
+            # No login, so neither the block nor the count of one: both
+            # are done here, or a password could be tried without end.
+            sso_ag = self._get_sso_accessgroup()
+            if not sso_ag or self._redirect_user_blocked(user, sso_ag.name):
+                return self.build_response(False, {
+                    'message': 'Login failed.', 'status': False,
+                })
+            # A push token before the verify, that sends the OTP.
+            if verify_token.pass_type == "otp_push":
+                allowed_token_types = _sso_allowed_token_types(user)
+                if allowed_token_types \
+                and verify_token.token_type not in allowed_token_types:
+                    emit_audit("Auth", "reauth_failed",
+                                    level='warning',
+                                    user=user.name,
+                                    token=verify_token.name,
+                                    reason='token_type_not_allowed',
+                                    ip=client_ip)
+                    return self.build_response(False, {
+                        'message': 'Login failed.', 'status': False,
+                    })
+            push_id = None
+            # Nothing that says the password was wrong: the other site
+            # was not reached, or could not send the OTP.
+            not_counted = False
             if verify_token.site != config.site:
                 # Cross-site: hand the verify to the home authd. Home
                 # returns a signed JWT proving it verified the token;
                 # we validate the JWT (identity+challenge+reason bound)
                 # and only then bump reauth_time on the local session.
                 try:
-                    verify_ok = self.reauth_redirect_password(user=user,
+                    verify_ok, \
+                    answer = self.reauth_redirect_password(user=user,
                                                 token=token,
                                                 verify_token=verify_token,
                                                 password=password,
                                                 client=client,
                                                 client_ip=client_ip)
+                    push_id = answer.get('push_id')
+                    if not verify_ok:
+                        not_counted = self._redirect_not_counted(answer)
                 except Exception as e:
                     log_msg = _("Reauth: cross-site password verify failed: {err}", log=True)[1]
                     log_msg = log_msg.format(err=e)
                     self.logger.warning(log_msg)
                     verify_ok = False
+                    not_counted = True
             else:
                 verify_kwargs = {'auth_type': 'clear-text'}
                 if verify_token.pass_type == 'otp':
@@ -3584,13 +4077,30 @@ class OTPmeAuthP1(OTPmeServer1):
                 else:
                     verify_kwargs['password'] = password
                 try:
-                    verify_ok = verify_token.verify(**verify_kwargs)
+                    if verify_token.pass_type == 'otp_push':
+                        verify_ok = self._otp_push_reauth_begin(user,
+                                                        verify_token,
+                                                        password, sso_ag)
+                        if isinstance(verify_ok, str):
+                            push_id = verify_ok
+                            verify_ok = False
+                    else:
+                        verify_ok = verify_token.verify(**verify_kwargs)
                 except Exception as e:
                     log_msg = _("Reauth: token verify failed: {err}", log=True)[1]
                     log_msg = log_msg.format(err=e)
                     self.logger.warning(log_msg)
                     verify_ok = False
+            # The push password was right, the portal asks for the OTP.
+            if push_id and not verify_ok:
+                return self.build_response(False,
+                                        self._otp_push_response(push_id))
             if not verify_ok:
+                if not not_counted \
+                and verify_token.count_fails and password:
+                    fail_hash = stuff.get_one_iter_hash(user.name, password,
+                                                        quiet=True)
+                    self._count_redirect_fail(user, sso_ag.name, fail_hash)
                 emit_audit("Auth", "reauth_failed",
                                 level='warning',
                                 user=user.name,

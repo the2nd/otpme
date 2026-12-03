@@ -10,6 +10,7 @@ logger lookups stays on the caller side.
 """
 import base64
 import hashlib
+import hmac
 
 
 # AMR values that count as "strong" / hardware-backed for the ACR=2
@@ -29,6 +30,37 @@ import hashlib
 #   (authoritative live list of additions made after RFC 8176)
 #   https://www.iana.org/assignments/authentication-method-reference-values/authentication-method-reference-values.xhtml
 STRONG_AMR_FACTORS = frozenset({'hwk', 'sc', 'mfa'})
+
+
+def sign_avatar(secret, client_uuid, user_uuid):
+    """ The signature in the URL of the ``picture`` claim: 64 hex digits,
+    or None without a secret.
+
+    Nobody is logged in where the photo is fetched, so the URL itself has
+    to prove that a client got it. <secret> is the sso_secret of the site,
+    which every site has. With a key of its own derived from it, so nothing
+    that is signed here can pass for a session of the portal.
+    """
+    if not secret:
+        return None
+    if isinstance(secret, str):
+        secret = secret.encode("utf-8")
+    key = hmac.new(secret, b"otpme oidc avatar", hashlib.sha256).digest()
+    return hmac.new(key, f"{client_uuid}|{user_uuid}".encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
+def verify_avatar(secret, client_uuid, user_uuid, signature):
+    """ Whether the signature is the one sign_avatar() makes. """
+    if not isinstance(signature, str):
+        return False
+    if not client_uuid or not user_uuid:
+        return False
+    expected = sign_avatar(secret, client_uuid, user_uuid)
+    if expected is None:
+        return False
+    return hmac.compare_digest(expected.encode("utf-8"),
+                            signature.encode("utf-8"))
 
 
 def hash_token(token):

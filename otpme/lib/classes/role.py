@@ -1375,10 +1375,12 @@ class Role(OTPmeObject):
 
         For a role recursive alone means downward: which roles are in
         this one. Dynamic groups need the other direction, what a member
-        of this role gets, so the roles above it.
+        of this role gets, so the roles above it. Not through a disabled
+        one, see Token.get_roles().
         """
         return self.get_roles(parent=True,
                             recursive=True,
+                            skip_disabled=True,
                             return_type="instance")
 
     @cli.check_rapi_opts()

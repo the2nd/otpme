@@ -218,6 +218,8 @@ class AutodisablePolicy(Policy):
                                                     **kwargs)
         # Set policy type.
         self.policy_type = POLICY_TYPE
+        # See check_permissions().
+        self.admin_only = True
 
         self._acls = get_acls()
         self._value_acls = get_value_acls()
@@ -398,14 +400,24 @@ class AutodisablePolicy(Policy):
                     # any network stuff (e.g. node service shutdown).
                     # Written below: self_switch keeps Node.disable()
                     # from writing it as well.
+                    # It says no without an exception. No policies: who
+                    # assigned us decided it, and nobody is there now
+                    # who could log in again (auth_on_action).
+                    exception = "refused"
                     hook_object.disable(force=True, offline=True,
                                     self_switch=True,
-                                    verify_acls=False, callback=callback)
-                    object_disabled = True
-                    hook_object._write()
+                                    verify_acls=False,
+                                    run_policies=False,
+                                    callback=callback)
+                    object_disabled = not hook_object._enabled
+                    if object_disabled:
+                        hook_object._write()
                 except Exception as e:
                     exception = e
                     object_disabled = False
+                # Its time is over, whether it could be written or not.
+                if not object_disabled:
+                    hook_object._auto_disable_pending = True
                 if object_disabled:
                     log_msg = _("{object_type} disabled by policy: {policy_name}: {object_name}", log=True)[1]
                     log_msg = log_msg.format(object_type=hook_object.type,
@@ -421,6 +433,38 @@ class AutodisablePolicy(Policy):
                     return False
         return True
 
+    def check_permissions(self, callback=default_callback):
+        """ Only an admin may assign, remove or change it, and no ACL
+        allows it to anybody else. It disables an object later, and so
+        does a change of it for each object it is assigned to, whatever
+        one may do with them. Removed or switched off, what was to end
+        goes on. A new object gets it all the same, see admin_only. """
+        if not config.auth_token or config.auth_token.is_admin():
+            return True
+        msg = _("You must be admin to assign, remove or change an auto-disable policy.")
+        return callback.error(msg, exception=PermissionDenied)
+
+    def enable(self, callback=default_callback, **kwargs):
+        """ Enable policy. """
+        if kwargs.get('verify_acls', True):
+            if not self.check_permissions(callback=callback):
+                return False
+        return super().enable(callback=callback, **kwargs)
+
+    def disable(self, callback=default_callback, **kwargs):
+        """ Disable policy. """
+        if kwargs.get('verify_acls', True):
+            if not self.check_permissions(callback=callback):
+                return False
+        return super().disable(callback=callback, **kwargs)
+
+    def delete(self, callback=default_callback, **kwargs):
+        """ Delete policy. """
+        if kwargs.get('verify_acls', True):
+            if not self.check_permissions(callback=callback):
+                return False
+        return super().delete(callback=callback, **kwargs)
+
     @check_acls(['edit:auto_disable'])
     @object_lock()
     @backend.transaction
@@ -430,6 +474,10 @@ class AutodisablePolicy(Policy):
         run_policies=True, callback=default_callback,
         _caller="API", **kwargs):
         """ Change auto disable value. """
+        # The base policies of a new site come with verify_acls=False.
+        if kwargs.get('verify_acls', True):
+            if not self.check_permissions(callback=callback):
+                return False
         try:
             # Check if given date string is valid.
             units.string2unixtime(auto_disable, time.time())

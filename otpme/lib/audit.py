@@ -118,6 +118,30 @@ def atfork_cleanup():
     config.audit_logger = audit_logger
 register_atfork_method(atfork_cleanup)
 
+def hide_sensitive_value(log_args, log_kwargs):
+    """ Take the value of a sensitive config parameter out of what
+    set_config_param() was called with. The audit log goes to a log
+    server, and the changelog does not have the value either. """
+    if 'parameter' in log_kwargs:
+        parameter = log_kwargs['parameter']
+        value_pos = 0
+    elif log_args:
+        parameter = log_args[0]
+        value_pos = 1
+    else:
+        return
+    try:
+        para_data = config.get_config_parameter(parameter)
+    except Exception:
+        # Not registered, so nobody knows if it is one.
+        para_data = {'sensitive':True}
+    if not para_data.get('sensitive', False):
+        return
+    if 'value' in log_kwargs:
+        log_kwargs['value'] = "<hidden>"
+    elif len(log_args) > value_pos:
+        log_args[value_pos] = "<hidden>"
+
 def audit_log(ignore_args=None, ignore_api_calls=False):
     """ Decorator to handle object lock. """
     def wrapper(f):
@@ -155,6 +179,8 @@ def audit_log(ignore_args=None, ignore_api_calls=False):
             func_name = f.__name__
             log_args = list(f_args)
             log_kwargs = dict(f_kwargs)
+            if func_name == "set_config_param":
+                hide_sensitive_value(log_args, log_kwargs)
             if ignore_args is not None:
                 for kwarg in ignore_args:
                     try:

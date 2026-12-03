@@ -650,6 +650,10 @@
                         pending.tiqrPin.required);
             return;
         }
+        if (pending.pushTarget || pending.pushPassword) {
+            openPushBox(pending);
+            return;
+        }
         // The fallback of a window that ran out between opening the
         // form and pressing its button: the form is closed on every
         // page load, and the name has to go back into it.
@@ -695,6 +699,8 @@
                 input: 'tiqrDeviceName', hash: '#tiqrCard', flow: 'tiqr'},
         totp:    {start: 'startTotpBtn', fields: 'totpAddFields',
                 input: 'totpDeviceName', hash: '#totpCard', flow: 'totp'},
+        push:    {start: 'startPushBtn', fields: 'pushAddFields',
+                input: 'pushDeviceName', hash: '#pushCard', flow: 'otp_push'},
     };
 
     // sso_max_<type>_token: once a card lists as many tokens as the user
@@ -1982,6 +1988,368 @@
         }
     }
 
+    // ---- Push tokens ----
+    //
+    // A new token and the new address of one use the same form: both
+    // send an OTP there, and only the OTP typed in makes the change.
+
+    // The token whose address is changed, null for a new token.
+    let pushTarget = null;
+    // The token whose password is changed.
+    let pushPasswordToken = null;
+
+    function pushEl(id) {
+        return document.getElementById(id);
+    }
+
+    function pushMessages(status, error) {
+        pushEl('pushStatus').textContent = status || '';
+        pushEl('pushError').textContent = error || '';
+    }
+
+    // Which of the boxes of the card is open: 'form', 'otp', 'password'
+    // or none. What was typed goes with it.
+    function showPushBox(box) {
+        showAddFields('push', box === 'form');
+        pushEl('pushAddForm').classList.toggle('is-hidden', box === 'otp');
+        pushEl('pushOtpBox').classList.toggle('is-hidden', box !== 'otp');
+        pushEl('pushChangePasswordBox').classList.toggle('is-hidden',
+                                                    box !== 'password');
+        pushEl('pushOtp').value = '';
+        ['pushNewPassword', 'pushNewPasswordConfirm'].forEach(
+                id => { pushEl(id).value = ''; });
+        if (box !== 'form' && box !== 'otp') {
+            ['pushPassword', 'pushPasswordConfirm', 'pushAddress',
+                'pushDeviceName'].forEach(id => { pushEl(id).value = ''; });
+            pushTarget = null;
+            updatePushForm();
+        }
+        if (box !== 'password') pushPasswordToken = null;
+        applyPushLimit();
+    }
+
+    // What the last listing said about the number of tokens.
+    let pushCount = 0;
+    let pushMax = null;
+
+    // The limit is for a new token only: its address form stays open.
+    function applyPushLimit() {
+        if (pushTarget) return;
+        applyCardTokenLimit('push', 'pushLimit', pushCount, pushMax);
+    }
+
+    function updatePushForm() {
+        const select = pushEl('pushOption');
+        const option = select.options[select.selectedIndex];
+        const custom = !!option && option.dataset.pushTarget === 'custom';
+        pushEl('pushAddressBox').classList.toggle('is-hidden', !custom);
+        pushEl('pushNameBox').classList.toggle('is-hidden', !!pushTarget);
+        pushEl('pushPasswordBox').classList.toggle('is-hidden', !!pushTarget);
+        pushEl('pushTargetTitle').textContent = pushTarget
+                ? interpolate(getPageI18n().labelPushTargetTitle
+                            || 'New address for "{name}".',
+                            {name: pushTarget.label})
+                : '';
+    }
+
+    function fillPushOptions(options) {
+        const select = pushEl('pushOption');
+        select.innerHTML = '';
+        for (const x of options) {
+            const option = document.createElement('option');
+            option.dataset.pushType = x.type;
+            option.dataset.pushTarget = x.target;
+            option.textContent = x.label;
+            select.appendChild(option);
+        }
+        const none = options.length === 0;
+        pushEl('pushSendBtn').disabled = none;
+        updatePushForm();
+    }
+
+    function pushButton(text, onClick) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-secondary btn-small';
+        btn.textContent = text;
+        if (onClick) btn.addEventListener('click', onClick);
+        return btn;
+    }
+
+    function buildPushItem(t, ssoToken) {
+        const i18n = getPageI18n();
+        const name = t.device_name || t.name;
+        const li = document.createElement('li');
+        const label = document.createElement('span');
+        label.className = 'device-label';
+        label.textContent = name + ' (' + t.address_label + ')';
+        if (t.is_sso_token) {
+            const badge = document.createElement('span');
+            badge.className = 'device-badge';
+            badge.textContent = i18n.labelSsoToken || 'Default token';
+            label.appendChild(document.createTextNode(' '));
+            label.appendChild(badge);
+        }
+        li.appendChild(label);
+        const actions = document.createElement('span');
+        actions.className = 'device-token-actions';
+        actions.appendChild(pushButton(i18n.labelPushTargetBtn || 'Change address',
+                () => openPushBox({pushTarget: {name: t.name, label: name}})));
+        actions.appendChild(pushButton(i18n.labelPushPasswordBtn || 'Change Password',
+                () => openPushBox({pushPassword: {name: t.name, label: name}})));
+        if (!t.is_sso_token) {
+            actions.appendChild(buildEnableToggle({
+                enabled: !!t.enabled,
+                onChange: (desired) => togglePushToken(t.name, desired),
+                fallbackError: i18n.labelFailedTogglePush || 'Failed to update push token.',
+                lockedReason: t.is_current ? noDisableReason() : null,
+            }));
+            // Not while an administrator's token holds the role.
+            if (ssoToken.managed) {
+                actions.appendChild(pushButton(i18n.labelMakeSsoToken || 'Make default token',
+                        () => promoteToken(t.name, name, ssoToken,
+                                        {statusId: 'pushStatus',
+                                        errorId: 'pushError'})));
+            }
+            const delText = i18n.labelDeleteBtn || 'Delete';
+            if (t.is_current) {
+                actions.appendChild(lockControl(pushButton(delText), noDeleteReason()));
+            } else {
+                actions.appendChild(pushButton(delText,
+                        () => deletePushToken(t.name, name)));
+            }
+        }
+        li.appendChild(actions);
+        return li;
+    }
+
+    async function loadPushTokens() {
+        const i18n = getPageI18n();
+        const card = pushEl('pushCard');
+        const listEl = pushEl('pushList');
+        if (!listEl) return;
+        listEl.innerHTML = '';
+        const note = (className, text) => {
+            const li = document.createElement('li');
+            li.className = className;
+            li.textContent = text;
+            listEl.appendChild(li);
+        };
+        try {
+            const resp = await fetchJSON(getUrls().urlListOtpPush);
+            const result = await resp.json();
+            if (!resp.ok) throw new Error(result.error);
+            card.classList.toggle('is-hidden', !result.allowed);
+            if (!result.allowed) return;
+            const tokens = result.otp_push_tokens || [];
+            const options = result.push_options || [];
+            fillPushOptions(options);
+            pushCount = tokens.length;
+            pushMax = result.max_tokens;
+            applyPushLimit();
+            if (options.length === 0) {
+                note('empty', i18n.labelPushNoOptions || 'There is no address a one-time password could be sent to.');
+            }
+            if (tokens.length === 0) {
+                note('empty', i18n.labelNoPush || 'No push tokens set up yet.');
+            }
+            for (const t of tokens) {
+                listEl.appendChild(buildPushItem(t, result.sso_token || {}));
+            }
+        } catch (e) {
+            note('error-msg', e.message || i18n.labelFailedLoadPush || 'Failed to list push tokens.');
+        }
+    }
+
+    // Opens the box of a token, after a reauth if
+    // deploy_otp_push_token_reauth wants one, see openTotpPinBox().
+    async function openPushBox(pending) {
+        let missing = false;
+        try {
+            const resp = await fetchJSON(getUrls().urlStepUpState);
+            const body = await resp.json();
+            if (resp.ok) missing = !!(body.step_up_missing || {}).otp_push;
+        } catch (e) {
+            missing = false;
+        }
+        if (missing) {
+            handleStepUp({step_up_required: true}, '#pushCard', pending);
+            return;
+        }
+        pushMessages();
+        showPushBox(null);
+        if (pending.pushTarget) {
+            pushTarget = pending.pushTarget;
+            showPushBox('form');
+            updatePushForm();
+            pushEl('pushOption').focus();
+            return;
+        }
+        pushPasswordToken = pending.pushPassword;
+        showPushBox('password');
+        pushEl('pushChangePasswordTitle').textContent = interpolate(
+                getPageI18n().labelPushPasswordTitle || 'New password for "{name}".',
+                {name: pushPasswordToken.label});
+        pushEl('pushNewPassword').focus();
+    }
+
+    // Both passwords of a form, or null if they are no good. Not
+    // trimmed, a blank may be part of one.
+    function readPushPassword(id) {
+        const i18n = getPageI18n();
+        const password = pushEl(id).value;
+        const confirmPassword = pushEl(id + 'Confirm').value;
+        if (!password || !confirmPassword) {
+            pushMessages('', i18n.labelAllFieldsRequired || 'All fields are required.');
+            return null;
+        }
+        if (password !== confirmPassword) {
+            pushMessages('', i18n.labelNewPasswordsMismatch || 'New passwords do not match.');
+            return null;
+        }
+        return {push_password: password, push_password_confirm: confirmPassword};
+    }
+
+    // Posts and returns the answer. null: on the way to /reauth, where
+    // what was typed is gone -- <pending> opens the box again.
+    async function pushPost(url, body, pending, fallback) {
+        const resp = await fetchJSON(url, {method: 'POST',
+                                        body: JSON.stringify(body)});
+        const result = await resp.json();
+        if (resp.ok) return result;
+        if (pending && handleStepUp(result, '#pushCard', pending)) return null;
+        const error = new Error(result.error || fallback);
+        error.pushExpired = !!result.push_expired;
+        throw error;
+    }
+
+    async function sendPushOtp() {
+        const i18n = getPageI18n();
+        pushMessages();
+        const select = pushEl('pushOption');
+        const option = select.options[select.selectedIndex];
+        if (!option) return;
+        const custom = option.dataset.pushTarget === 'custom';
+        const address = pushEl('pushAddress').value.trim();
+        const body = {push_type: option.dataset.pushType,
+                    push_target: option.dataset.pushTarget,
+                    push_address: custom ? address : ''};
+        if (custom && !address) {
+            pushMessages('', i18n.labelPushNeedAddress || 'Please enter the address or phone number.');
+            return;
+        }
+        let pending = {open: 'push'};
+        if (pushTarget) {
+            body.name = pushTarget.name;
+            pending = {pushTarget: pushTarget};
+        } else {
+            body.device_name = cleanNameValue(pushEl('pushDeviceName').value);
+            if (!body.device_name) {
+                pushMessages('', i18n.labelDeviceNameRequired || 'Device name is required.');
+                return;
+            }
+            const passwords = readPushPassword('pushPassword');
+            if (!passwords) return;
+            Object.assign(body, passwords);
+        }
+        const btn = pushEl('pushSendBtn');
+        btn.disabled = true;
+        pushMessages(i18n.labelPushSending || 'Sending one-time password...');
+        try {
+            const result = await pushPost(getUrls().urlOtpPushBegin, body, pending,
+                    i18n.labelPushFailed || 'The one-time password could not be sent.');
+            if (!result) return;
+            showPushBox('otp');
+            pushMessages(i18n.labelPushSent || 'We sent you a one-time password. Please enter it here.');
+            pushEl('pushOtp').focus();
+        } catch (e) {
+            pushMessages('', e.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function verifyPushOtp() {
+        const i18n = getPageI18n();
+        pushMessages();
+        const otp = pushEl('pushOtp').value.trim();
+        if (!otp) {
+            pushMessages('', i18n.labelPushNeedOtp || 'Please enter the one-time password we sent you.');
+            return;
+        }
+        const btn = pushEl('pushVerifyBtn');
+        btn.disabled = true;
+        pushMessages(i18n.labelPushVerifying || 'Verifying OTP...');
+        try {
+            const result = await pushPost(getUrls().urlOtpPushVerify, {otp: otp}, null,
+                    i18n.labelPushVerifyFailed || 'Verification failed.');
+            const done = pushTarget
+                    ? (i18n.labelPushTargetChanged || 'The address was changed.')
+                    : (i18n.labelPushAdded || 'Push token added.');
+            showPushBox(null);
+            pushMessages(done);
+            preserveScrollAround(loadPushTokens);
+            notifySyncPending(result);
+        } catch (e) {
+            // Nothing left to type: choose again.
+            if (e.pushExpired) {
+                showPushBox('form');
+                updatePushForm();
+            }
+            pushMessages('', e.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function savePushPassword() {
+        const i18n = getPageI18n();
+        pushMessages();
+        if (!pushPasswordToken) return;
+        const body = readPushPassword('pushNewPassword');
+        if (!body) return;
+        body.name = pushPasswordToken.name;
+        const btn = pushEl('savePushPasswordBtn');
+        btn.disabled = true;
+        pushMessages(i18n.labelChangingPassword || 'Changing password...');
+        try {
+            const result = await pushPost(getUrls().urlChangeOtpPushPassword, body,
+                    {pushPassword: pushPasswordToken},
+                    i18n.labelPasswordFailed || 'Password change failed.');
+            if (!result) return;
+            showPushBox(null);
+            pushMessages(i18n.labelPasswordSuccess || 'Password changed successfully.');
+        } catch (e) {
+            pushMessages('', e.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function togglePushToken(name, enabled) {
+        const result = await pushPost(getUrls().urlToggleOtpPush,
+                {name: name, enabled: enabled}, null,
+                getPageI18n().labelFailedTogglePush || 'Failed to update push token.');
+        return !!result.enabled;
+    }
+
+    async function deletePushToken(name, label) {
+        const i18n = getPageI18n();
+        const tpl = i18n.labelConfirmDeletePush || 'Delete push token "{name}"?';
+        if (!confirm(interpolate(tpl, {name: label}))) return;
+        pushMessages();
+        // A form that is open for it.
+        showPushBox(null);
+        try {
+            await pushPost(getUrls().urlDelOtpPush, {name: name}, null,
+                    i18n.labelFailedDeletePush || 'Failed to delete push token.');
+            pushMessages(i18n.labelPushDeleted || 'Push token deleted.');
+            preserveScrollAround(loadPushTokens);
+        } catch (e) {
+            pushMessages('', e.message);
+        }
+    }
+
     // Shared by every card whose tokens may hold the SSO role. The card
     // only says where to write status and errors; everything else about
     // a promotion is the same whether the thing being promoted is a
@@ -2051,6 +2419,7 @@
                 await loadTiqrTokens();
                 await loadFido2Tokens();
                 await loadTotpTokens();
+                await loadPushTokens();
             });
         } catch (e) {
             errorEl.textContent = e.message || i18n.labelFailedPromoteTiqr || 'Failed to change the default token.';
@@ -2716,6 +3085,24 @@
         if (startTotpBtn) startTotpBtn.addEventListener('click',
                 () => onStartAdd('totp'));
 
+        pushEl('startPushBtn').addEventListener('click', () => {
+            pushMessages();
+            showPushBox(null);
+            onStartAdd('push');
+        });
+        pushEl('pushOption').addEventListener('change', updatePushForm);
+        pushEl('pushSendBtn').addEventListener('click', sendPushOtp);
+        pushEl('pushVerifyBtn').addEventListener('click', verifyPushOtp);
+        pushEl('savePushPasswordBtn').addEventListener('click', savePushPassword);
+        ['pushCancelBtn', 'pushOtpCancelBtn', 'pushPasswordCancelBtn'].forEach(
+            id => pushEl(id).addEventListener('click', () => {
+                pushMessages();
+                showPushBox(null);
+            }));
+        pushEl('pushOtp').addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') verifyPushOtp();
+        });
+
         const adminToggle = document.getElementById('adminAccessToggle');
         if (adminToggle) adminToggle.addEventListener('change', onAdminAccessToggle);
 
@@ -2736,6 +3123,7 @@
             loadFido2Tokens().catch(() => {}),
             loadTiqrTokens().catch(() => {}),
             loadTotpTokens().catch(() => {}),
+            loadPushTokens().catch(() => {}),
             loadLoginTokenOptions().catch(() => {}),
             loadAdminAccess().catch(() => {}),
             loadRecoveryMail().catch(() => {}),

@@ -32,7 +32,6 @@ from otpme.lib.idle import notify
 from otpme.lib.humanize import units
 from otpme.lib.audit import audit_log
 from otpme.lib.changelog import object_changelog
-from otpme.lib.cache import config_cache
 from otpme.lib.locking import object_lock
 from otpme.lib.otpme_acl import check_acls
 from otpme.lib.otpme_acl import denied_msg
@@ -408,7 +407,8 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_auth_script',
-                    'args'              : ['auth_script', 'script_options'],
+                    'args'              : ['auth_script'],
+                    'oargs'             : ['script_options'],
                     'job_type'          : 'process',
                     },
                 },
@@ -992,6 +992,7 @@ def register_config_parameters():
                                     getter=admin_access_role_getter,
                                     orphans=uuid_orphans,
                                     admin_only=True,
+                                    allow_empty=True,
                                     object_types=object_types)
 
 def register_backend():
@@ -1989,9 +1990,13 @@ class Token(OTPmeObject):
         # Get roles recursive.
         if recursive:
             for uuid in roles_search_result:
+                # A disabled role grants nothing, and passes nothing on
+                # of the roles it is in. Neither if it is not the one
+                # the token is in itself.
                 role_roles = get_roles(role_uuid=uuid,
                                         parent=True,
                                         recursive=True,
+                                        skip_disabled=skip_disabled,
                                         return_attributes=return_attributes)
                 for x_role_data in role_roles:
                     if return_type == "name":
@@ -2138,18 +2143,10 @@ class Token(OTPmeObject):
             if _caller == "CLIENT":
                 token_groups = "\n".join(token_groups)
             return callback.ok(token_groups)
-        # Get roles this token is assigned to.
-        token_roles = backend.search(object_type="role",
-                                    attribute="token",
-                                    value=self.uuid,
-                                    return_type="uuid")
+        # Get roles this token is assigned to, without the disabled ones.
+        token_roles = self.get_roles(return_type="uuid", recursive=True)
         if not token_roles:
             return token_groups
-        for uuid in list(token_roles):
-            token_roles += get_roles(role_uuid=uuid,
-                                    parent=True,
-                                    recursive=True,
-                                    return_type="uuid")
         # Get groups, token roles are assigned to.
         token_groups += backend.search(object_type="group",
                                     attribute="role",
@@ -4745,10 +4742,6 @@ class Token(OTPmeObject):
             msg = msg.format(owner_name=new_owner.name, error=e)
             return callback.error(msg)
 
-        # Config options may be defined per user, so we need
-        # to clear the cache.
-        config_cache.invalidate()
-
         if send_moved_message:
             msg = _("Moved token to: {owner_name}/{token_name}")
             msg = msg.format(owner_name=new_owner.name, token_name=new_token_name)
@@ -5017,7 +5010,8 @@ class Token(OTPmeObject):
             else:
                 lines.append('MSCHAP_ENABLED=""')
 
-        if self.nt_hash:
+        # A type without MSCHAP has no NT hash.
+        if self.mschap_enabled is not None and self.nt_hash:
             if self.verify_acl("view_all:nt_hash"):
                 lines.append(f'NT_HASH="{self.nt_hash}"')
             else:

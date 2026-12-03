@@ -4436,6 +4436,12 @@ class CommandHandler(object):
             remove_orphan_objects = command_args['remove_orphan_objects']
         except Exception:
             remove_orphan_objects = False
+        request_site_cert = command_args.get('request_site_cert', False)
+
+        # Taken and dropped otherwise.
+        if request_site_cert and sync_type != "sites":
+            msg = _("--request-site-cert works with the sync type sites only.")
+            return self.get_help(msg)
 
         # Init in API mode because hostd may not be running when
         # doing manual sync.
@@ -4448,6 +4454,11 @@ class CommandHandler(object):
         host_type = config.host_data['type']
         if host_type == "node":
             sync_last_used = True
+            # Who it is decides what we may take over, see
+            # validate_received_object().
+            if sync_type == "sites" and not config.get_master_node():
+                msg = _("No master node known. Are the OTPme daemons running?")
+                raise OTPmeException(msg)
         sync_status = self.do_sync(sync_type=sync_type,
                     realm=realm,
                     site=site,
@@ -4456,7 +4467,10 @@ class CommandHandler(object):
                     sync_last_used=sync_last_used,
                     sync_older_objects=sync_older_objects,
                     remove_orphan_objects=remove_orphan_objects,
-                    ignore_changed_objects=ignore_changed_objects)
+                    ignore_changed_objects=ignore_changed_objects,
+                    request_site_cert=request_site_cert,
+                    # Only the daemons know it.
+                    need_cluster_status=False)
         if sync_status is False:
             msg = "Sync failed."
             raise OTPmeException(msg)
@@ -5113,12 +5127,42 @@ class CommandHandler(object):
 
         return output
 
+    def check_sites_sync(self, realm, site):
+        """ Raise an exception if we must not sync the sites from the
+        given site. The same rules as HostDaemon._sync_sites(). """
+        from otpme.lib import maintenance
+        own_site = realm == config.realm and site == config.site
+        if not config.master_node:
+            if own_site:
+                return
+            msg = _("The sites are synced from the own site.")
+            raise OTPmeException(msg)
+        # It writes realms, sites and CAs.
+        if maintenance.is_active():
+            msg = _("Site is in maintenance.")
+            raise SiteMaintenance(msg)
+        if own_site:
+            msg = _("This is the master node of the site, it cannot sync with itself. Please give another one with --site.")
+            raise OTPmeException(msg)
+        if config.realm_master_node:
+            return
+        sync_site = backend.get_object(object_type="site",
+                                        realm=realm,
+                                        name=site)
+        if not sync_site or sync_site.uuid != config.realm_master_uuid:
+            msg = _("The master node syncs the sites from the master site.")
+            raise OTPmeException(msg)
+
     def do_sync(self, sync_type="objects", resync=False, offline=False,
         sync_older_objects=False, ignore_changed_objects=False, sync_last_used=False,
         skip_object_deletion=False, max_tries=None,
         realm=None, site=None, sync_cache_on_failure=True, socket_uri=None,
-        check_connected_site=True, remove_orphan_objects=False):
-        """ Do a manual hostd sync. """
+        check_connected_site=True, remove_orphan_objects=False,
+        request_site_cert=False, sites_object_types=None,
+        need_cluster_status=True):
+        """ Do a manual hostd sync. <request_site_cert>,
+        <sites_object_types> and <need_cluster_status> are for the sync
+        type sites, see OTPmeSyncP1.sync_sites(). """
         from otpme.lib import nsscache
         from otpme.lib import protocols
         from otpme.lib.sync_cache import SyncCache
@@ -5150,11 +5194,19 @@ class CommandHandler(object):
             return nsscache_sync_status
         # We must run in non API mode when doing a sync.
         config.use_api = False
+        conn_args = {}
+        if sync_type == "sites":
+            self.check_sites_sync(realm, site)
+            # Nothing of the sites is in the sync cache on disk.
+            sync_cache_on_failure = False
+            if request_site_cert:
+                conn_args['req_site_cert'] = True
         try:
             sync_conn = connections.get(daemon="syncd",
                                     realm=realm, site=site,
                                     socket_uri=socket_uri,
                                     timeout=None,
+                                    **conn_args,
                                     interactive=False,
                                     check_connected_site=check_connected_site)
             sync_proto = sync_conn.protocol
@@ -5177,6 +5229,26 @@ class CommandHandler(object):
         proto_class = protocols.client.get_class(sync_proto)
         # Create protocol handler.
         proto_handler = proto_class(connection=sync_conn)
+        # Under the lock of hostd, which syncs the sites as well.
+        if sync_type == "sites":
+            from otpme.lib import locking
+            from otpme.lib.daemon.hostd import LOCK_TYPE
+            sites_args = {
+                        'request_site_cert'     : request_site_cert,
+                        'need_cluster_status'   : need_cluster_status,
+                        }
+            if sites_object_types is not None:
+                sites_args['sites_object_types'] = sites_object_types
+            sync_lock = locking.acquire_lock(lock_type=LOCK_TYPE,
+                                            lock_id="objects")
+            try:
+                return proto_handler.do_sync(sync_type=sync_type,
+                                            realm=realm,
+                                            site=site,
+                                            **sites_args)
+            finally:
+                sync_lock.release_lock()
+                sync_conn.close()
         # Start sync job.
         sync_status = proto_handler.do_sync(sync_type=sync_type,
                                     realm=realm,
@@ -8394,6 +8466,7 @@ class CommandHandler(object):
         from otpme.lib import cli
         from otpme.lib import multiprocessing
         from otpme.lib.fuse import mount_share
+        from otpme.lib.fuse import setreadahead_command
         if add_share_key:
             if not master_password_mount:
                 msg = "Need --master-password-mount with --add-share-key"
@@ -8486,7 +8559,7 @@ class CommandHandler(object):
             if mount_proc.exitcode != 0:
                 msg = f"Failed to mount share: {share_id}"
                 raise OTPmeException(msg)
-            subprocess.run(["sudo", "-n", "setreadahead", mount_point])
+            subprocess.run(setreadahead_command(mount_point))
         return
 
     def handle_smartcard_detection(self, command, subcommand):

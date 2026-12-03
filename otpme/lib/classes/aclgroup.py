@@ -76,10 +76,12 @@ default_acls = []
 
 recursive_default_acls = []
 
-# The ACL groups every site has. They hold what the code says: it writes
-# them when the site is added and on every upgrade (Site.upgrade()), so an
-# update brings the ACLs they should have, and nobody can change their
-# entries. <inherits> are the base groups each one inherits from. Their
+# The ACL groups every site has. They are written when the site is added,
+# and every upgrade (Site.upgrade()) adds what is missing, so an update
+# brings the ACLs they should have. An admin may change them: what they
+# added stays, and what they removed is remembered and not added again.
+# To take an entry out of them needs a migration (SITE_UPGRADES).
+# <inherits> are the base groups each one inherits from. Their
 # names are in upper case, like those of the base roles and access
 # groups: one made by an admin is in lower case, see _set_name().
 BASE_ACLGROUPS = {
@@ -94,11 +96,50 @@ BASE_ACLGROUPS = {
                                     "site:view:attribute",
                                     "unit:view_public",
                                     "unit:view:attribute",
+                                    # What a user shows to all others.
+                                    # No view:attribute, it covers the
+                                    # private ones too. These are those
+                                    # of LDIF_PUBLIC_ATTRIBUTES.
                                     "user:view_public",
-                                    "user:view:attribute",
+                                    "user:view:attribute:givenName",
+                                    "user:view:attribute:sn",
+                                    "user:view:attribute:initials",
+                                    "user:view:attribute:title",
+                                    "user:view:attribute:preferredLanguage",
+                                    "user:view:attribute:telephoneNumber",
+                                    "user:view:attribute:facsimileTelephoneNumber",
+                                    "user:view:attribute:o",
+                                    "user:view:attribute:ou",
+                                    "user:view:attribute:departmentNumber",
+                                    "user:view:attribute:employeeType",
+                                    "user:view:attribute:manager",
+                                    "user:view:attribute:secretary",
+                                    "user:view:attribute:roomNumber",
+                                    "user:view:attribute:physicalDeliveryOfficeName",
+                                    "user:view:attribute:businessCategory",
+                                    "user:view:attribute:labeledURI",
+                                    "user:view:attribute:otpmeMailAlias",
+                                    "user:view:attribute:otpmeMailQuota",
+                                    "user:view:attribute:mailHost",
+                                    "user:view:attribute:mailRoutingAddress",
+                                    "user:view:attribute:userCertificate",
+                                    "user:view:attribute:userSMIMECertificate",
+                                    "user:view:attribute:uidNumber",
+                                    "user:view:attribute:gidNumber",
+                                    "user:view:attribute:homeDirectory",
+                                    "user:view:attribute:loginShell",
+                                    "user:view:attribute:gecos",
+                                    "user:view:attribute:createTimestamp",
+                                    "user:view:attribute:modifyTimestamp",
                                     "group:view_public",
                                     "group:view:attribute",
                                     "role:view_public",
+                                    # A role has nothing else in LDAP
+                                    # than its name and these. Until
+                                    # upgrade 16 they came from the
+                                    # whitelist, for every object type.
+                                    "role:view:attribute:createTimestamp",
+                                    "role:view:attribute:modifyTimestamp",
                                     "host:view_public",
                                     "node:view_public",
                                     ],
@@ -259,6 +300,14 @@ commands = {
                 'exists'    : {
                     'method'            : 'remove_aclgroup',
                     'args'              : ['aclgroup_name'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
+    'reset'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'reset',
                     'job_type'          : 'process',
                     },
                 },
@@ -729,6 +778,25 @@ def check_entry(entry):
     msg = msg.format(object_type=object_type, acl=acl)
     raise OTPmeException(msg)
 
+def covers_entry(entry, other):
+    """ Whether an entry grants what the other one does: the same ACL, a
+    narrower one, or any where it is "all". """
+    object_type, acl = entry.split(":", 1)
+    other_type, other_acl = other.split(":", 1)
+    if object_type != other_type:
+        return False
+    if acl == "all":
+        return True
+    acls = [acl]
+    # See otpme_acl.check_acl().
+    verb, sep, value = acl.partition(":")
+    if verb in ("view", "view_all"):
+        acls.append(f"view_public{sep}{value}")
+    for x_acl in acls:
+        if other_acl == x_acl or other_acl.startswith(f"{x_acl}:"):
+            return True
+    return False
+
 def get_parent_aclgroups(aclgroup_uuid, recursive=False):
     """ The ACL groups that inherit from the given one, and so get its
     entries. Groups may come round to one seen before: every group is
@@ -787,6 +855,7 @@ def register_hooks():
     config.register_auth_on_action_hook("aclgroup", "remove_entry")
     config.register_auth_on_action_hook("aclgroup", "add_aclgroup")
     config.register_auth_on_action_hook("aclgroup", "remove_aclgroup")
+    config.register_auth_on_action_hook("aclgroup", "reset")
 
 def register_object_unit():
     """ Register default unit for this object type. """
@@ -879,10 +948,14 @@ def turn_old_member_lists(site, callback=default_callback):
             return callback.error()
     return callback.ok()
 
-def add_base_aclgroups(site, callback=default_callback):
-    """ Add the base ACL groups the site does not have, and make the ones
-    it has hold what BASE_ACLGROUPS says. Called when the site is added,
-    and on upgrade, where the unit may be missing as well. """
+def add_base_aclgroups(site, exact=False, callback=default_callback):
+    """ Add the base ACL groups the site does not have, and to the ones
+    it has what is missing of BASE_ACLGROUPS, but nothing an admin
+    removed. Called when the site is added, and on upgrade, where the
+    unit may be missing as well.
+
+    <exact> makes them hold what BASE_ACLGROUPS says and nothing else,
+    see Site.upgrade_base_aclgroup_entries(). """
     from otpme.lib.classes.unit import Unit
     unit_path = f"/{site.realm}/{site.name}/{DEFAULT_UNIT}"
     unit = Unit(path=unit_path)
@@ -904,16 +977,16 @@ def add_base_aclgroups(site, callback=default_callback):
                 msg = msg.format(aclgroup=aclgroup_name)
                 return callback.error(msg)
         entries = BASE_ACLGROUPS[aclgroup_name]['entries']
-        if not aclgroup.set_base_entries(entries, callback=callback):
+        if not aclgroup.set_base_entries(entries, exact=exact,
+                                        callback=callback):
             return callback.error()
         aclgroups[aclgroup_name] = aclgroup
-    # What a base group inherits is what the code says as well: nobody
-    # can change it (check_base_aclgroup() in add_aclgroup()).
     for aclgroup_name in BASE_ACLGROUPS:
         aclgroup = aclgroups[aclgroup_name]
         inherits = [aclgroups[x].uuid
                     for x in BASE_ACLGROUPS[aclgroup_name]['inherits']]
-        if not aclgroup.set_base_inherits(inherits, callback=callback):
+        if not aclgroup.set_base_inherits(inherits, exact=exact,
+                                        callback=callback):
             return callback.error()
     return callback.ok()
 
@@ -1014,6 +1087,11 @@ class Aclgroup(OTPmeObject):
         # on the group that gets them, so that changing what it grants
         # is a change of this group, see add_aclgroup().
         self.inherits = []
+        # What an admin removed from a base group, so an upgrade does not
+        # add it again (see set_base_entries()). As with the hooks of the
+        # auth_on_action policy.
+        self.removed_entries = []
+        self.removed_inherits = []
         # The other way round, the groups that inherited from this one,
         # as the list was before upgrade 8. Read and emptied by
         # Site.upgrade_aclgroup_inherits() only.
@@ -1063,6 +1141,18 @@ class Aclgroup(OTPmeObject):
                                                         'required'  : False,
                                                     },
 
+                        'REMOVED_ENTRIES'           : {
+                                                        'var_name'  : 'removed_entries',
+                                                        'type'      : list,
+                                                        'required'  : False,
+                                                    },
+
+                        'REMOVED_INHERITS'          : {
+                                                        'var_name'  : 'removed_inherits',
+                                                        'type'      : list,
+                                                        'required'  : False,
+                                                    },
+
                         'ACLGROUPS'                 : {
                                                         'var_name'  : 'old_members',
                                                         'type'      : list,
@@ -1092,9 +1182,34 @@ class Aclgroup(OTPmeObject):
             return callback.error(msg)
         return result[0]
 
+    def check_base_admin(self, callback: JobCallback=default_callback):
+        """ Only an admin may change what a base ACL group grants, and no
+        ACL allows it to anybody else: REALM_USERS is given to every user
+        on the whole tree, so who may change it can grant themselves
+        anything. The same for a group a base group gets entries from,
+        also through others. """
+        if not config.auth_token or config.auth_token.is_admin():
+            return True
+        base_name = None
+        if self.name in BASE_ACLGROUPS:
+            base_name = self.name
+        else:
+            for x_uuid in get_parent_aclgroups(self.uuid, recursive=True):
+                x_oid = backend.get_oid(uuid=x_uuid,
+                                        object_type="aclgroup",
+                                        instance=True)
+                if x_oid and x_oid.name in BASE_ACLGROUPS:
+                    base_name = x_oid.name
+                    break
+        if base_name is None:
+            return True
+        msg = _("You must be admin to change what base ACL group {aclgroup} grants.")
+        msg = msg.format(aclgroup=base_name)
+        return callback.error(msg, exception=PermissionDenied)
+
     def check_base_aclgroup(self, callback: JobCallback=default_callback):
-        """ Refuse to change a base ACL group. Its entries are what the
-        code says, see BASE_ACLGROUPS. """
+        """ Refuse to rename, move, disable or delete a base ACL group:
+        the site needs it, and looks for it by name and unit. """
         if self.name not in BASE_ACLGROUPS:
             return True
         msg = _("Base ACL group cannot be changed: {aclgroup}")
@@ -1102,18 +1217,40 @@ class Aclgroup(OTPmeObject):
         return callback.error(msg)
 
     @object_lock()
-    def set_base_entries(self, entries: list,
+    def set_base_entries(self, entries: list, exact: bool=False,
         callback: JobCallback=default_callback):
-        """ Make the entries of a base ACL group the given ones. """
+        """ Add the entries of a base ACL group it does not have.
+
+        Not what an admin removed. An entry that covers a removed one, or
+        is covered by one, would bring back a part of it: it is left out
+        as well, and said.
+
+        <exact> makes its entries the given ones and forgets what was
+        removed. """
         object_changed = False
-        for entry in list(self.entries):
-            if entry in entries:
-                continue
-            self.entries.remove(entry)
-            self.del_index('entry', entry)
-            object_changed = True
+        if exact:
+            for entry in list(self.removed_entries):
+                self.removed_entries.remove(entry)
+                object_changed = True
+            for entry in list(self.entries):
+                if entry in entries:
+                    continue
+                self.entries.remove(entry)
+                self.del_index('entry', entry)
+                object_changed = True
         for entry in entries:
             if entry in self.entries:
+                continue
+            if entry in self.removed_entries:
+                continue
+            removed = [x for x in self.removed_entries
+                    if covers_entry(x, entry) or covers_entry(entry, x)]
+            if removed:
+                msg = _("Not added to ACL group {aclgroup}, because {removed} was removed: {entry}")
+                msg = msg.format(aclgroup=self.name,
+                                removed=", ".join(removed),
+                                entry=entry)
+                callback.send(msg)
                 continue
             self.entries.append(entry)
             self.add_index('entry', entry)
@@ -1123,19 +1260,46 @@ class Aclgroup(OTPmeObject):
         return self._cache(callback=callback)
 
     @object_lock()
-    def set_base_inherits(self, inherits: list,
+    def drop_base_entry(self, entry: str,
         callback: JobCallback=default_callback):
-        """ Make the groups a base ACL group inherits from the given ones
-        (UUIDs). """
+        """ Take an entry out of a base ACL group that is no longer in
+        BASE_ACLGROUPS. For a migration: nobody removed it, so it is not
+        remembered. """
+        if entry not in self.entries:
+            return True
+        self.entries.remove(entry)
+        self.del_index('entry', entry)
+        return self._cache(callback=callback)
+
+    @object_lock()
+    def set_base_inherits(self, inherits: list, exact: bool=False,
+        callback: JobCallback=default_callback):
+        """ Add the groups (UUIDs) a base ACL group inherits from and does
+        not have, but none an admin removed. <exact> as with
+        set_base_entries(). """
         object_changed = False
-        for x_uuid in list(self.inherits):
-            if x_uuid in inherits:
-                continue
-            self.inherits.remove(x_uuid)
-            self.del_index('inherit', x_uuid)
-            object_changed = True
+        if exact:
+            for x_uuid in list(self.removed_inherits):
+                self.removed_inherits.remove(x_uuid)
+                object_changed = True
+            for x_uuid in list(self.inherits):
+                if x_uuid in inherits:
+                    continue
+                self.inherits.remove(x_uuid)
+                self.del_index('inherit', x_uuid)
+                object_changed = True
         for x_uuid in inherits:
             if x_uuid in self.inherits:
+                continue
+            if x_uuid in self.removed_inherits:
+                continue
+            # An admin may have added us to it.
+            aclgroup = backend.get_object(object_type="aclgroup", uuid=x_uuid)
+            if aclgroup \
+            and self.uuid in aclgroup.get_inherited_aclgroups(recursive=True):
+                msg = _("ACL group would inherit from itself: {aclgroup}")
+                msg = msg.format(aclgroup=aclgroup.name)
+                callback.send(msg)
                 continue
             self.inherits.append(x_uuid)
             self.add_index('inherit', x_uuid)
@@ -1183,10 +1347,9 @@ class Aclgroup(OTPmeObject):
             if not self.verify_acl("add:entry"):
                 msg = denied_msg(self, "add:entry")
                 return callback.error(msg, exception=PermissionDenied)
-
-        base_check = self.check_base_aclgroup(callback=callback)
-        if base_check is not True:
-            return base_check
+            base_check = self.check_base_admin(callback=callback)
+            if base_check is not True:
+                return base_check
 
         if isinstance(entries, str):
             entries = entries.split(",")
@@ -1224,6 +1387,21 @@ class Aclgroup(OTPmeObject):
         for entry in new_entries:
             self.entries.append(entry)
             self.add_index('entry', entry)
+            # It is wanted again. So forget that it was removed.
+            for x_entry in list(self.removed_entries):
+                if covers_entry(entry, x_entry):
+                    self.removed_entries.remove(x_entry)
+
+        # REALM_USERS is put on the objects when a site is added, and on
+        # no type the code has no entries for.
+        if self.name == REALM_USER_ACLGROUP:
+            object_types = get_realm_user_object_types()
+            for object_type in sorted({x.split(":")[0] for x in new_entries}):
+                if object_type in object_types:
+                    continue
+                msg = _("Warning: {aclgroup} is not given on objects of type {object_type}. The entry has no effect until you give it there.")
+                msg = msg.format(aclgroup=self.name, object_type=object_type)
+                callback.send(msg)
         return self._cache(callback=callback)
 
     @object_lock()
@@ -1246,10 +1424,9 @@ class Aclgroup(OTPmeObject):
             if not self.verify_acl("remove:entry"):
                 msg = denied_msg(self, "remove:entry")
                 return callback.error(msg, exception=PermissionDenied)
-
-        base_check = self.check_base_aclgroup(callback=callback)
-        if base_check is not True:
-            return base_check
+            base_check = self.check_base_admin(callback=callback)
+            if base_check is not True:
+                return base_check
 
         if isinstance(entries, str):
             entries = entries.split(",")
@@ -1280,6 +1457,10 @@ class Aclgroup(OTPmeObject):
             if entry in self.entries:
                 self.entries.remove(entry)
                 self.del_index('entry', entry)
+            # Remember it, or the next upgrade adds it again.
+            if self.name in BASE_ACLGROUPS \
+            and entry not in self.removed_entries:
+                self.removed_entries.append(entry)
         return self._cache(callback=callback)
 
     def get_entries(
@@ -1351,10 +1532,9 @@ class Aclgroup(OTPmeObject):
             if not self.verify_acl("add:aclgroup"):
                 msg = denied_msg(self, "add:aclgroup")
                 return callback.error(msg, exception=PermissionDenied)
-
-        base_check = self.check_base_aclgroup(callback=callback)
-        if base_check is not True:
-            return base_check
+            base_check = self.check_base_admin(callback=callback)
+            if base_check is not True:
+                return base_check
 
         aclgroup = self.get_aclgroup(aclgroup_name, callback=callback)
         if not aclgroup:
@@ -1399,6 +1579,8 @@ class Aclgroup(OTPmeObject):
 
         self.inherits.append(aclgroup.uuid)
         self.add_index('inherit', aclgroup.uuid)
+        if aclgroup.uuid in self.removed_inherits:
+            self.removed_inherits.remove(aclgroup.uuid)
         return self._cache(callback=callback)
 
     @object_lock()
@@ -1420,10 +1602,9 @@ class Aclgroup(OTPmeObject):
             if not self.verify_acl("remove:aclgroup"):
                 msg = denied_msg(self, "remove:aclgroup")
                 return callback.error(msg, exception=PermissionDenied)
-
-        base_check = self.check_base_aclgroup(callback=callback)
-        if base_check is not True:
-            return base_check
+            base_check = self.check_base_admin(callback=callback)
+            if base_check is not True:
+                return base_check
 
         if aclgroup_name in self.inherits:
             aclgroup_uuid = aclgroup_name
@@ -1456,7 +1637,72 @@ class Aclgroup(OTPmeObject):
 
         self.inherits.remove(aclgroup_uuid)
         self.del_index('inherit', aclgroup_uuid)
+        # Remember it, see remove_entry(). Only of a base group: an
+        # upgrade adds no other.
+        if self.name in BASE_ACLGROUPS \
+        and aclgroup_uuid not in self.removed_inherits:
+            x_oid = backend.get_oid(uuid=aclgroup_uuid,
+                                    object_type="aclgroup",
+                                    instance=True)
+            if x_oid and x_oid.name in BASE_ACLGROUPS:
+                self.removed_inherits.append(aclgroup_uuid)
         return self._cache(callback=callback)
+
+    @object_lock()
+    @audit_log()
+    @object_changelog("reset")
+    def reset(
+        self,
+        force: bool=False,
+        run_policies: bool=True,
+        _caller: str="API",
+        callback: JobCallback=default_callback,
+        **kwargs,
+        ):
+        """ Make a base ACL group hold what the code says again, and
+        forget what was removed from it. """
+        if self.name not in BASE_ACLGROUPS:
+            msg = _("Not a base ACL group: {aclgroup}")
+            msg = msg.format(aclgroup=self.name)
+            return callback.error(msg)
+
+        base_check = self.check_base_admin(callback=callback)
+        if base_check is not True:
+            return base_check
+
+        inherits = []
+        for aclgroup_name in BASE_ACLGROUPS[self.name]['inherits']:
+            aclgroup = self.get_aclgroup(aclgroup_name, callback=callback)
+            if not aclgroup:
+                return aclgroup
+            if self.uuid in aclgroup.get_inherited_aclgroups(recursive=True):
+                msg = _("ACL group would inherit from itself: {aclgroup}")
+                msg = msg.format(aclgroup=aclgroup_name)
+                return callback.error(msg)
+            inherits.append(aclgroup.uuid)
+
+        msg = _("Reset base ACL group '{aclgroup}'? Entries and members that were added are lost: ")
+        msg = msg.format(aclgroup=self.name)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies("reset",
+                                callback=callback,
+                                _caller=_caller)
+            except Exception:
+                return callback.error()
+
+        entries = BASE_ACLGROUPS[self.name]['entries']
+        if not self.set_base_entries(entries, exact=True, callback=callback):
+            return callback.error()
+        if not self.set_base_inherits(inherits, exact=True, callback=callback):
+            return callback.error()
+        return callback.ok()
 
     def list_aclgroups(
         self,
@@ -1535,6 +1781,11 @@ class Aclgroup(OTPmeObject):
         base_check = self.check_base_aclgroup(callback=callback)
         if base_check is not True:
             return base_check
+        # A base group may get entries from us.
+        if verify_acls:
+            base_check = self.check_base_admin(callback=callback)
+            if base_check is not True:
+                return base_check
 
         # Get parent object to check ACLs.
         parent_object = self.get_parent_object()
@@ -1752,7 +2003,39 @@ class Aclgroup(OTPmeObject):
         base_check = self.check_base_aclgroup(callback=callback)
         if base_check is not True:
             return base_check
+        # A base group may get entries from us. Not asked when our time is
+        # over (see check_auto_disable()): that was asked when it was set,
+        # and whoever reads us then has nothing to do with it.
+        if kwargs.get('verify_acls', True):
+            base_check = self.check_base_admin(callback=callback)
+            if base_check is not True:
+                return base_check
         return super().disable(callback=callback, **kwargs)
+
+    def change_auto_disable(
+        self,
+        *args,
+        callback: JobCallback=default_callback,
+        **kwargs,
+        ):
+        """ Change auto disable value. Who may not disable us must not let
+        the time do it, see disable(). """
+        if kwargs.get('verify_acls', True):
+            base_check = self.check_base_admin(callback=callback)
+            if base_check is not True:
+                return base_check
+        return super().change_auto_disable(*args, callback=callback, **kwargs)
+
+    def enable(
+        self,
+        callback: JobCallback=default_callback,
+        **kwargs,
+        ):
+        """ Enable ACL group. See disable(). """
+        base_check = self.check_base_admin(callback=callback)
+        if base_check is not True:
+            return base_check
+        return super().enable(callback=callback, **kwargs)
 
     def remove_orphans(
         self,
@@ -1790,27 +2073,33 @@ class Aclgroup(OTPmeObject):
         or self.verify_acl("remove:entry"):
             entries = ",".join(sorted(self.entries))
             lines.append(f'ENTRIES="{entries}"')
+            removed = ",".join(sorted(self.removed_entries))
+            lines.append(f'REMOVED_ENTRIES="{removed}"')
         else:
             lines.append('ENTRIES=""')
+            lines.append('REMOVED_ENTRIES=""')
 
         if self.verify_acl("view:aclgroups") \
         or self.verify_acl("add:aclgroup") \
         or self.verify_acl("remove:aclgroup"):
             # The groups it inherits from.
-            inherited = []
-            for x_uuid in self.inherits:
-                x_oid = backend.get_oid(uuid=x_uuid,
-                                        object_type="aclgroup",
-                                        instance=True)
-                # Show the UUID of a group that is gone instead of hiding it.
-                if not x_oid:
-                    inherited.append(x_uuid)
-                    continue
-                inherited.append(x_oid.name)
-            inherited = ",".join(sorted(inherited))
-            lines.append(f'ACLGROUPS="{inherited}"')
+            for name, uuids in (("ACLGROUPS", self.inherits),
+                                ("REMOVED_ACLGROUPS", self.removed_inherits)):
+                names = []
+                for x_uuid in uuids:
+                    x_oid = backend.get_oid(uuid=x_uuid,
+                                            object_type="aclgroup",
+                                            instance=True)
+                    # Show the UUID of a group that is gone instead of
+                    # hiding it.
+                    if not x_oid:
+                        names.append(x_uuid)
+                        continue
+                    names.append(x_oid.name)
+                lines.append(f'{name}="{",".join(sorted(names))}"')
         else:
             lines.append('ACLGROUPS=""')
+            lines.append('REMOVED_ACLGROUPS=""')
 
         return OTPmeObject.show_config(self,
                                     config_lines=lines,

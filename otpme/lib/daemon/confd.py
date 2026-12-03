@@ -834,10 +834,15 @@ class ConfDaemon(OTPmeDaemon):
             log_msg = _("Failed to get hardware: {e}", log=True)[1]
             log_msg = log_msg.format(e=e)
             self.logger.debug(log_msg)
+        # When our host certificate became valid and when it runs out.
+        # From the file each round: a renewed one is written there.
+        cert_valid_from, \
+        cert_valid_until = inventory.get_cert_validity(config.ssl_cert_file)
         checksum = inventory.get_packages_checksum(packages)
         hardware_checksum = hardware_mod.get_hardware_checksum(hardware)
         local_inventory = (os_name, os_version, arch, kernel, reboot_required,
-                            otpme_version, checksum, hardware_checksum)
+                            otpme_version, checksum, hardware_checksum,
+                            cert_valid_from, cert_valid_until)
         now = time.time()
         if local_inventory == self.reported_inventory:
             if (now - self.last_inventory_check) < self.inventory_check_interval:
@@ -891,8 +896,16 @@ class ConfDaemon(OTPmeDaemon):
             and response.get('reboot_required') != reboot_required:
                 send_os = True
             send_hardware = response.get('hardware_checksum') != hardware_checksum
+            # Only where we could read our certificate, for the same
+            # reason as the reboot above.
+            send_cert = False
+            if cert_valid_until is not None:
+                if response.get('cert_valid_from') != cert_valid_from:
+                    send_cert = True
+                if response.get('cert_valid_until') != cert_valid_until:
+                    send_cert = True
             updates = self.split_inventory_update(set_packages, del_packages)
-            if (send_os or send_hardware) and not updates:
+            if (send_os or send_hardware or send_cert) and not updates:
                 updates = [({}, [])]
             for x_set, x_del in updates:
                 command_args = {
@@ -913,6 +926,10 @@ class ConfDaemon(OTPmeDaemon):
                 if send_hardware:
                     command_args['hardware'] = hardware
                     send_hardware = False
+                if send_cert:
+                    command_args['cert_valid_from'] = cert_valid_from
+                    command_args['cert_valid_until'] = cert_valid_until
+                    send_cert = False
                 status, \
                 status_code, \
                 response, \

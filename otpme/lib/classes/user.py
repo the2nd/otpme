@@ -41,7 +41,6 @@ from otpme.lib.otpme_acl import denied_msg
 from otpme.lib.encoding.base import encode
 from otpme.lib.encoding.base import decode
 from otpme.lib.encryption.rsa import RSAKey
-from otpme.lib.cache import user_tokens_cache
 from otpme.lib.job.callback import JobCallback
 from otpme.lib.register import register_module
 from otpme.lib.encryption import hash_password
@@ -1555,6 +1554,7 @@ def register_config_parameters():
                                     ctype=list,
                                     warn_if_exists=True,
                                     default_value=[],
+                                    allow_empty=True,
                                     setter=allow_sso_token_recovery_setter,
                                     object_types=object_types)
     # How long an emitted SSO-token recovery link remains valid.
@@ -2057,6 +2057,7 @@ class User(OTPmeObject):
                             "CONFIG_PARAMS:deploy_passkey_reauth",
                             "CONFIG_PARAMS:deploy_tiqr_token_reauth",
                             "CONFIG_PARAMS:deploy_totp_token_reauth",
+                            "CONFIG_PARAMS:deploy_otp_push_token_reauth",
                             # Whether a tiqr login asks for the PIN of
                             # the token: the portal of another site asks
                             # it of its copy (TiqrToken.pin_required()).
@@ -2064,6 +2065,7 @@ class User(OTPmeObject):
                             "CONFIG_PARAMS:sso_allow_passkey_mgmt",
                             "CONFIG_PARAMS:sso_allow_tiqr_mgmt",
                             "CONFIG_PARAMS:sso_allow_totp_mgmt",
+                            "CONFIG_PARAMS:sso_allow_otp_push_mgmt",
                             "CONFIG_PARAMS:sso_allow_login_token_redeploy",
                             "CONFIG_PARAMS:deploy_device_token_reauth",
                             "CONFIG_PARAMS:sso_profile_edit_reauth",
@@ -4653,7 +4655,6 @@ class User(OTPmeObject):
             result = "\n".join(result)
         return callback.ok(result)
 
-    @user_tokens_cache.cache_method()
     def _get_tokens(
         self,
         client: Union[OTPmeObject,None]=None,
@@ -4674,8 +4675,22 @@ class User(OTPmeObject):
         Return a list with tokens of this user, selected by access_group or all.
 
         The list and nothing else: whoever asked for it is answered by
-        get_tokens(). This is cached, and a cached answer is handed back
-        without anything being sent.
+        get_tokens().
+
+        Not cached. The list decides which tokens a login may use, and
+        a cached list outlived the assignment like the answers of
+        OTPmeObject.is_assigned_token() did: a worker of authd with an
+        old access group or role put the old list back into the shared
+        cache after the clear, and a token just added to the group was
+        refused on and off for minutes (measured on 2026-12-02, still
+        after 119 s). Every refused and every accepted login writes the
+        fail count, which clears the caches, and the next worker with
+        an old object put the old list back again. An empty list was
+        never cached, so it only showed with a second token.
+
+        Without the cache login_benchmark (16 processes, two tokens per
+        user) did 16.6 logins/s against 16.9 with it, inside what the
+        runs spread.
         """
         # List to hold tokens.
         tokens = []

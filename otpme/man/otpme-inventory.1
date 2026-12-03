@@ -49,7 +49,7 @@ Any other host still reports its system, its kernel, its OTPme version and its h
 Nobody needs an ACL here: who may read the inventory of a host says its \fBallow_inventory\fR, see \fBPERMISSIONS\fR.
 .TP
 .B show \fIhost\fR
-Show the OS, the OS version, the architecture, the running kernel, whether the host has to be rebooted, the OTPme version, the number of packages, the vendor, the model, the serial number and the time of the last update.
+Show the OS, the OS version, the architecture, the running kernel, whether the host has to be rebooted, the OTPme version, when the host certificate became valid and when it runs out, the number of packages, the vendor, the model, the serial number and the time of the last update.
 A value the host has not reported shows \fB\-\fR; vendor, model and serial are left out then.
 .br
 Needs \fBallow_inventory\fR for the host.
@@ -68,8 +68,8 @@ Says so if the host has not reported its hardware yet.
 .br
 Needs \fBallow_inventory\fR for the host.
 .TP
-\fBsearch\fR [\fB\-\-host\fR \fIhost\fR] [\fB\-\-os\-version\fR \fIversion\fR] [\fB\-\-kernel\fR \fIkernel\fR] [\fB\-\-otpme\-version\fR \fIversion\fR] [\fB\-\-reboot\-required\fR] [\fB\-\-hardware\fR \fIexpression\fR] [\fB\-\-upgradable\fR] [\fIpackage\fR]
-Find hosts by package, by OS version, by kernel, by OTPme version, by a waiting reboot, by hardware, or by packages that can be updated.
+\fBsearch\fR [\fB\-\-host\fR \fIhost\fR] [\fB\-\-os\-version\fR \fIversion\fR] [\fB\-\-kernel\fR \fIkernel\fR] [\fB\-\-otpme\-version\fR \fIversion\fR] [\fB\-\-reboot\-required\fR] [\fB\-\-hardware\fR \fIexpression\fR] [\fB\-\-cert\-valid\-from\fR \fIdate\fR] [\fB\-\-cert\-valid\-until\fR \fIdate\fR] [\fB\-\-upgradable\fR] [\fIpackage\fR]
+Find hosts by package, by OS version, by kernel, by OTPme version, by a waiting reboot, by hardware, by the dates of the host certificate, or by packages that can be updated.
 \fIpackage\fR is a package name, or a name and a version in the form \f(BIname\fB=\f(BIversion\fR.
 Both can contain wildcards (\fB*\fR).
 Every option you give has to match, so they narrow the result down.
@@ -78,6 +78,7 @@ You have to give at least one of them.
 Each line says a host and what made it match.
 With a \fIpackage\fR that is the package and its version, one line per package.
 With \fB\-\-hardware\fR it is the value that matched.
+With \fB\-\-cert\-valid\-from\fR or \fB\-\-cert\-valid\-until\fR it is that date.
 With \fB\-\-reboot\-required\fR it is the host name alone, because the answer is the same for every host that is listed.
 A host has several disks, and then only the disks that match are shown, with their name.
 So a search for \fB'disk_size>=100G'\fR shows \fBsdb=150.0G\fR and not all disks of the host.
@@ -151,6 +152,22 @@ A size is written the way it is shown, for example \fB'memory<8G'\fR.
 Put the expression in quotes.
 \fB>\fR and \fB<\fR are redirections in the shell, and \fB*\fR is a file name pattern.
 .RE
+.TP
+.B \-\-cert\-valid\-until \fIdate\fR
+Only hosts whose host certificate runs out on this day.
+Write the day as \fB02.12.2026\fR or \fB2026\-12\-02\fR.
+Put \fB<\fR, \fB<=\fR, \fB>\fR or \fB>=\fR in front to compare, for example \fB'<=02.12.2026'\fR: runs out on that day or before.
+\fB<\fR means before that day, \fB>\fR after that day.
+A day counts in the local time of the node that answers, and the dates are shown in it.
+Put the date in quotes when you use an operator.
+.br
+The host reports the dates of its certificate itself, with its inventory.
+After a new certificate, the new dates show up when the host reports the next time.
+A host that has not reported them yet is left out.
+.TP
+.B \-\-cert\-valid\-from \fIdate\fR
+Only hosts whose host certificate became valid on this day.
+It works the same way as \fB\-\-cert\-valid\-until\fR.
 .TP
 .B \-\-upgradable
 For \fBsearch\fR: only installed packages of which the system of the host offers a newer version.
@@ -527,6 +544,8 @@ arch: amd64
 kernel: 6.1.0\-37\-amd64
 reboot_required: yes
 otpme_version: 0.3.0a281
+cert_valid_from: 2025\-12\-02 11:00
+cert_valid_until: 2026\-12\-02 11:00
 packages: 686
 vendor: Dell Inc.
 model: PowerEdge R640
@@ -662,6 +681,22 @@ server1 0.3.0a281
 .RE
 .PP
 A host that has not reported a version yet is left out.
+.SS Find hosts whose certificate runs out
+.TP
+.B otpme-inventory search \-\-cert\-valid\-until '<=02.12.2026'
+Show all hosts whose host certificate runs out on 2 December 2026 or before.
+The line says when:
+.PP
+.RS
+.nf
+$ otpme\-inventory search \-\-cert\-valid\-until '<=02.12.2026'
+client1 2026\-11\-30 09:12
+server1 2026\-12\-02 11:00
+.fi
+.RE
+.TP
+.B otpme-inventory search \-\-cert\-valid\-until '<2026\-12\-02' \-\-reboot\-required
+The same with the other way to write a day, and only hosts that also have to be rebooted.
 .SS Find hosts by hardware
 .TP
 .B otpme-inventory search \-\-hardware service_tag=ABC1234

@@ -60,10 +60,11 @@ Nobody needs an ACL here: who may read the inventory of a host says its
 
 **show *host***  
 Show the OS, the OS version, the architecture, the running kernel,
-whether the host has to be rebooted, the OTPme version, the number of
-packages, the vendor, the model, the serial number and the time of the
-last update. A value the host has not reported shows **-**; vendor,
-model and serial are left out then.  
+whether the host has to be rebooted, the OTPme version, when the host
+certificate became valid and when it runs out, the number of packages,
+the vendor, the model, the serial number and the time of the last
+update. A value the host has not reported shows **-**; vendor, model and
+serial are left out then.  
 Needs **allow_inventory** for the host.
 
 **packages** \[**--filter** *pattern*\] *host*  
@@ -80,20 +81,21 @@ model, serial and controller. Sizes are shown in human form, for example
 **9.7G**. Says so if the host has not reported its hardware yet.  
 Needs **allow_inventory** for the host.
 
-**search** \[**--host** *host*\] \[**--os-version** *version*\] \[**--kernel** *kernel*\] \[**--otpme-version** *version*\] \[**--reboot-required**\] \[**--hardware** *expression*\] \[**--upgradable**\] \[*package*\]  
+**search** \[**--host** *host*\] \[**--os-version** *version*\] \[**--kernel** *kernel*\] \[**--otpme-version** *version*\] \[**--reboot-required**\] \[**--hardware** *expression*\] \[**--cert-valid-from** *date*\] \[**--cert-valid-until** *date*\] \[**--upgradable**\] \[*package*\]  
 Find hosts by package, by OS version, by kernel, by OTPme version, by a
-waiting reboot, by hardware, or by packages that can be updated.
-*package* is a package name, or a name and a version in the form
-***name*=*version***. Both can contain wildcards (**\***). Every option
-you give has to match, so they narrow the result down. You have to give
-at least one of them.
+waiting reboot, by hardware, by the dates of the host certificate, or by
+packages that can be updated. *package* is a package name, or a name and
+a version in the form ***name*=*version***. Both can contain wildcards
+(**\***). Every option you give has to match, so they narrow the result
+down. You have to give at least one of them.
 
 Each line says a host and what made it match. With a *package* that is
 the package and its version, one line per package. With **--hardware**
-it is the value that matched. With **--reboot-required** it is the host
-name alone, because the answer is the same for every host that is
-listed. A host has several disks, and then only the disks that match are
-shown, with their name. So a search for **'disk_size\>=100G'** shows
+it is the value that matched. With **--cert-valid-from** or
+**--cert-valid-until** it is that date. With **--reboot-required** it is
+the host name alone, because the answer is the same for every host that
+is listed. A host has several disks, and then only the disks that match
+are shown, with their name. So a search for **'disk_size\>=100G'** shows
 **sdb=150.0G** and not all disks of the host. Behind the size comes what
 says which disk it is, the vendor, the model and the serial, where the
 host knows them: **sdb=150.0G(SEAGATE ST1000NM0055 ZA12345)**. With
@@ -173,6 +175,22 @@ operator and a value; the fields are in **HARDWARE FIELDS**.
 
 Put the expression in quotes. **\>** and **\<** are redirections in the
 shell, and **\*** is a file name pattern.
+
+**--cert-valid-until *date***  
+Only hosts whose host certificate runs out on this day. Write the day as
+**02.12.2026** or **2026-12-02**. Put **\<**, **\<=**, **\>** or **\>=**
+in front to compare, for example **'\<=02.12.2026'**: runs out on that
+day or before. **\<** means before that day, **\>** after that day. A
+day counts in the local time of the node that answers, and the dates are
+shown in it. Put the date in quotes when you use an operator.  
+The host reports the dates of its certificate itself, with its
+inventory. After a new certificate, the new dates show up when the host
+reports the next time. A host that has not reported them yet is left
+out.
+
+**--cert-valid-from *date***  
+Only hosts whose host certificate became valid on this day. It works the
+same way as **--cert-valid-until**.
 
 **--upgradable**  
 For **search**: only installed packages of which the system of the host
@@ -539,6 +557,8 @@ is:
 >     kernel: 6.1.0-37-amd64
 >     reboot_required: yes
 >     otpme_version: 0.3.0a281
+>     cert_valid_from: 2025-12-02 11:00
+>     cert_valid_until: 2026-12-02 11:00
 >     packages: 686
 >     vendor: Dell Inc.
 >     model: PowerEdge R640
@@ -654,6 +674,20 @@ an old one:
 >     server1 0.3.0a281
 
 A host that has not reported a version yet is left out.
+
+## Find hosts whose certificate runs out
+
+**otpme-inventory search --cert-valid-until '\<=02.12.2026'**  
+Show all hosts whose host certificate runs out on 2 December 2026 or
+before. The line says when:
+
+>     $ otpme-inventory search --cert-valid-until '<=02.12.2026'
+>     client1 2026-11-30 09:12
+>     server1 2026-12-02 11:00
+
+**otpme-inventory search --cert-valid-until '\<2026-12-02' --reboot-required**  
+The same with the other way to write a day, and only hosts that also
+have to be rebooted.
 
 ## Find hosts by hardware
 

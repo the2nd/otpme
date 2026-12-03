@@ -93,6 +93,11 @@ SITE_UPGRADES = [
                 (10, "0.3.0a293", "upgrade_swbundle_unit"),
                 (11, "0.3.0a293", "upgrade_ldap_timestamps"),
                 (12, "0.3.0a293", "upgrade_modify_timestamp_index"),
+                (13, "0.3.0a295", "upgrade_script_dump_acls"),
+                (14, "0.3.0a295", "upgrade_base_aclgroup_entries"),
+                (15, "0.3.0a295", "upgrade_disabled_role_members"),
+                (16, "0.3.0a295", "upgrade_ldif_whitelist"),
+                (17, "0.3.0a295", "upgrade_ldif_attribute_acls"),
                 ]
 
 def get_upgrade_level_string(upgrade_level):
@@ -1650,24 +1655,33 @@ def register_config():
     # Shared outbound SMTP relay used by every OTPme notification feature
     # (backup reports, password reset, future alerts). Feature-specific
     # envelope addresses live next to the feature (e.g. backup_report_mail_from).
+    #
+    # admin_only, all of them: who can set the server on a unit gets the
+    # mails of its users, with recovery links and OTPs in them, and the
+    # password of the relay, which comes from the site.
     config.register_config_parameter(name="smtp_relay_server",
                                     ctype=str,
                                     default_value="127.0.0.1",
+                                    admin_only=True,
                                     object_types=object_types)
     config.register_config_parameter(name="smtp_relay_port",
                                     ctype=int,
                                     default_value=25,
+                                    admin_only=True,
                                     object_types=object_types)
     config.register_config_parameter(name="smtp_relay_starttls",
                                     ctype=bool,
                                     default_value=False,
+                                    admin_only=True,
                                     object_types=object_types)
     config.register_config_parameter(name="smtp_relay_auth",
                                     ctype=bool,
                                     default_value=False,
+                                    admin_only=True,
                                     object_types=object_types)
     config.register_config_parameter(name="smtp_relay_username",
                                     ctype=str,
+                                    admin_only=True,
                                     object_types=object_types)
     def smtp_relay_pass_setter(smtp_pass, callback=default_callback, **kwargs):
         my_site = backend.get_object(object_type="site",
@@ -1703,6 +1717,7 @@ def register_config():
                                     getter=smtp_relay_pass_getter,
                                     setter=smtp_relay_pass_setter,
                                     sensitive=True,
+                                    admin_only=True,
                                     object_types=object_types)
     # Object types our config parameter is valid for.
     object_types = [
@@ -1936,6 +1951,7 @@ def register_config():
                                     setter=hosts_ag_setter,
                                     getter=ag_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=['site', 'unit'])
     # Devices accessgroup.
     def device_ag_setter(ag, callback=JobCallback, **kwargs):
@@ -1956,6 +1972,7 @@ def register_config():
                                     setter=device_ag_setter,
                                     getter=ag_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=['site', 'unit'])
     # Default roles for new hosts/devices.
     def get_role_object(role):
@@ -2017,6 +2034,7 @@ def register_config():
                                     setter=hosts_role_setter,
                                     getter=role_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=['site', 'unit'])
     # Devices role.
     def devices_role_setter(role, callback=JobCallback, **kwargs):
@@ -2037,6 +2055,7 @@ def register_config():
                                     setter=devices_role_setter,
                                     getter=role_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=['site', 'unit'])
     # VLAN.
     object_types = [
@@ -2253,6 +2272,7 @@ def register_config():
                                     setter=vlans_setter,
                                     getter=vlans_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=object_types)
     # Role devices tokens added by the SSO portal added to.
     object_types = [
@@ -2310,6 +2330,7 @@ def register_config():
                                     setter=device_token_roles_setter,
                                     getter=device_token_roles_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=object_types)
     # Whose users may carry our device token roles, and which of them.
     #
@@ -2469,6 +2490,7 @@ def register_config():
                                     setter=sso_token_deploy_setter('role'),
                                     getter=sso_token_deploy_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=['site', 'unit', 'user'])
     config.register_config_parameter(name="sso_token_deploy_accessgroups",
                                     ctype=list,
@@ -2476,6 +2498,7 @@ def register_config():
                                     setter=sso_token_deploy_setter('accessgroup'),
                                     getter=sso_token_deploy_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=['site', 'unit', 'user'])
     # Whose users get a token the account recovery created into which of
     # our roles and access groups.
@@ -2709,6 +2732,15 @@ def register_config():
                                     getter=sso_allow_passkeys_trusts_getter,
                                     orphans=uuid_orphans,
                                     object_types=['site'])
+    # And for push tokens: the portal site sees the push password and
+    # hands on the address the OTP goes to.
+    config.register_config_parameter(name="sso_allow_otp_push_trusts",
+                                    ctype=list,
+                                    warn_if_exists=True,
+                                    setter=sso_allow_passkeys_trusts_setter,
+                                    getter=sso_allow_passkeys_trusts_getter,
+                                    orphans=uuid_orphans,
+                                    object_types=['site'])
     # Allow passkeys in SSO portal.
     config.register_config_parameter(name="sso_allow_passkeys",
                                     ctype=bool,
@@ -2746,6 +2778,12 @@ def register_config():
                                     ctype=bool,
                                     default_value=True,
                                     object_types=object_types)
+    # Allow signing in to the SSO portal with a push token. Fail-open
+    # like the others.
+    config.register_config_parameter(name="sso_allow_otp_push",
+                                    ctype=bool,
+                                    default_value=True,
+                                    object_types=object_types)
     # Let a user manage their own tokens of a type on the settings page.
     # The sso_allow_* parameters above still have to allow the type; these
     # add the settings card on top. Off by default: which credentials a
@@ -2765,6 +2803,10 @@ def register_config():
                                     default_value=False,
                                     object_types=object_types)
     config.register_config_parameter(name="sso_allow_totp_mgmt",
+                                    ctype=bool,
+                                    default_value=False,
+                                    object_types=object_types)
+    config.register_config_parameter(name="sso_allow_otp_push_mgmt",
                                     ctype=bool,
                                     default_value=False,
                                     object_types=object_types)
@@ -2794,6 +2836,10 @@ def register_config():
                                     setter=sso_max_token_setter,
                                     object_types=object_types)
     config.register_config_parameter(name="sso_max_totp_token",
+                                    ctype=int,
+                                    setter=sso_max_token_setter,
+                                    object_types=object_types)
+    config.register_config_parameter(name="sso_max_otp_push_token",
                                     ctype=int,
                                     setter=sso_max_token_setter,
                                     object_types=object_types)
@@ -2844,6 +2890,7 @@ def register_config():
                                     warn_if_exists=True,
                                     setter=profile_attributes_setter,
                                     default_value=SSO_PROFILE_ATTRIBUTES,
+                                    allow_empty=True,
                                     object_types=object_types)
     # The ones a user may change there; jpegPhoto stands for the photo.
     # Unset means none. Shown even when sso_profile_attributes leaves
@@ -2852,6 +2899,7 @@ def register_config():
                                     ctype=list,
                                     warn_if_exists=True,
                                     setter=profile_attributes_setter,
+                                    allow_empty=True,
                                     object_types=object_types)
     # Let a user re-deploy their login token from the settings page, i.e.
     # replace it with a new one of a type they choose. The forced deploy
@@ -2888,6 +2936,10 @@ def register_config():
                                     default_value=True,
                                     object_types=object_types)
     config.register_config_parameter(name="deploy_totp_token_reauth",
+                                    ctype=bool,
+                                    default_value=True,
+                                    object_types=object_types)
+    config.register_config_parameter(name="deploy_otp_push_token_reauth",
                                     ctype=bool,
                                     default_value=True,
                                     object_types=object_types)
@@ -2951,6 +3003,10 @@ def register_config():
                                     default_value=True,
                                     object_types=object_types)
     config.register_config_parameter(name="add_totp_token_to_trash",
+                                    ctype=bool,
+                                    default_value=True,
+                                    object_types=object_types)
+    config.register_config_parameter(name="add_otp_push_token_to_trash",
                                     ctype=bool,
                                     default_value=True,
                                     object_types=object_types)
@@ -3059,6 +3115,7 @@ def register_config():
                                     setter=scopes_setter,
                                     getter=scopes_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=['site', 'unit'])
     # LDIF attribute name to source the OIDC ``email`` claim from.
     # Default is the standard inetOrgPerson ``mail`` attribute.
@@ -3240,6 +3297,12 @@ def register_config():
     # should be a deliberate choice rather than an option that appears
     # on the deploy page of every install.
     config.register_config_parameter(name="sso_allow_tiqr_deploy",
+                                    ctype=bool,
+                                    default_value=False,
+                                    object_types=['site', 'unit', 'user', 'token'])
+    # Allow push token deploy in SSO portal. Off by default like tiqr: it
+    # needs a script, a sender and addresses, and an SMS costs money.
+    config.register_config_parameter(name="sso_allow_otp_push_deploy",
                                     ctype=bool,
                                     default_value=False,
                                     object_types=['site', 'unit', 'user', 'token'])
@@ -3998,6 +4061,7 @@ class Site(OTPmeObject):
                             "CONFIG_PARAMS:deploy_passkey_reauth",
                             "CONFIG_PARAMS:deploy_tiqr_token_reauth",
                             "CONFIG_PARAMS:deploy_totp_token_reauth",
+                            "CONFIG_PARAMS:deploy_otp_push_token_reauth",
                             # Whether a tiqr login asks for the PIN of
                             # the token, asked by the portal of another
                             # site (TiqrToken.pin_required()).
@@ -4007,6 +4071,7 @@ class Site(OTPmeObject):
                             "CONFIG_PARAMS:sso_allow_passkey_mgmt",
                             "CONFIG_PARAMS:sso_allow_tiqr_mgmt",
                             "CONFIG_PARAMS:sso_allow_totp_mgmt",
+                            "CONFIG_PARAMS:sso_allow_otp_push_mgmt",
                             "CONFIG_PARAMS:sso_allow_login_token_redeploy",
                             "CONFIG_PARAMS:deploy_device_token_reauth",
                             "CONFIG_PARAMS:sso_profile_edit_reauth",
@@ -6431,8 +6496,8 @@ class Site(OTPmeObject):
         """ Bring this site up to the code that runs it.
 
         Four things an update leaves behind: config parameters the
-        site does not have yet, base ACL groups that are missing or hold
-        what an older version said, the migrations of SITE_UPGRADES the
+        site does not have yet, base ACL groups that are missing or lack
+        what a newer version brings, the migrations of SITE_UPGRADES the
         site has not had, and object configs stored in an older version
         than the code writes. See upgrade_config_params(),
         aclgroup.add_base_aclgroups(), run_site_upgrades() and
@@ -6444,15 +6509,29 @@ class Site(OTPmeObject):
         It writes while the site is in maintenance, which is what it
         ends (see maintenance.py). Its workers are forked within and
         write as well.
+
+        Nothing is written before every enabled node of the site is
+        online and can take it (check_upgrade_blockers()). The check
+        was in upgrade_object_configs() alone, after the config
+        parameters, the base ACL groups and the migrations had been
+        written, and it let an offline node pass when no version was
+        raised.
         """
+        if self.uuid != config.site_uuid:
+            msg = _("A site is upgraded on one of its nodes: {name}")
+            msg = msg.format(name=self.name)
+            return callback.error(msg)
+        result = self.check_upgrade_blockers(callback=callback)
+        if result is not True:
+            return result
         with maintenance.override():
             result = self.upgrade_config_params(run_policies=run_policies,
                                                 callback=callback,
                                                 _caller=_caller)
             if result is False:
                 return result
-            # The base ACL groups hold what this code says, and a site
-            # from before them gets them.
+            # The base ACL groups get what this code says and an admin
+            # did not remove, and a site from before them gets them.
             from otpme.lib.classes.aclgroup import add_base_aclgroups
             result = add_base_aclgroups(self, callback=callback)
             if result is False:
@@ -6475,9 +6554,16 @@ class Site(OTPmeObject):
         As {node name: [what it is behind in]}. What a node can read
         it said itself when it set itself online, see
         node_config_versions in clusterd. A node that said nothing
-        runs code from before versions were counted, or is not there,
-        and reads version 1 of everything -- so nothing is in the way
-        of a site that stays at version 1.
+        runs code from before versions were counted, and reads version
+        1 of everything -- so nothing is in the way of a site that
+        stays at version 1.
+
+        A node that is offline is always named, as "offline": it would
+        miss what the upgrade writes, and its versions are not known.
+        It was taken for a node that reads version 1 before, so it held
+        up nothing when no version was raised, and the upgrade ran
+        without it. A node that is connected but has not caught up with
+        the master yet (not in member_nodes) is named as "not synced".
 
         A disabled node is left out: it serves nothing, and it is
         brought up to date before it is enabled again.
@@ -6496,6 +6582,7 @@ class Site(OTPmeObject):
                                     site=self.name,
                                     return_type="name")
         online_nodes = multiprocessing.get_dict("online_nodes")
+        member_nodes = multiprocessing.get_dict("member_nodes")
         node_config_versions = multiprocessing.get_dict("node_config_versions")
         node_otpme_versions = multiprocessing.get_dict("node_otpme_versions")
         blockers = {}
@@ -6503,17 +6590,26 @@ class Site(OTPmeObject):
             # Ours are the versions we are asked about.
             if node_name == config.host_data['name']:
                 continue
+            if node_name not in online_nodes:
+                blockers[node_name] = ["offline"]
+                continue
+            # Connected is not synced: a node is a member once it has
+            # caught up with the master (clusterd). The quorum and
+            # cluster_status count members, two of three are enough
+            # for them, so each node is asked here.
+            if node_name not in member_nodes:
+                blockers[node_name] = ["not synced"]
+                continue
             node_versions = {}
             node_otpme_version = None
-            if node_name in online_nodes:
-                try:
-                    node_versions = node_config_versions[node_name]
-                except KeyError:
-                    pass
-                try:
-                    node_otpme_version = node_otpme_versions[node_name]
-                except KeyError:
-                    pass
+            try:
+                node_versions = node_config_versions[node_name]
+            except KeyError:
+                pass
+            try:
+                node_otpme_version = node_otpme_versions[node_name]
+            except KeyError:
+                pass
             behind = []
             if check_release:
                 node_release = None
@@ -6583,6 +6679,55 @@ class Site(OTPmeObject):
         done_uuids = set(done_uuids)
         return [x for x in all_uuids if x not in done_uuids]
 
+    def check_upgrade_blockers(self, callback: JobCallback=default_callback):
+        """ Refuse the upgrade while a node of the site cannot take it.
+
+        Every enabled node has to be online: one that is offline would
+        miss what the upgrade writes, and would come back with old code
+        to a site that is past it. And every node has to read the
+        versions the objects are raised to, and to run the release this
+        node runs when the site changes to it.
+
+        And the cluster has to be ready on this node, as mgmtd asks for
+        a request (check_cluster_status()): quorum, this node synced, no
+        master failover or service shutdown going on. Ready says that
+        enough nodes are there for the quorum, not all of them, so the
+        nodes are asked one by one as well.
+
+        True, or the error for the callback. """
+        from otpme.lib.daemon.clusterd import check_cluster_status
+        try:
+            check_cluster_status()
+        except Exception as e:
+            msg = _("Cannot upgrade site '{name}': {error}")
+            msg = msg.format(name=self.name, error=e)
+            return callback.error(msg)
+        code_versions = config.get_config_versions()
+        # What would be raised, and whether every node can read it.
+        site_versions = self.config_versions or {}
+        raised_versions = {}
+        for key in code_versions:
+            if code_versions[key] > site_versions.get(key, 1):
+                raised_versions[key] = code_versions[key]
+        # The release is checked only when it changes: then the site
+        # leaves maintenance on this node, and a node that runs another
+        # one would be in it from then on.
+        check_release = False
+        if maintenance.get_release(self.otpme_version or "") != maintenance.get_release():
+            check_release = True
+        blockers = self.get_config_upgrade_blockers(raised_versions,
+                                                check_release=check_release)
+        if not blockers:
+            return True
+        for node_name in sorted(blockers):
+            msg = _("Node is offline, not synced or runs other code: {node_name}: {behind}")
+            msg = msg.format(node_name=node_name,
+                            behind=", ".join(blockers[node_name]))
+            callback.send(msg)
+        msg = _("Cannot upgrade site '{name}': bring all nodes online and update them first.")
+        msg = msg.format(name=self.name)
+        return callback.error(msg)
+
     def upgrade_object_configs(
         self,
         all_objects: bool=False,
@@ -6615,29 +6760,11 @@ class Site(OTPmeObject):
 
         code_versions = config.get_config_versions()
 
-        # What would be raised, and whether every node can read it.
-        site_versions = self.config_versions or {}
-        raised_versions = {}
-        for key in code_versions:
-            if code_versions[key] > site_versions.get(key, 1):
-                raised_versions[key] = code_versions[key]
-        # The release is checked only when it changes: then the site
-        # leaves maintenance on this node, and a node that runs another
-        # one would be in it from then on.
-        check_release = False
-        if maintenance.get_release(self.otpme_version or "") != maintenance.get_release():
-            check_release = True
-        blockers = self.get_config_upgrade_blockers(raised_versions,
-                                                check_release=check_release)
-        if blockers:
-            for node_name in sorted(blockers):
-                msg = _("Node is offline or runs other code: {node_name}: {behind}")
-                msg = msg.format(node_name=node_name,
-                                behind=", ".join(blockers[node_name]))
-                callback.send(msg)
-            msg = _("Cannot upgrade object configs of site '{name}': update all nodes first.")
-            msg = msg.format(name=self.name)
-            return callback.error(msg)
+        # Asked by upgrade() before anything is written already. Again
+        # here, for a node that went offline meanwhile.
+        result = self.check_upgrade_blockers(callback=callback)
+        if result is not True:
+            return result
 
         # Nobody else writes while the objects are brought up. Left on
         # if this fails, until a run goes through. One switched on by
@@ -7492,7 +7619,9 @@ class Site(OTPmeObject):
 
         # Add "dump" ACLs for default scripts. One by one: realm_user
         # goes on the whole tree, and every user could dump every
-        # script then. The agent and the login fetch these as the user.
+        # script then. Only those that run on the client, as the user:
+        # the key and the agent script are fetched with it, and the
+        # login script comes with the login anyway.
         acl = f"role:{realm_user_role.uuid}:dump"
         for script_name in os.listdir(config.script_dir):
             if script_name not in DUMP_SCRIPTS:
@@ -7689,6 +7818,183 @@ class Site(OTPmeObject):
                                     run_policies=False,
                                     verify_acls=False,
                                     callback=callback)
+
+    def upgrade_script_dump_acls(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ Take the dump ACL of the realm users from the base scripts
+        that do not run on the client. A site from before DUMP_SCRIPTS
+        gave it on all of them: every user could read e.g. the push
+        script, and what access data somebody put into it.
+
+        Only this ACL of this role, and only on our base scripts: what
+        somebody gave to others, or on a script of their own, stays.
+
+        <procs> is not used, see run_site_upgrades(). """
+        acl = f"role:{self.user_role_uuid}:dump"
+        for script_name in config.get_base_objects("script"):
+            if script_name in DUMP_SCRIPTS:
+                continue
+            result = backend.search(object_type="script",
+                                    attribute="name",
+                                    value=script_name,
+                                    return_type="instance",
+                                    realm=self.realm,
+                                    site=self.name)
+            for script in result:
+                # One of the same name in another unit is not ours.
+                if not script.check_base_script():
+                    continue
+                if acl not in script.acls:
+                    continue
+                msg = _("Removing dump ACL of the realm users: {script}")
+                msg = msg.format(script=script.rel_path)
+                callback.send(msg)
+                del_result = script.del_acl(raw_acls=[acl],
+                                            force=True,
+                                            verify_acls=False,
+                                            verbose_level=1,
+                                            callback=callback)
+                if not del_result:
+                    return del_result
+        callback.write_modified_objects()
+        cache.flush()
+        return callback.ok()
+
+    def upgrade_disabled_role_members(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ Write the members (memberUid) of the groups that hold a
+        disabled role, or a role that has one in it. The tokens of the
+        roles in a disabled role were members all the same, see
+        OTPmeObject.get_tokens(). What is stored changes only when
+        somebody changes the group or one of its roles.
+
+        The roles of all sites: a group may hold one of another site.
+
+        <procs> is not used, see run_site_upgrades(). """
+        from otpme.lib.classes.role import get_roles
+        search_attrs = {
+                        'uuid'      : {'value':"*"},
+                        'enabled'   : {'value':False},
+                    }
+        disabled_roles = backend.search(object_type="role",
+                                        attributes=search_attrs,
+                                        return_type="uuid")
+        roles = set(disabled_roles)
+        for role_uuid in disabled_roles:
+            roles.update(get_roles(role_uuid=role_uuid,
+                                    parent=True,
+                                    recursive=True,
+                                    return_type="uuid"))
+        if not roles:
+            return callback.ok()
+        groups = backend.search(object_type="group",
+                                attribute="role",
+                                values=list(roles),
+                                realm=self.realm,
+                                site=self.name,
+                                return_type="instance")
+        for group in groups:
+            msg = _("Updating the members of group: {group}")
+            msg = msg.format(group=group.name)
+            callback.send(msg)
+            result = group.update_extensions("update_members",
+                                            callback=callback)
+            # The status of the hook and the children, or False.
+            if result is False or result[0] is False:
+                return callback.error()
+        callback.write_modified_objects()
+        cache.flush()
+        return callback.ok()
+
+    def upgrade_ldif_whitelist(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ Take user:view:attribute out of REALM_USERS: every user of the
+        realm could read all attributes of all others. What they may
+        still read are entries of their own in REALM_USERS, which
+        add_base_aclgroups() has added before.
+
+        <procs> is not used, see run_site_upgrades(). """
+        from otpme.lib.classes.aclgroup import REALM_USER_ACLGROUP
+        result = backend.search(object_type="aclgroup",
+                                attribute="name",
+                                value=REALM_USER_ACLGROUP,
+                                realm=self.realm,
+                                site=self.name,
+                                return_type="instance")
+        for aclgroup in result:
+            if not aclgroup.drop_base_entry("user:view:attribute",
+                                            callback=callback):
+                return callback.error()
+        callback.write_modified_objects()
+        cache.flush()
+        return callback.ok()
+
+    def upgrade_ldif_attribute_acls(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ Upgrade 16 put the public LDIF attributes into the whitelist
+        of the site. They are entries of REALM_USERS now, which
+        add_base_aclgroups() has added before, so nothing is missing in
+        between. The whitelist has to lose them: what is in it needs no
+        ACL. And the blacklist there was with it is gone.
+
+        Only where the whitelist has all of them. Where it has some, an
+        admin put them there. And only of the site: a token with a list
+        of its own keeps it.
+
+        Says which objects have ldap_verify_acls switched off: what they
+        get is the whitelist and nothing else now.
+
+        <procs> is not used, see run_site_upgrades(). """
+        from otpme.lib.classes.otpme_object import LDIF_PUBLIC_ATTRIBUTES
+        from otpme.lib.classes.otpme_object import LDIF_SECRET_ATTRIBUTES
+        parameter = "ldif_whitelist_attributes"
+        # Without a value the default applies, which does not have them.
+        whitelist = self.config_params.get(parameter)
+        if whitelist is not None \
+        and not [x for x in LDIF_PUBLIC_ATTRIBUTES if x not in whitelist]:
+            msg = _("Removing from {parameter}: {attributes}")
+            msg = msg.format(parameter=parameter,
+                            attributes=", ".join(LDIF_PUBLIC_ATTRIBUTES))
+            callback.send(msg)
+            # A secret is refused today, and shown to nobody anyway.
+            left = [x for x in whitelist if x not in LDIF_PUBLIC_ATTRIBUTES
+                    and x.lower() not in LDIF_SECRET_ATTRIBUTES]
+            result = self.set_config_param(parameter,
+                                        value=left,
+                                        force=True,
+                                        run_policies=False,
+                                        verify_acls=False,
+                                        callback=callback)
+            if result is False:
+                return callback.error()
+        parameter = "ldif_blacklist_attributes"
+        if parameter in self.config_params:
+            msg = _("Removing parameter: {parameter}")
+            msg = msg.format(parameter=parameter)
+            callback.send(msg)
+            result = self.set_config_param(parameter,
+                                        delete=True,
+                                        run_policies=False,
+                                        verify_acls=False,
+                                        callback=callback)
+            if result is False:
+                return callback.error()
+        for object_type in ["site", "unit", "user", "token"]:
+            result = backend.search(object_type=object_type,
+                                    attribute="config",
+                                    value="ldap_verify_acls",
+                                    realm=self.realm,
+                                    site=self.name,
+                                    return_type="instance")
+            for x in result:
+                if x.config_params.get("ldap_verify_acls") is not False:
+                    continue
+                msg = _("LDAP shows only ldif_whitelist_attributes, set what it needs: {object_id}")
+                msg = msg.format(object_id=x.oid)
+                callback.send(msg)
+        callback.write_modified_objects()
+        cache.flush()
+        return callback.ok()
 
     def upgrade_ldap_timestamps(self, procs: Union[int,None]=None,
         callback: JobCallback=default_callback):
@@ -8150,6 +8456,17 @@ class Site(OTPmeObject):
         <procs> is not used, see run_site_upgrades(). """
         from otpme.lib.classes.aclgroup import add_base_aclgroups
         return add_base_aclgroups(self, callback=callback)
+
+    def upgrade_base_aclgroup_entries(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ Make the base ACL groups hold what the code says, for the last
+        time. From here on an upgrade adds to them only, because an admin
+        may change them (aclgroup.add_base_aclgroups()). Nobody could
+        before, so what they hold on top comes from an older version.
+
+        <procs> is not used, see run_site_upgrades(). """
+        from otpme.lib.classes.aclgroup import add_base_aclgroups
+        return add_base_aclgroups(self, exact=True, callback=callback)
 
     def upgrade_realm_view_acls(self, procs: Union[int,None]=None,
         callback: JobCallback=default_callback):

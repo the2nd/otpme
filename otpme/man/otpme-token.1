@@ -100,20 +100,31 @@ in
 makes it a must.
 .TP
 .B otp_push
-A password that has an OTP sent to the user.
+A password, and an OTP that is sent to the user, e.g. by SMS or by mail.
 The token has a password of its own, the push password, made when the token is added.
-A login with it always fails, and is not counted as a failed login.
-Instead another OTP token of the same user makes an OTP (\fBpush_token\fR), and a script sends it to the user, e.g. by SMS.
-The user then logs in with that OTP, which the OTP token checks.
-The script is
-.B default_otp_push_script
-in
-.BR otpme (7),
-or the one of
-.B push_script
-below.
+The user logs in twice.
+The first login, with the push password, fails and has an OTP of six digits sent.
+It is not counted as a failed login.
+The second login is with the push password and the OTP behind it, as one word: \fBsecret\fR and \fB123456\fR are \fBsecret123456\fR.
 .br
-Not finished: where the push is sent to is still a value on the token, not the phone number of the user.
+Both are normal logins.
+So this also works with a program that asks for a password only once, e.g. a VPN client, a graphical login or an application that uses LDAP.
+It does not work with MSCHAP and 802.1X.
+.br
+The OTP is good for five minutes, for one login, and for the access group the user logged in to.
+A wrong OTP is counted as a failed login, and after three wrong ones with the right password the OTP is gone.
+Within a minute no other OTP is sent, and within an hour not more than \fBotp_push_max_per_hour\fR, see
+.BR otpme (7).
+After that the push password is counted as a failed login, too.
+.br
+How the OTP gets to the user is under \fBOTP Push Token\fR below.
+.br
+The SSO portal asks for the OTP on a page of its own, after the push password.
+There the OTP is typed alone.
+.br
+On another site the home site of the user makes, sends and checks the OTP, also if it trusts that site.
+So it has to be reachable.
+Failed logins count on the site of the login.
 .TP
 .B script_otp
 A one\-time password that a script of yours checks, not OTPme.
@@ -1109,34 +1120,88 @@ Both are stored and nothing reads them.
 This token answers a challenge, so there is no OTP with a lifetime and no clock to be off.
 They are only here because the type shares its commands with the OTP tokens.
 .SS OTP Push Token
-.TP
-.B push_token \fItoken\fR \fIotp_token\fR
-Which OTP token of the same user the pushed OTP is made from.
-By name, not as a path, and it has to be an OTP token.
-.TP
-.B phone_number \fItoken\fR \fR[\fInumber\fR]
-Where the OTP is sent.
-.br
-This is a value on the token, not the phone number of the user \(em see
-.B otp_push
-under
-.B TOKEN TYPES
-above.
-.TP
-.B push_script \fItoken\fR \fIscript\fR
-The script that delivers it.
-Without one the default of the realm is used, \fBdefault_otp_push_script\fR in
+A script sends the OTP.
+A new token gets the one of \fBdefault_otp_push_script\fR, see
 .BR otpme (7).
+The \fBpush_script.sh\fR that OTPme ships sends it by mail.
+For SMS you have to write your own.
+.PP
+It runs on a node, as \fBPUSH_SCRIPT_USER\fR of
+.BR otpme.conf (5).
+It is called with three arguments:
+.RS
+.IP 1. 4
+the user name,
+.IP 2. 4
+the phone number, if the OTP is sent by SMS, else empty,
+.IP 3. 4
+the mail address, if it is sent by mail, else empty.
+.RE
+.PP
+\fBPUSH_TYPE\fR in its environment is \fBsms\fR or \fBmail\fR.
+The OTP is in \fBOTP\fR.
+It is not an argument, as every user of the node can see those.
+.PP
+The script of \fBdefault_otp_push_script\fR also gets the access data of the gateway, in \fBAPI_URL\fR, \fBAPI_USERNAME\fR, \fBAPI_KEY\fR and \fBAPI_PASSWORD\fR.
+They are the parameters \fBpush_token_api_url\fR and so on, see
+.BR otpme (7).
+For the mail it gets the SMTP relay (\fBsmtp_relay_server\fR and so on) in \fBSMTP_SERVER\fR, \fBSMTP_PORT\fR, \fBSMTP_STARTTLS\fR, \fBSMTP_AUTH\fR, \fBSMTP_USERNAME\fR and \fBSMTP_PASSWORD\fR, and \fBpush_token_mail_from\fR in \fBMAIL_FROM\fR.
+The user name and the password are there only with \fBsmtp_relay_auth\fR.
+.br
+One that is not set is not there.
+Another script set with \fBpush_script\fR gets none of them.
+.PP
+The login waits for the script for up to 20 seconds.
+A script that ends with an error makes the OTP useless.
+.TP
+.B push_script \fItoken\fR \fIscript\fR \fB\-\-\fR \fR[\fIscript_options\fR]
+Set the script that sends the OTP, e.g. \fBscripts/send_otp.sh\fR.
+Needs the ACL \fBassign\fR on the script.
+.br
+Without options it is called as above, which is the same as \fB%USERNAME %PHONE_NUMBER %MAIL [OTP]\fR: \fB%\fINAME\fR is an argument, \fB[\fINAME\fB]\fR an environment variable.
+.TP
+.B push_target \fItoken\fR \fBmail\fR|\fBsms\fR \fR[\fItarget\fR] [\fIaddress\fR]
+Set how the OTP is sent, and where to.
+\fBpush_token_types\fR says which of the two are allowed, see
+.BR otpme (7).
+The targets are:
+.RS
+.TP
+.B mail
+The mail address of the user, from the attribute \fBmail\fR.
+Only for \fBmail\fR, and the default there.
+.TP
+.B recovery_mail
+The recovery mail address of the user.
+Only for \fBmail\fR.
+.TP
+.B mobile
+The phone number of the user, from the attribute \fBmobile\fR.
+Only for \fBsms\fR, and the default there.
+.TP
+.B custom
+The \fIaddress\fR, which is kept in the token.
+A phone number has to be like \fB+491701234567\fR.
+.br
+An admin may always set one, others only with \fBpush_token_custom_address\fR, and a phone number only if it starts with one of \fBpush_token_phone_prefixes\fR.
+.RE
+.IP
+With \fBpush_token_mail_attribute\fR or \fBpush_token_phone_attribute\fR the OTP always goes to the address in that attribute of the user, and there is no target to choose.
+.br
+If there is no address, no OTP is sent.
+OTPme does not use another one.
+A token with nothing set sends to \fBmail\fR.
+.br
+Needs the ACL \fBedit:push_target\fR.
+\fBshow_config\fR shows the target with \fBview:push_target\fR and the address with \fBview:push_address\fR.
 .TP
 \fBpassword\fR [\fB\-\-generate\fR] [\fB\-\-weak\-password\fR] \fItoken\fR \fR[\fIpassword\fR]
 Set the password of the token.
 See the password token above for \fB\-\-weak\-password\fR.
 .TP
-.B enable_mschap \fItoken\fR / \fBdisable_mschap \fItoken\fR
-Allow this token for MSCHAP, or stop allowing it.
-.TP
-.B remove_nt_hash \fItoken\fR
-Remove the NT hash used for MSCHAP.
+.B test \fItoken\fR
+Asks for the push password and sends an OTP, to test the script.
+No login takes that OTP.
 .SS FIDO2
 .TP
 .B uv \fItoken\fR \fIuv\fR
@@ -1357,7 +1422,7 @@ A token has the hooks every object type has, and these; a command of another nam
 .PP
 .na
 .nh
-add_dynamic_group, add_sign, change_2f_token\ (2f_token), change_auth_script\ (auth_script), change_counter_check_range\ (counter_check_range), change_encrypt_public_key\ (encrypt_public_key), change_key_type\ (key_type), change_mode\ (mode), change_offline_expiry\ (offline_expiry), change_offline_unused_expiry\ (offline_unused_expiry), change_password\ (password), change_phone_number\ (phone_number), change_pin\ (pin), change_push_script\ (push_script), change_push_token\ (push_token), change_sign_public_key\ (sign_public_key), change_ssh_public_key\ (ssh_public_key), change_timedrift_tolerance\ (timedrift_tolerance), change_validity_time\ (validity_time), del_sign, deploy, disable_2f_token\ (disable_2f), disable_auth_script, disable_mschap, disable_offline, disable_pin, disable_session_keep, disable_sso_deploy, dump_token_data, enable_2f_token\ (enable_2f), enable_auth_script, enable_mschap, enable_offline, enable_pin, enable_session_keep, enable_sso_deploy, encrypt_public_key, gen_mschap, gen_qrcode, get_otp, key_type, move, remove_dynamic_group, resync, set_config_parameter\ (config), set_temp_password\ (temp_password), set_token_data, show_pin, show_secret, sign_public_key, ssh_public_key.
+add_dynamic_group, add_sign, change_2f_token\ (2f_token), change_auth_script\ (auth_script), change_counter_check_range\ (counter_check_range), change_encrypt_public_key\ (encrypt_public_key), change_key_type\ (key_type), change_mode\ (mode), change_offline_expiry\ (offline_expiry), change_offline_unused_expiry\ (offline_unused_expiry), change_password\ (password), change_pin\ (pin), change_push_script\ (push_script), change_push_target\ (push_target), change_sign_public_key\ (sign_public_key), change_ssh_public_key\ (ssh_public_key), change_timedrift_tolerance\ (timedrift_tolerance), change_validity_time\ (validity_time), del_sign, deploy, disable_2f_token\ (disable_2f), disable_auth_script, disable_mschap, disable_offline, disable_pin, disable_session_keep, disable_sso_deploy, dump_token_data, enable_2f_token\ (enable_2f), enable_auth_script, enable_mschap, enable_offline, enable_pin, enable_session_keep, enable_sso_deploy, encrypt_public_key, gen_mschap, gen_qrcode, get_otp, key_type, move, remove_dynamic_group, resync, set_config_parameter\ (config), set_temp_password\ (temp_password), set_token_data, show_pin, show_secret, sign_public_key, ssh_public_key.
 .hy
 .ad
 .RE

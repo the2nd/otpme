@@ -54,8 +54,13 @@ A name is taken either way: \fB@usermanager\fR is \fBUSERMANAGER\fR.
 .B REALM_USERS
 What every user of the realm may see.
 The role \fBREALM_USER\fR has it on the site and on the whole tree below it.
-It holds \fBview_public\fR on the site, units, users, groups, roles, hosts and nodes, and \fBview:attribute\fR on the site, units, users and groups.
+It holds \fBview_public\fR on the site, units, users, groups, roles, hosts and nodes, and \fBview:attribute\fR on the site, units and groups.
 That is what an LDAP client and \fBotpme\-shell\fR need.
+For users it holds \fBview:attribute:\f(BIattribute\fR for each public attribute: the name, how to reach them at work, the unix account, and what a service like a mail server reads.
+Private ones are not in it, for example \fBmobile\fR, \fBjpegPhoto\fR and \fBotpmeRecoveryMail\fR.
+For roles it holds \fBview:attribute:createTimestamp\fR and \fBview:attribute:modifyTimestamp\fR: when the role was created and last changed.
+To show one to all users, add the entry \fBuser:view:attribute:\f(BIattribute\fR.
+To hide one, remove its entry.
 Access groups, clients, policies and the other object types are not in it: a user does not see them.
 .TP
 .B USERMANAGER
@@ -70,7 +75,9 @@ For that the group has to be given on the access groups too, not only on the uni
 No temporary passwords.
 .TP
 .B USERADMIN
-Everything of \fBUSERMANAGER\fR, and more: edit, enable, disable, rename and move users and tokens, delete tokens, their keys, photos and policies, and temporary passwords.
+Everything of \fBUSERMANAGER\fR, and more: edit, enable, disable, rename and move users and tokens, delete tokens, their keys, photos and policies (but no auto-disable policy, see
+.BR otpme\-policy (1)),
+and temporary passwords.
 .TP
 .B GROUPMANAGER
 Add and delete groups in a unit, and add and remove their members.
@@ -83,9 +90,20 @@ Reading an entry needs the key of the user as well, which no ACL gives.
 No moving, policies or ACLs.
 .PP
 \fBget_acls\fR shows the exact entries.
-OTPme sets them, and an update of OTPme may add new ones.
-You cannot change their entries or members, rename, move, disable or delete them, or give them an auto\-disable time.
-Add them as members to a group of your own, to get their entries and add your own.
+.PP
+Only an admin may change the entries and members of a base group.
+No ACL allows it to anybody else: what is in \fBREALM_USERS\fR, every user of the realm may do.
+The same goes for a group that is a member of a base group, also through other groups.
+.PP
+\fBotpme\-site upgrade\fR adds the entries and members a new version brings.
+What an admin added stays.
+What an admin removed is remembered and not added again, see \fBREMOVED_ENTRIES\fR and \fBREMOVED_ACLGROUPS\fR in \fBshow\fR \fIaclgroup\fR.
+A new entry that covers a removed one, or is covered by it, is not added either; the upgrade says so.
+Add it with \fBadd_entry\fR if you want it.
+An update can also take an entry out of a base group.
+\fBreset\fR brings back the default.
+.PP
+A base group cannot be renamed, moved, disabled or deleted, and gets no auto\-disable time.
 .hy
 .ad
 .SH COMMANDS
@@ -146,7 +164,7 @@ Which column to sort by, and the other way round.
 .RE
 .IP
 A column you may not see says \fB\-\fR.
-With an ACL group named, this prints the ACL group itself, one value per line: \fBENTRIES\fR and \fBACLGROUPS\fR; one you may not see is empty.
+With an ACL group named, this prints the ACL group itself, one value per line: \fBENTRIES\fR, \fBREMOVED_ENTRIES\fR, \fBACLGROUPS\fR and \fBREMOVED_ACLGROUPS\fR; one you may not see is empty.
 That needs \fBview_public:object\fR.
 .TP
 \fBshow_oid\fR [\fB\-\-full\fR] \fIaclgroup\fR
@@ -206,8 +224,9 @@ The units are \fBs\fR, \fBm\fR, \fBh\fR, \fBD\fR, \fBW\fR, \fBM\fR and \fBY\fR, 
 A relative time counts from when it is set, and again from when the ACL group is enabled.
 \fB0\fR removes it.
 A base group cannot get one.
+The master node looks every 5 minutes whether the time is over, so the ACLs of the group can stay valid for up to 5 minutes after it.
 .br
-Needs \fBedit:auto_disable\fR.
+Needs \fBedit:auto_disable\fR, and an admin for a group a base group inherits from.
 .hy
 .ad
 .SS Entries
@@ -222,17 +241,24 @@ Add entries to the ACL group.
 The object type is one of the tree, e.g. \fBunit\fR, \fBuser\fR or \fBtoken\fR, and the ACL must be one that type has; tab completion offers them.
 An ACL with a value can be narrowed by one more value: \fBuser:edit:attribute:mail\fR grants less than \fBuser:edit:attribute\fR.
 If one of the entries is in the group already, none is added.
-A base group cannot be changed.
 .br
-Needs \fBadd:entry\fR.
+\fBREALM_USERS\fR is given on some object types only.
+An entry for another type has no effect until you give the group there; the command says so.
+.br
+Needs \fBadd:entry\fR; for a base group, see \fBBase Groups\fR.
 .TP
 .B remove_entry \fIaclgroup\fR \fIobject_type\fB:\fIacl\fR[\fB,\fIobject_type\fB:\fIacl\fR]
 Remove entries from the ACL group.
 They are not checked against the type, so an entry the type no longer has can still be removed.
 If one of them is not in the group, none is removed.
-A base group cannot be changed.
 .br
-Needs \fBremove:entry\fR.
+Needs \fBremove:entry\fR; for a base group, see \fBBase Groups\fR.
+.TP
+.B reset \fIaclgroup\fR
+Give a base group its default entries and members again.
+What was added is lost, and what was removed is back.
+.br
+Only an admin may run it.
 .TP
 \fBget_acls\fR [\fB\-r\fR] \fIaclgroup\fR
 Show the entries of the ACL group, one per line.
@@ -253,16 +279,14 @@ Adding and removing ask first; the global option \fB\-f\fR skips the question.
 Add \fImember\fR to the ACL group: the ACL group then grants the entries of \fImember\fR as well, wherever it is given.
 \fImember\fR is an ACL group of the same site.
 One that is in already is refused, and so is one that has the ACL group among its own members, or among theirs: the group would get its own entries back.
-A base group gets no members added.
 .br
-Needs \fBadd:aclgroup\fR on the ACL group.
+Needs \fBadd:aclgroup\fR on the ACL group; for a base group, see \fBBase Groups\fR.
 .TP
 .B remove_aclgroup \fIaclgroup\fR \fImember\fR
 Take \fImember\fR out of the ACL group: it no longer grants its entries.
 A UUID is taken as well, for a member that is gone; \fBremove_orphans\fR takes them all out.
-A base group cannot be changed.
 .br
-Needs \fBremove:aclgroup\fR.
+Needs \fBremove:aclgroup\fR; for a base group, see \fBBase Groups\fR.
 .TP
 \fBlist_aclgroups\fR [\fB\-r\fR] \fIaclgroup\fR
 List the members of the ACL group, one per line; one that is gone shows its UUID.
@@ -309,7 +333,7 @@ Unless the \fBchangelog\fR config parameter says otherwise.
 It is read along the cascade (ACL group, unit, site), and nothing is written where it is off.
 Without any value anywhere it is on.
 .PP
-OTPme keeps the entries of a base group in line with the code without an entry.
+What an upgrade changes in a base group makes no entry.
 .PP
 An \fIentry_id\fR is the number the listing shows in front of an entry, counted from 0.
 .PP

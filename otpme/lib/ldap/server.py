@@ -62,6 +62,12 @@ from otpme.lib.classes.otpme_object import get_ldif
 from otpme.lib.classes.data_objects.photo import read_photo
 from otpme.lib.classes.otpme_object import get_ldif_whitelist_id
 from otpme.lib.classes.otpme_object import get_ldif_whitelist_attributes
+from otpme.lib.classes.otpme_object import LDIF_NEEDED_ATTRIBUTES
+from otpme.lib.classes.otpme_object import get_ldap_verify_acls
+from otpme.lib.classes.otpme_object import is_ldif_whitelist_only
+from otpme.lib.classes.otpme_object import is_hidden_ldif_attribute
+from otpme.lib.classes.otpme_object import get_visible_ldif_attributes
+from otpme.lib.classes.otpme_object import get_on_request_attributes
 from otpme.lib.backends.file.file import get_oid_from_path
 from otpme.lib.backends.file.file import get_config_paths
 from otpme.lib.backends.file.file import OBJECTS_DIR
@@ -75,7 +81,10 @@ from otpme.lib.exceptions import *
 # good. Shared by UUID also means one read per token and interval for
 # the whole process, however many connections bound with it.
 auth_token_cache = {}
-AUTH_TOKEN_READ_TIMEOUT = 30
+AUTH_TOKEN_READ_TIMEOUT = 5
+# Whether a token may still come in through a client, by (token UUID,
+# client name), with the time we read it. See get_access_entry().
+auth_access_cache = {}
 
 ldap_cache = {}
 ldap_query_cache = {}
@@ -84,6 +93,8 @@ uuid_to_oid = {}
 user_ldif_cache = {}
 global_ldif_cache = {}
 ldif_settings_cache = {}
+# The settings_id a token had last. Not cleared with the settings.
+ldif_settings_ids = {}
 
 # The state of the shared outdated objects dict we acted on. See
 # sync_outdated_objects().
@@ -165,11 +176,6 @@ SUBSCHEMA_DN = "cn=Subschema"
 # encode again rather than let one entry grow without an end.
 MAX_ENTRY_PAYLOADS = 8
 
-# What "ldap_on_request_attributes" holds back when it is not set:
-# nothing. A search that asks for all attributes gets all of them unless
-# an administrator names some.
-ON_REQUEST_ATTRIBUTES = []
-
 # Attributes that say something about the server rather than about the
 # object they hang on. No object stores them, get_object() adds them to
 # an entry when a search names them, and "+" is the request for all of
@@ -206,9 +212,10 @@ def register_config_parameters():
     # token (see LDIFTreeEntry.ldap_verify_acls()). Resolved through the
     # tokens inheritance chain (token -> user -> unit -> site), so it can
     # be turned off for a single service token without opening up the
-    # whole site. admin_only: switching it off gives the token every
-    # attribute of every object it can find, which is nothing an ACL on
-    # the token itself should be able to decide.
+    # whole site. admin_only: switching it off lets the token find every
+    # object, which is nothing an ACL on the token itself should be able
+    # to decide. The attributes it gets then are those of the whitelist
+    # (see otpme_object.is_ldif_whitelist_only()).
     config.register_config_parameter(name="ldap_verify_acls",
                                     ctype=bool,
                                     default_value=True,
@@ -243,6 +250,7 @@ def register_config_parameters():
     config.register_config_parameter(name="ldap_on_request_attributes",
                                     ctype=list,
                                     warn_if_exists=True,
+                                    allow_empty=True,
                                     setter=on_request_attributes_setter,
                                     object_types=[
                                                 'site',
@@ -283,20 +291,128 @@ def create_listen_socket(address, port, reuse_port=True):
     listen_socket.setblocking(False)
     return listen_socket
 
-def update_auth_token_cache(token_uuid, auth_token):
-    """ Remember a token, with the time and the OID of its object. """
+def is_active(otpme_object):
+    """ Whether a token or a user may be used. Not by its "enabled": that
+    disables and writes the object when its auto disable time is over, and
+    a search must not write. """
+    if otpme_object.template_object:
+        return False
+    if not otpme_object._enabled:
+        return False
+    if not otpme_object.auto_disable:
+        return True
+    if otpme_object.auto_disable_start_time == 0:
+        return True
+    if otpme_object.is_special_object():
+        return True
+    return time.time() < otpme_object.get_auto_disable_time()
+
+def is_user_active(user, unit):
+    """ Whether the user, who is in the unit, may be logged in. As authd
+    decides it, see AuthHandler: who it lets in has to be let read. """
+    if user.allow_disabled_login:
+        return True
+    if not is_active(user):
+        return False
+    if unit is not None and is_active(unit):
+        return True
+    return user.is_admin()
+
+def get_auth_token_entry(token_uuid):
+    """ Get a token as we hold it: the token, whether it, its user and the
+    unit of the user are active, and the OIDs of the user and the unit.
+
+    Reading it is a backend query, and a search asks for it more than
+    once, so we keep it for AUTH_TOKEN_READ_TIMEOUT seconds. Only from
+    when it was read: using it must not make it any younger. That long a
+    token that was disabled still reads. Nobody tells us about a changed
+    token, it is no LDAP object. Its user is one and the unit as well,
+    see drop_cached_objects(). """
     global auth_token_cache
-    read_oid = None
+    now = time.time()
+    cache_entry = auth_token_cache.get(token_uuid)
+    if cache_entry is not None:
+        if now - cache_entry['time'] < AUTH_TOKEN_READ_TIMEOUT:
+            return cache_entry
+    auth_token = backend.get_object(uuid=token_uuid)
+    active = False
+    allow_disabled_login = False
+    read_oids = set()
     if auth_token is not None:
-        try:
-            read_oid = auth_token.oid.read_oid
-        except Exception:
-            read_oid = None
-    auth_token_cache[token_uuid] = {
-                                    'token'     : auth_token,
-                                    'time'      : time.time(),
-                                    'read_oid'  : read_oid,
-                                    }
+        user = backend.get_object(object_type="user",
+                                uuid=auth_token.owner_uuid)
+        if user is not None:
+            read_oids.add(user.oid.read_oid)
+            unit = backend.get_object(object_type="unit",
+                                    uuid=user.unit_uuid)
+            if unit is not None:
+                read_oids.add(unit.oid.read_oid)
+            active = is_active(auth_token) and is_user_active(user, unit)
+            allow_disabled_login = bool(user.allow_disabled_login)
+    cache_entry = {
+                'token'     : auth_token,
+                'active'    : active,
+                'time'      : now,
+                'read_oids' : read_oids,
+                'allow_disabled_login' : allow_disabled_login,
+                }
+    auth_token_cache[token_uuid] = cache_entry
+    return cache_entry
+
+def get_access_entry(token_uuid, client_name):
+    """ Whether the token may still come in through the client: as authd
+    decides it at the bind, see AuthHandler.check_client(),
+    check_accessgroup() and verify_token(). The client and its access
+    group must exist and be enabled, unless the user may log in when
+    disabled, and the token must be assigned to the group.
+
+    A connection can stay open for days, and the bind was the only time
+    this was asked. A client or an access group that was disabled or
+    deleted, or a token taken out of the group, read on for as long as
+    the connection lived.
+
+    Kept for AUTH_TOKEN_READ_TIMEOUT seconds from when it was read, like
+    the token. Clients and access groups are no LDAP objects, so nobody
+    tells us about a change. """
+    global auth_access_cache
+    now = time.time()
+    cache_key = (token_uuid, client_name)
+    cache_entry = auth_access_cache.get(cache_key)
+    if cache_entry is not None:
+        if now - cache_entry['time'] < AUTH_TOKEN_READ_TIMEOUT:
+            return cache_entry
+    token_entry = get_auth_token_entry(token_uuid)
+    allow_disabled_login = token_entry['allow_disabled_login']
+    allowed = False
+    client = backend.get_object(object_type="client",
+                                realm=config.realm,
+                                site=config.site,
+                                name=client_name)
+    access_group = None
+    if client is not None and client.access_group:
+        if allow_disabled_login or is_active(client):
+            access_group = backend.get_object(object_type="accessgroup",
+                                            realm=config.realm,
+                                            site=config.site,
+                                            name=client.access_group)
+    if access_group is not None:
+        if allow_disabled_login or is_active(access_group):
+            # As authd: access to the SSO access group is not inherited,
+            # see AuthHandler.verify_token().
+            check_parent_groups = True
+            master_group = access_group.get_master_group()
+            if master_group:
+                if master_group.name == config.sso_access_group:
+                    check_parent_groups = False
+            if access_group.is_assigned_token(token_uuid,
+                                    check_parent_groups=check_parent_groups):
+                allowed = True
+    cache_entry = {
+                'allowed'   : allowed,
+                'time'      : now,
+                }
+    auth_access_cache[cache_key] = cache_entry
+    return cache_entry
 
 def clear_caches():
     global ldap_cache
@@ -305,6 +421,7 @@ def clear_caches():
     global user_ldif_cache
     global ldap_query_cache
     global auth_token_cache
+    global auth_access_cache
     global global_ldif_cache
     global ldif_settings_cache
     ldap_cache.clear()
@@ -313,6 +430,7 @@ def clear_caches():
     user_ldif_cache.clear()
     ldap_query_cache.clear()
     auth_token_cache.clear()
+    auth_access_cache.clear()
     global_ldif_cache.clear()
     ldif_settings_cache.clear()
     ldap_search_cache.invalidate()
@@ -344,13 +462,23 @@ def drop_cached_objects(read_oids):
         if lookup_cache[x_dn]['read_oid'] not in read_oids:
             continue
         lookup_cache.pop(x_dn, None)
-    # A token we hold may have been disabled or had its ACLs changed, and
-    # we must not go on verifying against the one we read before. Without
-    # this it would stay in effect for AUTH_TOKEN_READ_TIMEOUT.
-    for x_uuid in list(auth_token_cache):
-        if auth_token_cache[x_uuid]['read_oid'] not in read_oids:
+    # The user of a token we hold may have been disabled, or the unit of
+    # the user. Without this it would read on for AUTH_TOKEN_READ_TIMEOUT.
+    for x_uuid, x_entry in list(auth_token_cache.items()):
+        if x_entry['read_oids'].isdisjoint(read_oids):
             continue
         auth_token_cache.pop(x_uuid, None)
+
+def drop_cached_token(token_uuid):
+    """ Remove what we hold for a token whose settings changed. It would
+    not be found anymore (see get_cache_token_id()) and stay for nothing. """
+    if token_uuid is None:
+        token_uuid = "no-token"
+    prefix = f"{token_uuid}|"
+    for x_cache in (ldap_cache, user_ldif_cache, ldap_query_cache):
+        for x_token_id in list(x_cache):
+            if x_token_id.startswith(prefix):
+                x_cache.pop(x_token_id, None)
 
 def sync_outdated_objects():
     """ Drop the objects that changed in the meantime from our caches.
@@ -400,7 +528,12 @@ def sync_outdated_objects():
             if x_time <= outdated_time:
                 continue
             read_oids.add(x_oid)
-        if read_oids:
+        # The entries are filtered by what the ACL groups grant, and the
+        # objects they are on do not change with them. Without this a
+        # removed view:attribute went on being handed out.
+        if [x for x in read_oids if x.startswith("aclgroup|")]:
+            clear_caches()
+        elif read_oids:
             drop_cached_objects(read_oids)
             # These are keyed by the search, not by object, so we cannot
             # tell which of them the changed objects belong to.
@@ -429,44 +562,38 @@ def get_ldif_settings(auth_token_uuid):
     auth_token = None
     if auth_token_uuid:
         auth_token = backend.get_object(uuid=auth_token_uuid)
-    whitelist_attributes = get_ldif_whitelist_attributes(auth_token=auth_token)
+    # A set: it is asked for every attribute of every object. In lower
+    # case, LDAP attribute names are case insensitive.
+    whitelist_attributes = [x.lower() for x in
+                    get_ldif_whitelist_attributes(auth_token=auth_token)]
+    whitelist_attributes = frozenset(whitelist_attributes).union(LDIF_NEEDED_ATTRIBUTES)
+    # Everything the entries we build depend on, besides the token
+    # itself: the whitelist, the roles of the token and what it gets
+    # only on request. Part of every cache key, see get_cache_token_id().
+    settings_id = get_ldif_whitelist_id(whitelist=whitelist_attributes)
+    # The entries are filtered by what the roles of the token may see, and
+    # the objects do not change with the roles. As part of the key and not
+    # by clearing the caches when a role changes: every new user changes
+    # REALM_USER, and the roles of the other tokens stay the same.
+    if auth_token:
+        token_roles = auth_token.get_roles(return_type="uuid", recursive=True)
+        settings_id = f"{settings_id}!{','.join(sorted(token_roles))}"
+    # What is held back is not in the entries either. Not part of it, the
+    # entries from before a change were handed out for good.
+    on_request_attributes = get_on_request_attributes(auth_token=auth_token)
+    if on_request_attributes:
+        settings_id = f"{settings_id}?{','.join(sorted(on_request_attributes))}"
+    if ldif_settings_ids.get(auth_token_uuid, settings_id) != settings_id:
+        drop_cached_token(auth_token_uuid)
+    ldif_settings_ids[auth_token_uuid] = settings_id
     cache_entry = {
         'time'                  : now,
         'whitelist_attributes'  : whitelist_attributes,
-        'whitelist_id'          : get_ldif_whitelist_id(whitelist=whitelist_attributes),
-        'on_request_attributes' : get_on_request_attributes(auth_token=auth_token),
+        'settings_id'           : settings_id,
+        'on_request_attributes' : on_request_attributes,
         }
     ldif_settings_cache[auth_token_uuid] = cache_entry
     return cache_entry
-
-def get_on_request_attributes(auth_token=None):
-    """ Get the attributes that are only handed out when asked for.
-
-    Comes from the "ldap_on_request_attributes" config parameter of the
-    requesting token (token -> user -> unit -> site), so a client that
-    really wants the photos with every search can be exempted. Without a
-    token we ask our own site. Returned lowercase: LDAP attribute names
-    are case insensitive.
-    """
-    attributes = None
-    if auth_token:
-        try:
-            attributes = auth_token.get_config_parameter("ldap_on_request_attributes")
-        except Exception:
-            attributes = None
-    if attributes is None:
-        my_site = None
-        if config.site_uuid:
-            my_site = backend.get_object(object_type="site",
-                                        uuid=config.site_uuid)
-        if my_site:
-            try:
-                attributes = my_site.get_config_parameter("ldap_on_request_attributes")
-            except Exception:
-                attributes = None
-    if attributes is None:
-        attributes = ON_REQUEST_ATTRIBUTES
-    return {x.lower() for x in attributes}
 
 def get_ldif_attributes(attributes):
     """ Get the attributes an LDAP search asked for.
@@ -706,15 +833,16 @@ def update_shared_lookup_cache(object_dn, cache_entry):
         log_msg = log_msg.format(error=e)
         config.logger.warning(log_msg)
 
-def get_cache_token_id(auth_token, whitelist_id, attributes_id, verify_acls):
+def get_cache_token_id(auth_token, settings_id, attributes_id, verify_acls):
     """ Get the token part of our cache keys.
 
-    The LDIF we cache is filtered by the tokens ACLs, by the LDIF
-    whitelist in effect for it and by the attributes the search asked
-    for, so all of it belongs into the key: after a change of
-    "ldif_whitelist_attributes" the entries built with the old list must
-    not be found anymore, and a search for a few attributes must not be
-    answered from an entry built for another set.
+    The LDIF we cache is filtered by the tokens ACLs, by its LDIF
+    settings (<settings_id>: the whitelist in effect for it, its roles
+    and what it gets only on request, see get_ldif_settings()) and by
+    the attributes the search asked for, so all of it belongs into the
+    key: after a change of "ldif_whitelist_attributes" the entries built
+    with the old list must not be found anymore, and a search for a few
+    attributes must not be answered from an entry built for another set.
 
     verify_acls is part of it as well. We cache what a search would
     build, and that is not the same thing with the ACL check on as it is
@@ -731,7 +859,7 @@ def get_cache_token_id(auth_token, whitelist_id, attributes_id, verify_acls):
         token_uuid = "no-token"
     else:
         token_uuid = auth_token.uuid
-    return f"{token_uuid}|{whitelist_id}|{attributes_id}|{verify_acls}"
+    return f"{token_uuid}|{settings_id}|{attributes_id}|{verify_acls}"
 
 def copy_ldif_data(object_data):
     """ Get a private copy of cached object data.
@@ -791,7 +919,7 @@ def get_object_acls(object_id):
         return acls[x_uuid]
     return []
 
-def get_ldap_cache(auth_token, whitelist_id, attributes_id, verify_acls,
+def get_ldap_cache(auth_token, settings_id, attributes_id, verify_acls,
     client, object_id):
     """ Get cached entry.
 
@@ -805,7 +933,7 @@ def get_ldap_cache(auth_token, whitelist_id, attributes_id, verify_acls,
     global ldap_cache
     if not ldap_cache_enabled:
         return
-    token_id = get_cache_token_id(auth_token, whitelist_id, attributes_id,
+    token_id = get_cache_token_id(auth_token, settings_id, attributes_id,
                                 verify_acls)
     read_oid = object_id.read_oid
     try:
@@ -817,13 +945,13 @@ def get_ldap_cache(auth_token, whitelist_id, attributes_id, verify_acls,
     #count_cache("entry", True)
     return cache_entry
 
-def update_ldap_cache(auth_token, whitelist_id, attributes_id, verify_acls,
+def update_ldap_cache(auth_token, settings_id, attributes_id, verify_acls,
     client, object_id, ldap_entry, checksum):
     """ Add cache entry. """
     global ldap_cache
     if not ldap_cache_enabled:
         return
-    token_id = get_cache_token_id(auth_token, whitelist_id, attributes_id,
+    token_id = get_cache_token_id(auth_token, settings_id, attributes_id,
                                 verify_acls)
     read_oid = object_id.read_oid
     if token_id not in ldap_cache:
@@ -836,7 +964,7 @@ def update_ldap_cache(auth_token, whitelist_id, attributes_id, verify_acls,
     ldap_cache[token_id][client][read_oid]['ENTRY'] = ldap_entry
     ldap_cache[token_id][client][read_oid]['CHECKSUM'] = checksum
 
-def get_ldap_search_cache(auth_token, whitelist_id, attributes_id, verify_acls,
+def get_ldap_search_cache(auth_token, settings_id, attributes_id, verify_acls,
     client, cache_key):
     """ Get cached entry.
 
@@ -851,7 +979,7 @@ def get_ldap_search_cache(auth_token, whitelist_id, attributes_id, verify_acls,
     global ldap_query_cache
     if not ldap_cache_enabled:
         return
-    token_id = get_cache_token_id(auth_token, whitelist_id, attributes_id,
+    token_id = get_cache_token_id(auth_token, settings_id, attributes_id,
                                 verify_acls)
     try:
         cache_entry = ldap_query_cache[token_id][client][cache_key]['entries']
@@ -862,13 +990,13 @@ def get_ldap_search_cache(auth_token, whitelist_id, attributes_id, verify_acls,
     #count_cache("query", True)
     return cache_entry
 
-def update_ldap_search_cache(auth_token, whitelist_id, attributes_id,
+def update_ldap_search_cache(auth_token, settings_id, attributes_id,
     verify_acls, client, cache_key, entries):
     """ Add cache entry. """
     global ldap_query_cache
     if not ldap_cache_enabled:
         return
-    token_id = get_cache_token_id(auth_token, whitelist_id, attributes_id,
+    token_id = get_cache_token_id(auth_token, settings_id, attributes_id,
                                 verify_acls)
     if not token_id in ldap_query_cache:
         ldap_query_cache[token_id] = {}
@@ -878,7 +1006,7 @@ def update_ldap_search_cache(auth_token, whitelist_id, attributes_id,
         ldap_query_cache[token_id][client][cache_key] = {}
     ldap_query_cache[token_id][client][cache_key]['entries'] = entries
 
-def get_shared_query_key(auth_token, whitelist_id, attributes_id, verify_acls,
+def get_shared_query_key(auth_token, settings_id, attributes_id, verify_acls,
     client, cache_key):
     """ Get the key a search is stored under for all ldapd processes.
 
@@ -887,11 +1015,11 @@ def get_shared_query_key(auth_token, whitelist_id, attributes_id, verify_acls,
     bytes or one with a space in it -- and a filter can easily have
     both.
     """
-    token_id = get_cache_token_id(auth_token, whitelist_id, attributes_id,
+    token_id = get_cache_token_id(auth_token, settings_id, attributes_id,
                                 verify_acls)
     return stuff.gen_sha256(f"{token_id}|{client}|{cache_key}")
 
-def get_shared_search_cache(auth_token, whitelist_id, attributes_id,
+def get_shared_search_cache(auth_token, settings_id, attributes_id,
     verify_acls, client, cache_key):
     """ Get a search another ldapd process already did.
 
@@ -906,7 +1034,7 @@ def get_shared_search_cache(auth_token, whitelist_id, attributes_id,
     global global_ldif_cache
     if not shared_cache_enabled:
         return
-    shared_key = get_shared_query_key(auth_token, whitelist_id, attributes_id,
+    shared_key = get_shared_query_key(auth_token, settings_id, attributes_id,
                                     verify_acls, client, cache_key)
     try:
         cache_entry = multiprocessing.ldap_shared_queries[shared_key]
@@ -934,7 +1062,7 @@ def get_shared_search_cache(auth_token, whitelist_id, attributes_id,
         uuid_to_oid[x_data['uuid']] = x_oid
     return cache_entry['uuids']
 
-def update_shared_search_cache(auth_token, whitelist_id, attributes_id,
+def update_shared_search_cache(auth_token, settings_id, attributes_id,
     verify_acls, client, cache_key, uuids):
     """ Hand our search over to the other ldapd processes. """
     global uuid_to_oid
@@ -955,7 +1083,7 @@ def update_shared_search_cache(auth_token, whitelist_id, attributes_id,
                 'uuids'     : list(uuids),
                 'objects'   : objects,
                 }
-    shared_key = get_shared_query_key(auth_token, whitelist_id, attributes_id,
+    shared_key = get_shared_query_key(auth_token, settings_id, attributes_id,
                                     verify_acls, client, cache_key)
     try:
         # With an expiry, so a process that goes away leaves nothing
@@ -1112,14 +1240,7 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
     def ldap_verify_acls(self, auth_token=None):
         if auth_token is None:
             auth_token = self.auth_token
-        if not auth_token:
-            return False
-        ldap_verify_acls = auth_token.get_config_parameter("ldap_verify_acls")
-        if ldap_verify_acls is False:
-            return False
-        if auth_token.is_admin():
-            return False
-        return True
+        return get_ldap_verify_acls(auth_token)
 
     def update_ldif_settings(self):
         """ Take over the LDIF settings of our auth token.
@@ -1137,7 +1258,7 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
         """
         ldif_settings = get_ldif_settings(self.auth_token_uuid)
         self.whitelist_attributes = ldif_settings['whitelist_attributes']
-        self.whitelist_id = ldif_settings['whitelist_id']
+        self.settings_id = ldif_settings['settings_id']
         self.on_request_attributes = ldif_settings['on_request_attributes']
 
     def _load(self, object_data=None, verify_acls=None):
@@ -1385,32 +1506,31 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
 
     @property
     def auth_token(self):
-        """ Get our token.
-
-        Reading it is a backend query, and a search asks for it more
-        than once, so we keep it for AUTH_TOKEN_READ_TIMEOUT seconds.
-        That long is also how long a token that got disabled or had its
-        ACLs changed stays in effect here.
-        """
+        """ Get our token, see get_auth_token_entry(). """
         if not self.auth_token_uuid:
             return
-        now = time.time()
-        cache_entry = auth_token_cache.get(self.auth_token_uuid)
-        if cache_entry is not None:
-            if now - cache_entry['time'] < AUTH_TOKEN_READ_TIMEOUT:
-                return cache_entry['token']
-        auth_token = backend.get_object(uuid=self.auth_token_uuid)
-        update_auth_token_cache(self.auth_token_uuid, auth_token)
-        return auth_token
+        return get_auth_token_entry(self.auth_token_uuid)['token']
+
+    @property
+    def auth_token_active(self):
+        """ Whether our token is there, it and its user are enabled, and
+        it may still come in through our client, see get_access_entry(). """
+        if not self.auth_token_uuid:
+            return False
+        if not get_auth_token_entry(self.auth_token_uuid)['active']:
+            return False
+        return get_access_entry(self.auth_token_uuid, self.client)['allowed']
 
     @auth_token.setter
     def auth_token(self, auth_token):
         if auth_token is None:
             self.auth_token_uuid = None
         else:
+            # Nothing for the cache. What we are handed came out of it, and
+            # putting it back made it younger with each search: a token in
+            # use was never read again. Nor may a search that runs bring
+            # back one that was dropped meanwhile.
             self.auth_token_uuid = auth_token.uuid
-            # Handed to us, so it is as good as one we just read.
-            update_auth_token_cache(self.auth_token_uuid, auth_token)
         # The whitelist comes from the token, see update_ldif_settings().
         self.update_ldif_settings()
 
@@ -1707,7 +1827,44 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
         ldif_attribute = self.get_ldif_attribute(attribute)
         return [ldif_attribute.split(":", 1)[1]]
 
-    def filter_may_see(self, object_uuid, object_id, attributes, auth_token):
+    def remove_hidden(self, filterObject, whitelist_only):
+        """ The filter without what it tests of attributes that are shown
+        on no object, None if it cannot match anything then.
+
+        Such a test is neither true nor false but undefined, see
+        RFC 4511 (4.5.1.7). Else (mobile=0170*) would find by a number
+        that is not handed out, digit by digit. In an "or"
+        the others decide, an "and" with one never matches, and the "not"
+        of one is undefined as well. Once per search, so it costs nothing
+        per object. """
+        if filterObject is None:
+            return filterObject
+        if isinstance(filterObject, pureldap.LDAPFilter_and):
+            parts = []
+            for x_filter in filterObject:
+                x_part = self.remove_hidden(x_filter, whitelist_only)
+                if x_part is None:
+                    return None
+                parts.append(x_part)
+            return pureldap.LDAPFilter_and(parts)
+        if isinstance(filterObject, pureldap.LDAPFilter_or):
+            parts = []
+            for x_filter in filterObject:
+                x_part = self.remove_hidden(x_filter, whitelist_only)
+                if x_part is not None:
+                    parts.append(x_part)
+            if not parts:
+                return None
+            if len(parts) == 1:
+                return parts[0]
+            return pureldap.LDAPFilter_or(parts)
+        for x_attr in self.get_filter_attributes(filterObject):
+            if is_hidden_ldif_attribute(x_attr, self.whitelist_attributes,
+                                        whitelist_only):
+                return None
+        return filterObject
+
+    def filter_may_see(self, object_id, attributes, attribute_verifier):
         """ Whether we may see every attribute in <attributes> on the
         object, and so whether the filter may have matched on it.
 
@@ -1724,18 +1881,9 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
             pass
         if object_acls is None:
             object_acls = get_object_acls(object_id)
-        for x_attr in attributes:
-            x_acl = f"view:attribute:{x_attr}"
-            if not otpme_acl.verify(uuid=object_uuid,
-                                    acl_list=object_acls,
-                                    acl=x_acl,
-                                    check_admin_role=True,
-                                    check_admin_user=True,
-                                    need_exact_acl=False,
-                                    auth_token=auth_token,
-                                    object_type=object_id.object_type):
-                return False
-        return True
+        visible = attribute_verifier.get_visible(attributes, object_acls,
+                                                object_id.object_type)
+        return len(visible) == len(attributes)
 
     def decode_and_filter(self, filterObject, search_attributes=None):
         if search_attributes is None:
@@ -1966,7 +2114,8 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
         return result_uuids
 
     def get_object(self, object_id, verify_acls=None, fake_dc=None,
-        attributes=None, auth_token=None):
+        attributes=None, auth_token=None, attribute_verifier=None,
+        whitelist_only=None):
         global user_ldif_cache
         global global_ldif_cache
         attributes_id = get_ldif_attributes_id(attributes)
@@ -1992,7 +2141,7 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
         # token: the search base of every request is built before the
         # bind is known, so it comes without one and would otherwise be
         # rendered again for every single request.
-        cache_token_id = get_cache_token_id(auth_token, self.whitelist_id,
+        cache_token_id = get_cache_token_id(auth_token, self.settings_id,
                                         attributes_id, verify_acls)
         try:
             object_data = user_ldif_cache[cache_token_id][read_oid]['data']
@@ -2132,21 +2281,23 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
                 photo = read_photo(object_uuid)
                 if photo:
                     object_ldif['jpegPhoto'] = [photo]
-        if verify_acls:
-            for x_attr in dict(object_ldif):
-                if x_attr in self.whitelist_attributes:
-                    continue
-                x_acl = f"view:attribute:{x_attr}"
-                result = otpme_acl.verify(uuid=object_uuid,
-                                        acl_list=object_acls,
-                                        acl=x_acl,
-                                        check_admin_role=True,
-                                        check_admin_user=True,
-                                        need_exact_acl=False,
-                                        auth_token=auth_token,
-                                        object_type=object_type)
-                if result:
-                    continue
+        # What is shown on no object: secrets to nobody, admins included,
+        # and what is not in the whitelist to a token that has nothing
+        # else. A search found out once which of them it is.
+        if whitelist_only is None:
+            whitelist_only = is_ldif_whitelist_only(verify_acls, auth_token)
+        if not verify_acls:
+            attribute_verifier = None
+        elif attribute_verifier is None:
+            # A search has one for all of its objects.
+            attribute_verifier = otpme_acl.AttributeVerifier(auth_token)
+        visible = get_visible_ldif_attributes(list(object_ldif), object_type,
+                                        object_acls,
+                                        self.whitelist_attributes,
+                                        whitelist_only,
+                                        attribute_verifier=attribute_verifier)
+        for x_attr in list(object_ldif):
+            if x_attr not in visible:
                 object_ldif.pop(x_attr)
 
         # Operational attributes we answer ourselves. They say something
@@ -2403,6 +2554,10 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
         # Get rid of what changed since our last search before we answer
         # anything from cache.
         sync_outdated_objects()
+        # Our settings were resolved when we got our token, before that.
+        # They are part of the cache keys: with the old ones the first
+        # search after a change was answered from the old entries.
+        self.update_ldif_settings()
 
         if scope is None:
             scope = pureldap.LDAP_SCOPE_wholeSubtree
@@ -2451,6 +2606,10 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
             # Our token is a property that loads it from the backend on
             # every access. Resolve it once, we need it for each object.
             auth_token = self.auth_token
+            # Deleted since the bind was checked, see get_bound_token().
+            # Without a token no ACLs are verified.
+            if auth_token is None:
+                raise ldaperrors.LDAPStrongAuthRequired()
             # Part of our cache keys, so we need it before we look
             # anything up, not just for building the entries.
             verify_acls = self.ldap_verify_acls(auth_token=auth_token)
@@ -2459,20 +2618,26 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
             if auth_token:
                 cache_key = self.gen_cache_key(filterObject, sizeLimit,
                                             timeLimit, scope)
-                cached_entry = get_ldap_search_cache(auth_token, self.whitelist_id,
+                cached_entry = get_ldap_search_cache(auth_token, self.settings_id,
                                                     attributes_id, verify_acls,
                                                     self.client, cache_key)
                 if cached_entry is None:
                     # Nothing of ours, but maybe one of our siblings ran
                     # this very search already.
                     shared_uuids = get_shared_search_cache(auth_token,
-                                                    self.whitelist_id,
+                                                    self.settings_id,
                                                     attributes_id, verify_acls,
                                                     self.client, cache_key)
             if cached_entry is not None:
                 result_objects = cached_entry
             else:
-                if shared_uuids is not None:
+                # The keys of both caches cover the whitelist, so a hit
+                # is of a search without those attributes as well.
+                whitelist_only = is_ldif_whitelist_only(verify_acls, auth_token)
+                filterObject = self.remove_hidden(filterObject, whitelist_only)
+                if filterObject is None:
+                    result_uuids = []
+                elif shared_uuids is not None:
                     # It brought the object data along, so building the
                     # entries below needs no backend at all.
                     result_uuids = shared_uuids
@@ -2497,10 +2662,12 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
                 # filter_may_see(). Here and not in the search: a hit
                 # from the shared cache comes through here as well.
                 hidden_filter_attributes = []
+                attribute_verifier = None
                 if verify_acls:
+                    attribute_verifier = otpme_acl.AttributeVerifier(auth_token)
                     hidden_filter_attributes = [x for x in
                                     self.get_filter_attributes(filterObject)
-                                    if x not in self.whitelist_attributes]
+                                    if x.lower() not in self.whitelist_attributes]
 
                 result_objects = {}
                 for x_uuid in result_uuids:
@@ -2517,14 +2684,14 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
                         continue
 
                     if hidden_filter_attributes:
-                        if not self.filter_may_see(x_uuid, object_id,
+                        if not self.filter_may_see(object_id,
                                                 hidden_filter_attributes,
-                                                auth_token):
+                                                attribute_verifier):
                             continue
 
                     # Try to get entry from cache.
                     if auth_token:
-                        entry = get_ldap_cache(auth_token, self.whitelist_id,
+                        entry = get_ldap_cache(auth_token, self.settings_id,
                                                 attributes_id, verify_acls,
                                                 self.client, object_id)
                         if entry:
@@ -2536,7 +2703,9 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
                                                         fake_dc=self.client,
                                                         verify_acls=verify_acls,
                                                         attributes=search_attributes,
-                                                        auth_token=auth_token)
+                                                        auth_token=auth_token,
+                                                        attribute_verifier=attribute_verifier,
+                                                        whitelist_only=whitelist_only)
                             object_dn = object_data['ldif'][0][4:]
                             object_id = object_data['read_oid']
                             object_id = oid.get(object_id)
@@ -2556,7 +2725,7 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
                                                     object_id=object_id)
                             # Update cache.
                             if auth_token:
-                                update_ldap_cache(auth_token, self.whitelist_id,
+                                update_ldap_cache(auth_token, self.settings_id,
                                                 attributes_id, verify_acls,
                                                 self.client, object_id, entry,
                                                 object_checksum)
@@ -2580,14 +2749,14 @@ class LDIFTreeEntry(entry.BaseLDAPEntry,
 
             # Update ldap search cache.
             if auth_token:
-                update_ldap_search_cache(auth_token, self.whitelist_id,
+                update_ldap_search_cache(auth_token, self.settings_id,
                                         attributes_id, verify_acls, self.client,
                                         cache_key, result_objects)
                 if cached_entry is None and shared_uuids is None:
                     # We are the one who did the search, so hand it over.
                     # Coming from one of the two caches there is nothing
                     # to hand over that is not in there already.
-                    update_shared_search_cache(auth_token, self.whitelist_id,
+                    update_shared_search_cache(auth_token, self.settings_id,
                                             attributes_id, verify_acls,
                                             self.client, cache_key,
                                             result_uuids)
@@ -2776,6 +2945,76 @@ class OTPmeLDAPServer(ldapserver.LDAPServer):
             raise ldaperrors.LDAPStrongAuthRequired()
         return ldapserver.LDAPServer.handle_LDAPSearchRequest(self, request, controls, response)
 
+    def get_bound_token(self):
+        """ The token that is bound, as long as it may be used.
+
+        A connection can stay open for days. A token that was disabled or
+        deleted, or whose user was, is not to read on with it, nor one
+        whose client or access group was, or that was taken out of the
+        group. Asked after the lookup of the base, which has taken over
+        what changed. """
+        bound_user = self.boundUser
+        if bound_user is None:
+            raise ldaperrors.LDAPStrongAuthRequired()
+        auth_token = None
+        # Before the token, which may be read anew in between.
+        if bound_user.auth_token_active:
+            auth_token = bound_user.auth_token
+        if auth_token is None:
+            self.boundUser = None
+            log_msg = f"Token is gone, disabled or no longer allowed through the client, dropping bind: {bound_user.dn.getText()}: {self.peer}"
+            log.msg(log_msg, logLevel=logging.WARNING)
+            raise ldaperrors.LDAPStrongAuthRequired()
+        return auth_token
+
+    def handle_LDAPCompareRequest(self, request, controls, response):
+        """ Answer a compare: a search of one object by one value.
+
+        The one we inherit asks for no bind and searches without a token,
+        so without ACLs: anyone could guess the values of an object.
+        """
+        if self.boundUser is None:
+            raise ldaperrors.LDAPStrongAuthRequired()
+        self.checkControls(controls)
+        ava = request.ava
+
+        def got_base(base):
+            # Pass on auth token.
+            base.auth_token = self.get_bound_token()
+            # A compare is of the whole value. For a search "*" is a
+            # wildcard and a leading "!" negates, and with them a value
+            # could be guessed character by character.
+            value = ava.assertionValue.value
+            if b"*" in value or value.startswith(b"!"):
+                return []
+            search_filter = pureldap.LDAPFilter_equalityMatch(
+                                    attributeDesc=ava.attributeDesc,
+                                    assertionValue=ava.assertionValue)
+            return base.search(filterObject=search_filter,
+                            scope=pureldap.LDAP_SCOPE_baseObject,
+                            derefAliases=pureldap.LDAP_DEREF_neverDerefAliases)
+
+        def search_done(entries):
+            result = ldaperrors.LDAPCompareFalse
+            if entries:
+                result = ldaperrors.LDAPCompareTrue
+            return pureldap.LDAPCompareResponse(resultCode=result.resultCode)
+
+        def ldap_error(reason):
+            # Without its message: that is the DN as an object when there
+            # is no such one, see refuse_modification().
+            reason.trap(ldaperrors.LDAPException)
+            return pureldap.LDAPCompareResponse(
+                                    resultCode=reason.value.resultCode)
+
+        dn = distinguishedname.DistinguishedName(request.entry)
+        root = interfaces.IConnectedLDAPEntry(self.factory)
+        d = root.lookup(dn)
+        d.addCallback(got_base)
+        d.addCallback(search_done)
+        d.addErrback(ldap_error)
+        return d
+
     def _cbSearchGotBase(self, base, dn, request, response):
         """ Answer a search.
 
@@ -2790,7 +3029,7 @@ class OTPmeLDAPServer(ldapserver.LDAPServer):
         there is nothing to override on its own.
         """
         # Pass on auth token.
-        base.auth_token = self.boundUser.auth_token
+        base.auth_token = self.get_bound_token()
 
         requested_attributes = request.attributes
         if b"+" in requested_attributes:

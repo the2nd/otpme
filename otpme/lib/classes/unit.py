@@ -875,11 +875,13 @@ class Unit(OTPmeObject):
                             "CONFIG_PARAMS:deploy_passkey_reauth",
                             "CONFIG_PARAMS:deploy_tiqr_token_reauth",
                             "CONFIG_PARAMS:deploy_totp_token_reauth",
+                            "CONFIG_PARAMS:deploy_otp_push_token_reauth",
                             # The tiqr PIN cascade, see user.py.
                             "CONFIG_PARAMS:tiqr_require_pin",
                             "CONFIG_PARAMS:sso_allow_passkey_mgmt",
                             "CONFIG_PARAMS:sso_allow_tiqr_mgmt",
                             "CONFIG_PARAMS:sso_allow_totp_mgmt",
+                            "CONFIG_PARAMS:sso_allow_otp_push_mgmt",
                             "CONFIG_PARAMS:sso_allow_login_token_redeploy",
                             "CONFIG_PARAMS:deploy_device_token_reauth",
                             "CONFIG_PARAMS:sso_profile_edit_reauth",

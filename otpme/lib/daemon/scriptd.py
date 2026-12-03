@@ -45,8 +45,11 @@ def register():
     config.register_otpme_daemon("scriptd")
 
 def run_script(script_type, script_uuid, script_parms,
-    user, group, groups=None, script_path=None):
-    """ Run script via scriptd. """
+    user, group, groups=None, script_path=None, timeout=None):
+    """ Run script via scriptd.
+
+    With <timeout> (seconds) TimeoutReached is raised if the script did
+    not finish in time. It is not stopped. """
     if groups is None:
         groups = []
     if 'user' in script_parms:
@@ -95,12 +98,19 @@ def run_script(script_type, script_uuid, script_parms,
                             data=exec_request)
 
     # Run recv() with timeout to prevent blocking of clusterd shutdown.
+    start_time = time.monotonic()
     while True:
         try:
             sender, \
             command, \
             script_response = script_comm_handler.recv(timeout=1)
         except TimeoutReached:
+            if timeout and time.monotonic() - start_time >= timeout:
+                script_comm_handler.close()
+                script_comm_handler.unlink()
+                msg = _("Timeout waiting for script: {script_type}")
+                msg = msg.format(script_type=script_type)
+                raise TimeoutReached(msg) from None
             continue
         else:
             break

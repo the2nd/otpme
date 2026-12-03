@@ -232,8 +232,13 @@ also tells the hosts to unmount the share where it is done with
 **otpme-share**(1).
 
 After a mount that went to the background, the readahead of the
-mountpoint is set with **sudo -n setreadahead** *mountpoint*. Without
-that sudo rule the mount still works, only slower on large reads.
+mountpoint is set with **sudo -n** *BIN_DIR***/setreadahead**
+*mountpoint*. **BIN_DIR** is the one in */etc/otpme/otpme.conf*, see
+**otpme.conf**(5). The sudo rule comes with OTPme as
+*etc/otpme/deploy/sudoers.d/otpme*. Copy it to */etc/sudoers.d/*. It
+names */opt/otpme/bin/setreadahead*, so change that path when
+**BIN_DIR** is another one. Without that sudo rule the mount still
+works, only slower on large reads.
 
 # SEE ALSO
 

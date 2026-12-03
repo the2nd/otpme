@@ -142,6 +142,7 @@ def register_config_params():
     config.register_config_parameter(name="allow_inventory",
                                     ctype=list,
                                     warn_if_exists=True,
+                                    allow_empty=True,
                                     setter=token_role_list_setter,
                                     getter=token_role_list_getter,
                                     orphans=uuid_orphans,
@@ -425,6 +426,14 @@ def register_backend():
     for x_attribute in HARDWARE_INDEX_ATTRIBUTES:
         config.register_index_attribute(x_attribute, sync=[],
                                         object_types=inventory_types)
+    # When the host certificate of the host became valid and when it
+    # stops being so, as the host reported them (see confd/inventory.py).
+    # Unix timestamps, so the index can compare them: the question is
+    # which hosts' certificates run out by a date.
+    config.register_index_attribute('cert_valid_from', sync=[],
+                                    object_types=inventory_types)
+    config.register_index_attribute('cert_valid_until', sync=[],
+                                    object_types=inventory_types)
     # What a host reported about itself to its own site.
     config.register_index_attribute('last_inventory_update', sync=[],
                                     object_types=inventory_types)
@@ -593,6 +602,33 @@ class HostInventory(OTPmeDataObject):
         if reboot_required is not None \
         and reboot_required != self.reboot_required:
             self.update_index("reboot_required", reboot_required)
+            changed = True
+        if changed:
+            self.touch_inventory()
+        return changed
+
+    @property
+    def cert_valid_from(self):
+        """ When the host certificate became valid, a Unix timestamp.
+        None where the host has not said. """
+        return self._get_index_value("cert_valid_from")
+
+    @property
+    def cert_valid_until(self):
+        """ When the host certificate stops being valid, a Unix
+        timestamp. None where the host has not said. """
+        return self._get_index_value("cert_valid_until")
+
+    def update_cert(self, valid_from=None, valid_until=None):
+        """ Take what the host reported about its certificate.
+
+        Answers whether anything changed, like update_os(). """
+        changed = False
+        if valid_from is not None and valid_from != self.cert_valid_from:
+            self.update_index("cert_valid_from", int(valid_from))
+            changed = True
+        if valid_until is not None and valid_until != self.cert_valid_until:
+            self.update_index("cert_valid_until", int(valid_until))
             changed = True
         if changed:
             self.touch_inventory()

@@ -68,6 +68,7 @@ SUPPORTED_STATE_DICTS = [
                         'fido2_auth_states',
                         'tiqr_auth_results',
                         'totp_enroll_states',
+                        'otp_push_states',
                         ]
 
 # Kept in states_sync_synced_nodes next to the per-node entries, as
@@ -2858,6 +2859,42 @@ class ClusterDaemon(OTPmeDaemon):
 
         return True
 
+    def do_master_node_sites_sync(self, master_node):
+        """ Get the realm and the sites from the master node, before the
+        objects of the sites are synced.
+
+        Our copy of the site may be old, e.g. in maintenance, and a site
+        that was added while we were down is not known here. Only realm
+        and sites: the rest comes with the objects.
+
+        A failure does not hold us up. hostd syncs them when the cluster
+        is ready. """
+        from otpme.lib.classes.command_handler import CommandHandler
+        log_msg = _("Starting initial sync of realm/sites with master node: {node}", log=True)[1]
+        log_msg = log_msg.format(node=master_node)
+        self.logger.info(log_msg)
+        try:
+            socket_uri = stuff.get_daemon_socket("syncd", master_node)
+            sync_status = CommandHandler().do_sync(sync_type="sites",
+                                                realm=config.realm,
+                                                site=config.site,
+                                                socket_uri=socket_uri,
+                                                check_connected_site=False,
+                                                sites_object_types=("realm", "site"),
+                                                # There is none yet, but
+                                                # we know the master node.
+                                                need_cluster_status=False)
+        except Exception as e:
+            config.raise_exception()
+            log_msg = _("Initial sync of realm/sites failed: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            self.logger.warning(log_msg)
+            return
+        if sync_status is False:
+            log_msg = _("Initial sync of realm/sites failed: {error}", log=True)[1]
+            log_msg = log_msg.format(error=master_node)
+            self.logger.warning(log_msg)
+
     def do_master_node_sync(self, master_node, realm, site, sync_last_used=False):
         """ Start initial sync with master node. """
         from otpme.lib.classes.command_handler import CommandHandler
@@ -3114,6 +3151,8 @@ class ClusterDaemon(OTPmeDaemon):
                                 time.sleep(0.1)
                                 continue
                             break
+                        # Before we ask which sites there are.
+                        self.do_master_node_sites_sync(master_node)
                         sites = backend.search(object_type="site",
                                                 attribute="uuid",
                                                 value="*",

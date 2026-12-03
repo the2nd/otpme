@@ -676,6 +676,11 @@ class OTPmeConfig(object):
                             config_file_parameter="ROOT_SCRIPT_USER")
         self.register_config_var("root_script_group", str, "nogroup",
                             config_file_parameter="ROOT_SCRIPT_GROUP")
+        # Run push scripts as this user, None is the one above.
+        self.register_config_var("push_script_user", str, None,
+                            config_file_parameter="PUSH_SCRIPT_USER")
+        self.register_config_var("push_script_group", str, None,
+                            config_file_parameter="PUSH_SCRIPT_GROUP")
         # Share root.
         self.register_config_var("share_root", str, None,
                             config_file_parameter="SHARE_ROOT")
@@ -1989,8 +1994,17 @@ class OTPmeConfig(object):
         getter=None, setter=None, deller=None, warn_if_exists=False,
         default_genner=None, gen_default_on_create=False,
         sensitive=False, admin_only=False, superuser_only=False,
-        merging_setter=False, orphans=None, orphans_report_only=False):
+        merging_setter=False, orphans=None, orphans_report_only=False,
+        allow_empty=False):
         """ Register config parameter.
+
+        allow_empty: the parameter may be set to an empty value ("" on the
+        command line): [] for a list, "" for a str. An empty value stops
+        the walk up to the unit and the site in get_config_parameter(), so
+        it turns the parameter off for one object while its unit or site
+        has it on. Only for parameters whose readers take empty as
+        "nothing": for the others an empty value would read as unset and
+        bring back their default. The setter does not see the empty value.
 
         orphans: for a parameter that keeps UUIDs of other objects. A
         function that gets the stored value and gives back the entries of
@@ -2058,6 +2072,7 @@ class OTPmeConfig(object):
                                             'merging_setter'    : merging_setter,
                                             'orphans'           : orphans,
                                             'orphans_report_only' : orphans_report_only,
+                                            'allow_empty'       : allow_empty,
                                         }
     def get_config_parameter(self, name):
         try:

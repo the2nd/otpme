@@ -19,7 +19,8 @@
 
     // Types the user gives a name to before anything is created -- the
     // name the token keeps when the SSO role later moves to another
-    // one. Mirrors DEVICE_NAME_TOKEN_TYPES in sso1.py.
+    // one. Mirrors DEVICE_NAME_TOKEN_TYPES in sso1.py. Not otp_push: its
+    // own step asks for the name (push_deploy.js).
     const DEVICE_NAME_TYPES = ['tiqr', 'fido2', 'totp'];
     // Which type the name step is collecting for.
     let pendingTokenType = null;
@@ -99,6 +100,12 @@
         // start. Ask for it first, then come back here with it.
         if (DEVICE_NAME_TYPES.includes(tokenType) && !deviceName) {
             showDeviceNameStep(tokenType);
+            return;
+        }
+
+        // A push token needs to know first how to send the OTP.
+        if (tokenType === 'otp_push') {
+            window.PushDeploy.show();
             return;
         }
 
@@ -315,6 +322,31 @@
         }
     }
 
+    // A push token, its steps are in push_deploy.js. There is no session
+    // here, so the page keeps the push ID. Without the OTP it is good
+    // for nothing.
+    let pushId = null;
+
+    async function pushBegin(body) {
+        const i18n = getI18n();
+        const ctx = recoveryContext();
+        body.username = ctx.username;
+        body.recovery_token = ctx.token;
+        const resp = await fetchJSON(getUrls().urlBegin, {
+            method: 'POST',
+            body: JSON.stringify(withTerms(body)),
+        });
+        const {body: result, error} = await window.readJsonResponse(
+            resp, i18n.labelDeploymentFailed || 'Deployment failed.');
+        if (error) throw new Error(error);
+        pushId = result.push_id;
+        return true;
+    }
+
+    async function pushVerify(otp) {
+        await runVerify({otp: otp, push_id: pushId});
+    }
+
     async function runVerify(tokenData) {
         const urls = getUrls();
         const i18n = getI18n();
@@ -331,7 +363,12 @@
         });
         const {body: result, error} = await window.readJsonResponse(
             resp, i18n.labelVerifyFailed || 'Verification failed.');
-        if (error) throw new Error(error);
+        if (error) {
+            const verifyError = new Error(error);
+            // The OTP of a push token is gone, see push_deploy.js.
+            verifyError.pushExpired = !!(result && result.push_expired);
+            throw verifyError;
+        }
 
         statusEl.textContent = (result.message || '')
                 + ' ' + (i18n.labelFinalizing || 'Redirecting...');
@@ -341,6 +378,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', function () {
+        window.PushDeploy.wire({begin: pushBegin, verify: pushVerify});
         // Multi-type case: one button per allowed type, each carries
         // data-token-type. Single-type case: #deployBtn also carries
         // data-token-type.

@@ -320,7 +320,10 @@ def clear_index_caches(object_id):
     index_cache.invalidate()
     _cache = config.get_cache_module()
     cache_region = config.get_cache_region(object_type)
+    # "default" holds the searches without <object_type>, see
+    # backend.outdate_object().
     index_search_cache.invalidate(cache_region)
+    index_search_cache.invalidate("default")
     object_list_cache.invalidate(object_type)
     if not config.dogpile_caching:
         return

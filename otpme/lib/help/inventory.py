@@ -46,10 +46,10 @@ cmd_help = {
                 },
 
     'search'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-inventory search [--host <host>] [--os-version <version>] [--kernel <kernel>] [--otpme-version <version>] [--reboot-required] [--hardware <expression>] [--upgradable] [package]'),
-                    'cmd'   :   '--host :"host": --os-version :"os_version": --kernel :"kernel": --otpme-version :"otpme_version": --reboot-required :reboot_required=True: --hardware :"hardware": --upgradable :upgradable=True: ["package"]',
+                    '_cmd_usage_help' : _('Usage: otpme-inventory search [--host <host>] [--os-version <version>] [--kernel <kernel>] [--otpme-version <version>] [--reboot-required] [--hardware <expression>] [--cert-valid-from <date>] [--cert-valid-until <date>] [--upgradable] [package]'),
+                    'cmd'   :   '--host :"host": --os-version :"os_version": --kernel :"kernel": --otpme-version :"otpme_version": --reboot-required :reboot_required=True: --hardware :"hardware": --cert-valid-from :"cert_valid_from": --cert-valid-until :"cert_valid_until": --upgradable :upgradable=True: ["package"]',
                     '_help' :   {
-                                    'cmd'                       : _('Search hosts by package (e.g. openssl, "openssl=3.0.*"), OS version, kernel, OTPme version, reboot or hardware.'),
+                                    'cmd'                       : _('Search hosts by package (e.g. openssl, "openssl=3.0.*"), OS version, kernel, OTPme version, reboot, hardware or host certificate dates.'),
                                     '--upgradable'              : _('Only packages of which the system of the host offers a newer version.'),
                                     '--host <host>'             : _('Only this host (e.g. to search its packages).'),
                                     '--os-version <version>'    : _('Only hosts with this OS version (e.g. debian-12).'),
@@ -57,6 +57,8 @@ cmd_help = {
                                     '--otpme-version <version>' : _('Only hosts running this OTPme version (e.g. "0.3.0a28*").'),
                                     '--reboot-required'         : _('Only hosts that have to be rebooted.'),
                                     '--hardware <expression>'   : _('Only hosts whose hardware matches (e.g. serial=ABC123, "memory<8G").'),
+                                    '--cert-valid-from <date>'  : _('Only hosts whose host certificate became valid on that day, or with <, <=, >, >= before or after it (e.g. ">=01.01.2026").'),
+                                    '--cert-valid-until <date>' : _('Only hosts whose host certificate runs out on that day, or with <, <=, >, >= before or after it (e.g. "<=02.12.2026", "<2026-12-02").'),
                                 },
                 },
 

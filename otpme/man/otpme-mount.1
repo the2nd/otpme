@@ -226,7 +226,12 @@ A node asks once a second whether your token may still use the share, and stops 
 Taking a permission away also tells the hosts to unmount the share where it is done with \fB\-\-share\-notify\fR or \fBsend_share_notifications\fR is set, see
 .BR otpme\-share (1).
 .PP
-After a mount that went to the background, the readahead of the mountpoint is set with \fBsudo \-n setreadahead\fR \fImountpoint\fR.
+After a mount that went to the background, the readahead of the mountpoint is set with \fBsudo \-n\fR \fIBIN_DIR\fB/setreadahead\fR \fImountpoint\fR.
+\fBBIN_DIR\fR is the one in \fI/etc/otpme/otpme.conf\fR, see
+.BR otpme.conf (5).
+The sudo rule comes with OTPme as \fIetc/otpme/deploy/sudoers.d/otpme\fR.
+Copy it to \fI/etc/sudoers.d/\fR.
+It names \fI/opt/otpme/bin/setreadahead\fR, so change that path when \fBBIN_DIR\fR is another one.
 Without that sudo rule the mount still works, only slower on large reads.
 .hy
 .ad

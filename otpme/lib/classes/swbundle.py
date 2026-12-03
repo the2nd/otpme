@@ -819,12 +819,14 @@ def register():
                                     setter=get_bundles_setter("user"),
                                     getter=bundles_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=['site', 'unit'])
     config.register_config_parameter(name="host_sw_bundles",
                                     ctype=list,
                                     setter=get_bundles_setter("host"),
                                     getter=bundles_getter,
                                     orphans=uuid_orphans,
+                                    allow_empty=True,
                                     object_types=['site', 'unit'])
     register_hooks()
     register_backend()

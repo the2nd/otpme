@@ -106,6 +106,14 @@ cmd_help = {
                                 },
                 },
 
+    'reset'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-aclgroup reset {aclgroup}'),
+                    'cmd'   :   '<|object|>',
+                    '_help' :   {
+                                    'cmd'                   : _('Give a base ACL group its default entries and members again.'),
+                                },
+                },
+
     'list_aclgroups'    : {
                     '_cmd_usage_help' : _('Usage: otpme-aclgroup list_aclgroups [-r] {aclgroup}'),
                     'cmd'   :   '-r :recursive=True: <|object|>',

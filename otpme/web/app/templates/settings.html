@@ -26,6 +26,12 @@
      data-url-toggle-totp="{{ url_for('toggle_totp_token', _external=True, _scheme='https') }}"
      data-url-change-totp-pin="{{ url_for('change_totp_pin', _external=True, _scheme='https') }}"
      data-url-change-tiqr-pin="{{ url_for('change_tiqr_pin', _external=True, _scheme='https') }}"
+     data-url-list-otp-push="{{ url_for('list_otp_push_tokens', _external=True, _scheme='https') }}"
+     data-url-otp-push-begin="{{ url_for('otp_push_begin', _external=True, _scheme='https') }}"
+     data-url-otp-push-verify="{{ url_for('otp_push_verify', _external=True, _scheme='https') }}"
+     data-url-change-otp-push-password="{{ url_for('change_otp_push_password', _external=True, _scheme='https') }}"
+     data-url-del-otp-push="{{ url_for('del_otp_push_token', _external=True, _scheme='https') }}"
+     data-url-toggle-otp-push="{{ url_for('toggle_otp_push_token', _external=True, _scheme='https') }}"
      data-url-promote-token="{{ url_for('promote_token', _external=True, _scheme='https') }}"
      data-url-list-fido2="{{ url_for('list_fido2_tokens', _external=True, _scheme='https') }}"
      data-url-fido2-add-begin="{{ url_for('fido2_add_begin', _external=True, _scheme='https') }}"
@@ -116,6 +122,26 @@
      data-label-totp-deleted="{{ gettext('Authenticator app removed.') }}"
      data-label-failed-toggle-totp="{{ gettext('Failed to update authenticator app.') }}"
      data-label-change-pin-btn="{{ gettext('Change PIN') }}"
+     data-label-failed-load-push="{{ gettext('Failed to list push tokens.') }}"
+     data-label-no-push="{{ gettext('No push tokens set up yet.') }}"
+     data-label-push-need-address="{{ gettext('Please enter the address or phone number.') }}"
+     data-label-push-need-otp="{{ gettext('Please enter the one-time password we sent you.') }}"
+     data-label-push-sending="{{ gettext('Sending one-time password...') }}"
+     data-label-push-sent="{{ gettext('We sent you a one-time password. Please enter it here.') }}"
+     data-label-push-verifying="{{ gettext('Verifying OTP...') }}"
+     data-label-push-failed="{{ gettext('The one-time password could not be sent.') }}"
+     data-label-push-verify-failed="{{ gettext('Verification failed.') }}"
+     data-label-push-added="{{ gettext('Push token added.') }}"
+     data-label-push-target-changed="{{ gettext('The address was changed.') }}"
+     data-label-push-no-options="{{ gettext('There is no address a one-time password could be sent to.') }}"
+     data-label-push-target-btn="{{ gettext('Change address') }}"
+     data-label-push-password-btn="{{ gettext('Change Password') }}"
+     data-label-push-target-title="{{ gettext('New address for \"{name}\". We send a one-time password there, and the old address stays until you enter it.')|forceescape }}"
+     data-label-push-password-title="{{ gettext('New password for \"{name}\".')|forceescape }}"
+     data-label-confirm-delete-push="{{ gettext('Delete push token \"{name}\"?')|forceescape }}"
+     data-label-failed-delete-push="{{ gettext('Failed to delete push token.') }}"
+     data-label-push-deleted="{{ gettext('Push token deleted.') }}"
+     data-label-failed-toggle-push="{{ gettext('Failed to update push token.') }}"
      data-label-max-card-tokens="{{ gettext('You have the maximum number of tokens of this type ({max}).') }}"
      data-label-totp-pin-title="{{ gettext('New PIN for \"{name}\". The app keeps working, sign in with the new PIN followed by its code.')|forceescape }}"
      data-label-tiqr-pin-title="{{ gettext('PIN for \"{name}\". A login asks for it after the phone answered.')|forceescape }}"
@@ -437,7 +463,7 @@
                 <input type="password" id="totpEnrollPinConfirm" autocomplete="new-password" inputmode="numeric">
                 <p class="hint">{{ gettext("You sign in with this PIN followed by the code from the app.") }}</p>
                 <label for="totpCode">{{ gettext("Code from the app") }}</label>
-                <input type="text" id="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10">
+                <input type="password" id="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10">
                 <div class="login-buttons">
                     <button type="button" id="verifyTotpBtn" class="btn btn-primary">{{ gettext("Verify") }}</button>
                     <button type="button" id="totpCancelBtn" class="btn btn-secondary">{{ gettext("Cancel") }}</button>
@@ -465,6 +491,65 @@
         </div>
         <h4>{{ gettext("Authenticator Apps") }}</h4>
         <ul id="totpList" class="device-token-list"></ul>
+    </div>
+
+    <!-- Push tokens. Hidden until loadPushTokens() sees allowed=true
+         (sso_allow_otp_push and sso_allow_otp_push_mgmt). One form for a
+         new token and for the new address of one: both send an OTP
+         there, and nothing changes until it was typed in. -->
+    <div class="settings-card is-hidden" id="pushCard">
+        <h3>{{ gettext("One-Time Password by Message") }}</h3>
+        <p class="settings-desc">{{ gettext("Sign in with a password of your own. Then we send you a one-time password.") }}</p>
+        <div class="settings-form" id="pushAddForm">
+            <button type="button" id="startPushBtn" class="btn btn-primary">{{ gettext("Add push token") }}</button>
+            <div id="pushLimit" class="hint is-hidden"></div>
+            <div id="pushAddFields" class="is-hidden">
+                <p class="settings-desc" id="pushTargetTitle"></p>
+                <div id="pushNameBox">
+                    <label for="pushDeviceName">{{ gettext("Name") }}</label>
+                    <input type="text" id="pushDeviceName" placeholder="{{ gettext('e.g. my mail, my mobile') }}" autocomplete="off">
+                </div>
+                <label for="pushOption">{{ gettext("Send the one-time password by") }}</label>
+                <select id="pushOption"></select>
+                <div id="pushAddressBox" class="is-hidden">
+                    <label for="pushAddress">{{ gettext("Address or phone number") }}</label>
+                    <input type="text" id="pushAddress" autocomplete="off" placeholder="{{ gettext('e.g. alice@example.org or +491701234567') }}">
+                </div>
+                <div id="pushPasswordBox">
+                    <label for="pushPassword">{{ gettext("Choose a password") }}</label>
+                    <input type="password" id="pushPassword" autocomplete="new-password">
+                    <label for="pushPasswordConfirm">{{ gettext("Confirm New Password") }}</label>
+                    <input type="password" id="pushPasswordConfirm" autocomplete="new-password">
+                </div>
+                <div class="login-buttons">
+                    <button type="button" id="pushSendBtn" class="btn btn-primary">{{ gettext("Send one-time password") }}</button>
+                    <button type="button" id="pushCancelBtn" class="btn btn-secondary">{{ gettext("Cancel") }}</button>
+                </div>
+            </div>
+        </div>
+        <div class="settings-form is-hidden" id="pushOtpBox">
+            <label for="pushOtp">{{ gettext("One-Time Password") }}</label>
+            <input type="password" id="pushOtp" maxlength="10" inputmode="numeric" autocomplete="one-time-code">
+            <div class="login-buttons">
+                <button type="button" id="pushVerifyBtn" class="btn btn-primary">{{ gettext("Verify") }}</button>
+                <button type="button" id="pushOtpCancelBtn" class="btn btn-secondary">{{ gettext("Cancel") }}</button>
+            </div>
+        </div>
+        <div class="settings-form is-hidden" id="pushChangePasswordBox">
+            <p class="settings-desc" id="pushChangePasswordTitle"></p>
+            <label for="pushNewPassword">{{ gettext("New Password") }}</label>
+            <input type="password" id="pushNewPassword" autocomplete="new-password">
+            <label for="pushNewPasswordConfirm">{{ gettext("Confirm New Password") }}</label>
+            <input type="password" id="pushNewPasswordConfirm" autocomplete="new-password">
+            <div class="login-buttons">
+                <button type="button" id="savePushPasswordBtn" class="btn btn-primary">{{ gettext("Change Password") }}</button>
+                <button type="button" id="pushPasswordCancelBtn" class="btn btn-secondary">{{ gettext("Cancel") }}</button>
+            </div>
+        </div>
+        <div class="status-msg" id="pushStatus"></div>
+        <div class="error-msg" id="pushError"></div>
+        <h4>{{ gettext("Push tokens") }}</h4>
+        <ul id="pushList" class="device-token-list"></ul>
     </div>
 
     <!-- Recovery mail: address the SSO token recovery link is sent to.

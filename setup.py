@@ -208,6 +208,14 @@ data_files = [
                         'deploy/pam/pam-python/README',
                     ]
                 ),
+                # Lets the FUSE mount set the readahead of its mount
+                # point. Copied to /etc/sudoers.d by hand, like the PAM
+                # files: an install does not hand out sudo rights.
+                ('/etc/otpme/deploy/sudoers.d',
+                    [
+                        'deploy/sudoers.d/otpme',
+                    ]
+                ),
                 # Every page in otpme/man/, in order. otpme-install-manpages
                 # takes whatever is in that directory, this list does not,
                 # so a new page has to be added here as well.

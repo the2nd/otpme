@@ -469,9 +469,14 @@ def outdate_object(object_id: oid.OTPmeOid, cache_type: Union[str,None]=None):
     cache.clear(object_id, cache_type=cache_type)
     # Clear ACL decode cache.
     decode_acl_cache.invalidate()
-    # Clear search cache.
+    # Clear search caches: the one of the group of this object type
+    # (tree, data or session) and "default". That one holds the searches
+    # without <object_type> and the ones with <object_types> (e.g. of
+    # ldapd), and an object of any type may be in their result.
     search_cache.invalidate(object_type=object_type)
+    search_cache.invalidate("default")
     index_search_cache.invalidate(object_type=object_type)
+    index_search_cache.invalidate("default")
     if object_type in config.tree_object_types:
         # Clear ldif cache.
         ldif_cache.invalidate()
@@ -519,6 +524,10 @@ def outdate_object(object_id: oid.OTPmeOid, cache_type: Union[str,None]=None):
                                 instance=True)
             if user_oid:
                 outdate_ldap_object(user_oid)
+        # What an ACL group grants decides what is in the entries of the
+        # objects it is on, see ldap.server.sync_outdated_objects().
+        elif object_type == "aclgroup":
+            outdate_ldap_object(object_id)
 
 def outdate_ldap_object(object_id: oid.OTPmeOid):
     """ Tell ldapd to drop this object from its caches.

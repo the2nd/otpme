@@ -41,7 +41,8 @@ see **FILES**.
 The directory of the OTPme commands (default: */usr/local/bin*).
 **otpme-agent** and **otpme-controld** are started from there, and
 scripts find the commands there: it comes first in their **PATH** and is
-in **OTPME_BIN_DIR**.
+in **OTPME_BIN_DIR**. A mount runs **setreadahead** from there with
+sudo, see **otpme-mount**(1).
 
 **TIMEZONE**  
 The time zone of the certificates a CA issues (default:
@@ -605,16 +606,21 @@ gets their private signers, where they have any.
 scriptd runs the scripts of a node: authorization scripts of users and
 tokens, the scripts of **script_otp** and **script_static** tokens, push
 scripts, share scripts and the vote script. It never runs a script as
-root or as **USER**/**GROUP**. An authorization script, the script of a
-**script_otp** or **script_static** token and a push script run as the
-user they are for and with the group of that user. The authorization
-script of a user and a push script also get the other groups of the
-user. A share script and the vote script run as the user and group
-below.
+root or as **USER**/**GROUP**. An authorization script and the script of
+a **script_otp** or **script_static** token run as the user they are for
+and with the group of that user. The authorization script of a user also
+gets the other groups of the user. A share script, the vote script and a
+push script run as the user and group below.
 
 **ROOT_SCRIPT_USER**, **ROOT_SCRIPT_GROUP**  
 The user and group a script runs as instead of root or
 **USER**/**GROUP** (default: **nobody** and **nogroup**).
+
+**PUSH_SCRIPT_USER**, **PUSH_SCRIPT_GROUP**  
+The user and group a push script runs as (default: **ROOT_SCRIPT_USER**
+and **ROOT_SCRIPT_GROUP**). Make a system user for it if the script gets
+the access data of a gateway (**push_token_api_key** in **otpme**(7)):
+every process of the same user can read them and the OTP.
 
 # PAM LOGGING
 

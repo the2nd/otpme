@@ -1073,6 +1073,8 @@ class OTPmeSyncP1(OTPmeServer1):
         kernel = None
         reboot_required = None
         otpme_version = None
+        cert_valid_from = None
+        cert_valid_until = None
         if inventory:
             packages = inventory.packages
             hardware = inventory.hardware
@@ -1082,6 +1084,8 @@ class OTPmeSyncP1(OTPmeServer1):
             kernel = inventory.kernel
             reboot_required = inventory.reboot_required
             otpme_version = inventory.otpme_version
+            cert_valid_from = inventory.cert_valid_from
+            cert_valid_until = inventory.cert_valid_until
         checksum = get_packages_checksum(packages)
         response = {
                     'os'                : os_name,
@@ -1090,6 +1094,8 @@ class OTPmeSyncP1(OTPmeServer1):
                     'kernel'            : kernel,
                     'reboot_required'   : reboot_required,
                     'otpme_version'     : otpme_version,
+                    'cert_valid_from'   : cert_valid_from,
+                    'cert_valid_until'  : cert_valid_until,
                     'packages_checksum' : checksum,
                     'packages'          : None,
                     'hardware_checksum' : get_hardware_checksum(hardware),
@@ -1104,7 +1110,8 @@ class OTPmeSyncP1(OTPmeServer1):
 
     def update_host_inventory(self, os_name, os_version,
         set_packages, del_packages, hardware=None, kernel=None,
-        reboot_required=None, otpme_version=None, arch=None):
+        reboot_required=None, otpme_version=None, arch=None,
+        cert_valid_from=None, cert_valid_until=None):
         """ Take what the asking host reports about itself.
 
         All of it goes to the inventory of the host and none of it to
@@ -1125,7 +1132,9 @@ class OTPmeSyncP1(OTPmeServer1):
                             reboot_required=reboot_required,
                             otpme_version=otpme_version,
                             set_packages=set_packages,
-                            del_packages=del_packages)
+                            del_packages=del_packages,
+                            cert_valid_from=cert_valid_from,
+                            cert_valid_until=cert_valid_until)
             # What is not a field of an inventory is dropped here, so a
             # host cannot fill the index with names of its own.
             if hardware is not None:
@@ -1139,7 +1148,8 @@ class OTPmeSyncP1(OTPmeServer1):
         if nothing_to_do and hardware is None:
             if os_name is None and os_version is None and kernel is None \
             and reboot_required is None and otpme_version is None \
-            and arch is None:
+            and arch is None and cert_valid_from is None \
+            and cert_valid_until is None:
                 return True, {'status':True}
         if not backend.get_object(uuid=self.peer.uuid):
             return False, "SYNC_UNKNOWN_HOST"
@@ -1156,7 +1166,10 @@ class OTPmeSyncP1(OTPmeServer1):
                                         kernel=kernel,
                                         reboot_required=reboot_required,
                                         otpme_version=otpme_version)
-        if nothing_to_do and hardware is None and not os_changed:
+        cert_changed = inventory.update_cert(valid_from=cert_valid_from,
+                                            valid_until=cert_valid_until)
+        if nothing_to_do and hardware is None \
+        and not os_changed and not cert_changed:
             return True, {'status':True}
         packages_count = len(inventory.packages) + len(set_packages)
         if packages_count > MAX_PACKAGES:
@@ -1780,7 +1793,9 @@ class OTPmeSyncP1(OTPmeServer1):
                                     arch=command_args.get('arch'),
                                     set_packages=command_args.get('set_packages'),
                                     del_packages=command_args.get('del_packages'),
-                                    hardware=command_args.get('hardware'))
+                                    hardware=command_args.get('hardware'),
+                                    cert_valid_from=command_args.get('cert_valid_from'),
+                                    cert_valid_until=command_args.get('cert_valid_until'))
             return self.build_response(status, response)
 
         # What a reference host reports, the same way and for the same

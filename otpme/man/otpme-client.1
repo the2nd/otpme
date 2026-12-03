@@ -416,6 +416,11 @@ This is the default.
 .TP
 .B pairwise
 An identifier of its own per application, derived with the pairwise secret of the site, so two applications cannot tell that they are talking about the same person.
+This only helps without the scopes \fBprofile\fR, \fBemail\fR, \fBphone\fR and \fBaddress\fR.
+They give the application the username, the mail address and so on, which are the same everywhere.
+.br
+Without \fBprofile\fR the answer of \fI/introspect\fR has no \fIusername\fR.
+A mail server that takes the name from there has to be \fBpublic\fR.
 .RE
 .IP
 For \fBpairwise\fR the site needs that secret, see

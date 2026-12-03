@@ -857,13 +857,17 @@ class Session(OTPmeLockObject):
             return
 
         # Update child sessions.
-        for session_id in self.child_sessions:
-            result = backend.get_sessions(session_id=session_id,
+        for session_uuid in self.child_sessions:
+            result = backend.get_sessions(uuid=session_uuid,
                                         return_type="instance")
             if not result:
                 continue
             session = result[0]
             if not session:
+                continue
+            # Not one that has expired and was not removed yet: it must
+            # not come back to life.
+            if not session.outdate():
                 continue
             # FIXME: Do we need this? disabled groups would be still denied
             #        in User().authenticate(). does this check have a big performance impact?
@@ -1609,7 +1613,7 @@ class Session(OTPmeLockObject):
         child_sessions = {}
         if self.child_sessions:
             for session_uuid in self.child_sessions:
-                result = backend.search(object_id="session",
+                result = backend.search(object_type="session",
                                         attribute="uuid",
                                         value=session_uuid,
                                         return_type="instance")

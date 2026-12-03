@@ -110,7 +110,9 @@ Do not send notification to all online hosts on new share permissions.
 Do not persist new share mounts on hosts.
 
 **disable** \[**--share-notify**\|**--no-share-notify**\] \[**--no-persist-mount**\] *role*  
-Disable a role without deleting it.
+Disable a role without deleting it. It grants nothing then, neither to
+its own tokens nor to those of the roles in it. They keep what they get
+in another way.
 
 **--share-notify**  
 Send notification to all online hosts on revoked share permissions.

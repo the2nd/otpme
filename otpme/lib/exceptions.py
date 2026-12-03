@@ -290,6 +290,9 @@ class UnsupportedCompressionType(OTPmeException):
 class LoginsLimited(OTPmeException):
     pass
 
+class LimitReached(OTPmeException):
+    pass
+
 class SiteNotTrusted(OTPmeException):
     pass
 

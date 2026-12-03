@@ -64,11 +64,10 @@ def register_config_params():
                         'share',
                         'node',
                     ]
+    # Only an admin may set the script (admin_only below). Checked in
+    # set_config_param(), not here: an empty value, which turns the
+    # script off, does not reach the setter.
     def script_setter(script_path, **kwargs):
-        if config.auth_token:
-            if not config.auth_token.is_admin():
-                msg = _("You must be admin to set <backup_script>.")
-                raise OTPmeException(msg)
         result = backend.search(object_type="script",
                                 attribute="rel_path",
                                 value=script_path,
@@ -103,6 +102,8 @@ def register_config_params():
                                     setter=script_setter,
                                     default_value=backup_script,
                                     orphans=uuid_orphans,
+                                    admin_only=True,
+                                    allow_empty=True,
                                     object_types=object_types)
     # What a failed pre hook of the backup script does. A pre hook is
     # there to get something ready, e.g. a database dump, and a backup

@@ -23,9 +23,6 @@ from otpme.lib.otpme_acl import check_acls
 from otpme.lib.otpme_acl import denied_msg
 from otpme.lib.job.callback import JobCallback
 from otpme.lib.typing import match_class_typing
-from otpme.lib.cache import assigned_host_cache
-from otpme.lib.cache import assigned_device_cache
-from otpme.lib.cache import assigned_token_cache
 from otpme.lib.protocols.utils import register_commands
 from otpme.lib.classes.otpme_object import OTPmeObject
 from otpme.lib.classes.otpme_object import name_len_setter
@@ -1300,7 +1297,6 @@ class AccessGroup(OTPmeObject):
         master = parents[-1]
         return master
 
-    @assigned_token_cache.cache_method()
     def is_assigned_token(
         self,
         token_uuid: str,
@@ -1308,7 +1304,10 @@ class AccessGroup(OTPmeObject):
         skip_disabled_groups: bool=True,
         check_parent_groups: bool=False,
         ):
-        """ Check if token is assigned to this acccessgroup. """
+        """ Check if token is assigned to this acccessgroup.
+
+        Not cached, see OTPmeObject.is_assigned_token().
+        """
         if token_uuid in self.tokens:
             return self.uuid
         for role_uuid in self.roles:
@@ -1333,7 +1332,6 @@ class AccessGroup(OTPmeObject):
                 return group.uuid
         return False
 
-    @assigned_host_cache.cache_method()
     def is_assigned_host(
         self,
         host_uuid: str,
@@ -1341,7 +1339,10 @@ class AccessGroup(OTPmeObject):
         skip_disabled_groups: bool=True,
         check_parent_groups: bool=False,
         ):
-        """ Check if host is assigned to this acccessgroup. """
+        """ Check if host is assigned to this acccessgroup.
+
+        Not cached, see OTPmeObject.is_assigned_token().
+        """
         if host_uuid in self.hosts:
             return self.uuid
         for role_uuid in self.roles:
@@ -1366,7 +1367,6 @@ class AccessGroup(OTPmeObject):
                 return group.uuid
         return False
 
-    @assigned_device_cache.cache_method()
     def is_assigned_device(
         self,
         device_uuid: str,
@@ -1374,7 +1374,10 @@ class AccessGroup(OTPmeObject):
         skip_disabled_groups: bool=True,
         check_parent_groups: bool=False,
         ):
-        """ Check if device is assigned to this acccessgroup. """
+        """ Check if device is assigned to this acccessgroup.
+
+        Not cached, see OTPmeObject.is_assigned_token().
+        """
         if device_uuid in self.devices:
             return self.uuid
         for role_uuid in self.roles:

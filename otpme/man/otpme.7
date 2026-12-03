@@ -54,6 +54,22 @@ For example, the bind DN
 selects the OTPme client "mailserver".
 So the mail server can only log in users with a token in the access group of the mail server.
 .PP
+An application can keep its LDAP connection open for a long time.
+So
+.B otpme\-ldapd
+checks the login again when the connection searches, at the latest 5 seconds after a change.
+The rules are the same as for a new login.
+The connection cannot read any more when one of these things happens:
+.IP \(bu 2
+The token, its user or the unit of the user is disabled or deleted.
+.IP \(bu 2
+The client or its access group is disabled or deleted.
+.IP \(bu 2
+The token is taken out of the access group.
+.PP
+Then the application must bind again.
+A user with \fBallow_disabled_login\fR can still read through a disabled client or access group, as at a new login.
+.PP
 OTPme has an
 .BR "SSO web portal" .
 Users log in there once and can then open the connected web applications without a new login.
@@ -376,7 +392,7 @@ There are these token types:
 \- mobile OTP (mOTP): the app makes the one-time password from a PIN and a secret.
 .IP \(bu 2
 .B otp_push
-\- the one-time password is sent to the user (push).
+\- a password, and a one-time password that is sent to the user, for example by SMS or by mail.
 .IP \(bu 2
 .B fido2
 \- hardware security keys and platform authenticators.
@@ -621,7 +637,7 @@ Assign a pool to a share, and only the nodes of this pool serve the share.
 .SS Policies
 A policy is a rule that OTPme applies to objects.
 You can add a policy to units, users, tokens, access groups and other objects.
-A policy on a unit applies to the objects in that unit.
+A policy on a unit applies to the objects in that unit, but \fBautodisable\fR disables the unit itself.
 .TP
 .B authonaction
 Ask for a new authentication before an action, for example before a user is deleted or an ACL is added.
@@ -840,6 +856,45 @@ A site can also enforce a parameter for all of its objects, see \fBforce_site_co
 Above the site nothing is asked: a realm holds no config parameters.
 The line \fIObject types\fR of each parameter says on which objects it can be set.
 .PP
+A list parameter takes one more value with \fB\-a\fR.
+\fB\-d\fR with a value takes one value out:
+.RS
+.B otpme\-unit config \-a \fIusers\fB device_token_roles \fIwlan\-users\fR
+.br
+.B otpme\-unit config \-d \fIusers\fB device_token_roles \fIwlan\-users\fR
+.RE
+When the last value is taken out, the parameter is removed, and the object gets the value from above again.
+On a site, the last value of a parameter with a default cannot be taken out.
+.PP
+Some parameters can be set empty.
+An empty value turns the parameter off for this object and the objects below it, even when a unit or the site above has a value:
+.RS
+.B otpme\-unit config \fIusers\fB device_token_roles \(dq\(dq
+.RE
+For a list it means no values, for example no roles.
+To get the value from above again, remove the parameter with \fB\-d\fR.
+These parameters can be set empty:
+\fBadmin_access_role\fR,
+\fBallow_confd_jobs\fR,
+\fBallow_inventory\fR,
+\fBallow_sso_token_recovery\fR,
+\fBbackup_script\fR,
+\fBdevice_token_roles\fR,
+\fBdevices_accessgroup\fR,
+\fBdevices_role\fR,
+\fBhost_sw_bundles\fR,
+\fBhosts_accessgroup\fR,
+\fBhosts_role\fR,
+\fBldap_on_request_attributes\fR,
+\fBoidc_default_scopes\fR,
+\fBpush_token_phone_prefixes\fR,
+\fBsso_allow_profile_edit\fR,
+\fBsso_profile_attributes\fR,
+\fBsso_token_deploy_accessgroups\fR,
+\fBsso_token_deploy_roles\fR,
+\fBuser_sw_bundles\fR and
+\fBvlans\fR.
+.PP
 When a site is created, OTPme writes the default of every parameter into that site.
 The site keeps these values.
 Two things follow from that.
@@ -959,7 +1014,23 @@ Object types: all tree objects (site, unit, user, token, ...), but not the realm
 .B ldap_verify_acls \fR(bool, default: true)
 Whether \fBotpme\-ldapd\fR checks the ACLs of the objects it hands out.
 With the check, an attribute only goes to a token that holds the ACL \fBview:attribute:\f(BIattr\fR on the object, or that is in \fBldif_whitelist_attributes\fR.
-Switch it off to let a token read every attribute of every object it can find, for example for a service account that syncs the directory.
+What users may see of each other is in the ACL group \fBREALM_USERS\fR, see
+.BR otpme\-aclgroup (1).
+.br
+Switch it off for a service account that reads many objects.
+Then the token finds every object, and gets the attributes in \fBldif_whitelist_attributes\fR and no others, whatever the ACLs say.
+So set that list on the token as well, with all the service needs.
+.br
+A search filter cannot test an attribute the token does not get, see \fBRFC 4511\fR (4.5.1.7).
+Without the check and with \fBmobile\fR not in the list, a search for \fB(mobile=0170*)\fR finds nothing, and a search for \fB(|(mail=joe*)(mobile=joe*))\fR finds what matches \fBmail\fR.
+.br
+Nobody gets \fBuserPassword\fR and \fBuserPKCS12\fR, not even an admin.
+An admin gets all others.
+.br
+\fBshow_ldif\fR and the \fBldif:\fR fields of \fBshow\fR follow the same rules.
+The photo cannot be an \fBldif:\fR field.
+Use \fBshow_ldif\fR with \fB\-a jpegPhoto\fR, or \fBdump_photo\fR, see
+.BR otpme\-user (1).
 .br
 The value is looked up at the token that asks, then at its user, its unit and its site.
 So you can switch it off for one token without opening the whole site.
@@ -991,22 +1062,33 @@ Object types: site, unit, user, token
 .B ldif_whitelist_attributes \fR(list, default: dn, objectClass, uid, cn, displayName, entryUUID, l, mail, mailLocalAddress)
 LDIF attributes that are handed out without the ACL \fBview:attribute:\f(BIattr\fR.
 Every other attribute only goes to a token that holds this ACL on the object.
+With \fBldap_verify_acls\fR set to false a token gets the attributes in the list and no others.
 .br
 A value on the token that asks wins, so one token can see more or less than the rest of the site.
 Without such a value the list comes from the site that answers the LDAP request (see \fBotpme\-ldapd\fR), not from the site of the object, and it applies to all objects of that site.
 .br
 The default is what an LDAP client needs to find an object at all.
-Make it shorter to hide the mail address, for example, or longer to show more attributes to every user that is logged in.
+What a user shows to all others is in the ACL group \fBREALM_USERS\fR, see
+.BR otpme\-aclgroup (1).
+To show users one more attribute, add it there.
+Make the list shorter to hide the mail address, for example.
+\fBuserPassword\fR and \fBuserPKCS12\fR cannot be in it, and \fBdn\fR and \fBobjectClass\fR always count as in it.
+Upper and lower case in attribute names does not matter.
+.br
 Add more values with \fB\-a\fR, remove single ones with \fB\-d\fR.
+A token has no list of its own at first, and its list replaces the one of the site.
+So set the whole list on a token.
+With \fB\-a\fR a token without a list gets only the value you add.
 .br
 Can only be changed by an admin.
 .br
 Object types: site, token
 .TP
 .B allow_non_admin_trash_empty \fR(bool, default: true)
-Whether tokens that are no admin may run \fBotpme\-trash empty\fR.
-If they may, they only empty the trash entries of their own token.
-If they may not, only admins can empty the trash.
+Whether tokens that are no admin may run \fBotpme\-trash empty\fR and \fBotpme\-trash del\fR.
+If they may, they only remove the trash entries of their own token.
+If they may not, only admins can remove entries from the trash for good.
+Restoring stays possible.
 The value is looked up at the token that asks, then at its user, its unit and its site.
 .br
 Object types: site, unit, user, token
@@ -1521,6 +1603,8 @@ The switch asks OTPme with that address, and the access group of the host says w
 .br
 You need the \fBadd:host\fR ACL on that access group to set this parameter, because the hosts are added to it later without another check.
 .br
+Set it empty on a unit and new hosts there go into no access group, even when the site names one.
+.br
 Object types: site, unit
 .TP
 .B hosts_role \fR(str)
@@ -1529,6 +1613,8 @@ The value is the name of a role that exists, and it must be a role of the same s
 You can also write it as \f(BIsite\fB/\f(BIrole\fR, which is how a role is shown.
 .br
 You need the \fBadd:host\fR ACL on that role to set this parameter, because the hosts are added to it later without another check.
+.br
+Set it empty on a unit and new hosts there go into no role, even when the site names one.
 .br
 Object types: site, unit
 .TP
@@ -1555,6 +1641,8 @@ The switch asks OTPme with the MAC address of the device, and this access group 
 .br
 You need the \fBadd:device\fR ACL on that access group to set this parameter, because the devices are added to it later without another check.
 .br
+Set it empty on a unit and new devices there go into no access group, even when the site names one.
+.br
 Object types: site, unit
 .TP
 .B devices_role \fR(str)
@@ -1563,6 +1651,8 @@ The value is the name of a role that exists, and it must be a role of the same s
 You can also write it as \f(BIsite\fB/\f(BIrole\fR, which is how a role is shown.
 .br
 You need the \fBadd:device\fR ACL on that role to set this parameter, because the devices are added to it later without another check.
+.br
+Set it empty on a unit and new devices there go into no role, even when the site names one.
 .br
 Object types: site, unit
 .SS Resolvers
@@ -1593,6 +1683,10 @@ Only where no VLAN of that site names the object is this parameter looked at, se
 .br
 The value is looked up at the token, then at the user, then at the host or device, then at the unit, then at the site.
 The first one found wins, so a VLAN on a token beats the one on the user or the site.
+.br
+Set it empty (\fB\(dq\(dq\fR) and no VLAN is sent for this object, even when its unit or site names one.
+The switch then puts the port into the VLAN it uses when it gets none.
+A VLAN that names the object or its role still wins.
 .br
 To assign a VLAN you need the \fBassign\fR ACL on the VLAN object.
 So you can give somebody the right to hand out one VLAN, and no other.
@@ -1753,7 +1847,7 @@ Object types: site, unit, user
 Whether a user accepts the terms of use of the SSO portal before an SSO token is set up for them.
 The portal then shows the terms with a box to tick, before the user chooses a token type.
 That is at the deploy of the first login (\fBotpme\-token enable_sso_deploy\fR), at a re\-deploy from the Settings page, and at an account recovery that creates the SSO token of a user who has none.
-A recovery that replaces an SSO token does not ask.
+A recovery that only replaces the SSO token of a user who has one does not show the terms: that user accepted them when the token was first set up.
 .br
 The terms are the info text of the site of the portal, one per language, see \fBinfo\fR in
 .BR otpme\-site (1).
@@ -1963,6 +2057,42 @@ A user of another site gets the Settings card only when this site lists the user
 .br
 Object types: site, unit, user
 .TP
+.B sso_allow_otp_push \fR(bool, default: true)
+Whether OTP push tokens may be used to sign in to the SSO portal.
+.br
+Set it to false to refuse them there.
+It is checked before the token is verified, so no OTP is sent.
+A new authentication with such a token is refused, too.
+Other access groups are not affected.
+.br
+For a user of another site both the user's own value and this site have to allow it.
+.br
+It resolves fail\-open: only an explicit false blocks.
+.br
+Object types: site, unit, user
+.TP
+.B sso_allow_otp_push_mgmt \fR(bool, default: false)
+Whether a user may manage their own OTP push tokens on the Settings page of the SSO portal: adding, enabling and disabling, deleting, making one the default token, and setting a new push password or a new address on one.
+\fBsso_allow_otp_push\fR has to allow such tokens, too.
+.br
+A new token and a new address only count when the user types in the OTP that was sent there.
+Until then a token keeps its old address.
+These OTPs are counted per user, see \fBotp_push_max_per_hour\fR.
+.br
+When the address changes, OTPme sends a notice to the old one.
+That needs \fBpush_token_mail_from\fR and the \fBsmtp_relay_*\fR parameters.
+An old phone number gets no notice, and neither does a change of the attribute in the profile.
+.br
+A new push password needs no current one.
+The proof is the fresh authentication of \fBdeploy_otp_push_token_reauth\fR.
+.br
+Making one the default token also needs the current default token to be one the portal manages, see
+.BR sso_allow_totp_mgmt .
+.br
+A user of another site only gets the card where both sites list each other in \fBsso_allow_otp_push_trusts\fR.
+.br
+Object types: site, unit, user
+.TP
 .B sso_allow_totp_mgmt \fR(bool, default: false)
 Whether a user may manage their own authenticator apps on the Settings page of the SSO portal: listing, adding, enabling and disabling, deleting, making one the default token, and setting a new PIN on one.
 It only works on top of
@@ -1972,7 +2102,7 @@ which still has to allow TOTP.
 It is off by default, because which credentials a user may add or remove on their own is something an install should hand out deliberately.
 Signing in with a TOTP token is not affected.
 .br
-Making one the default token also needs the current default token to be one the portal manages: FIDO2, tiqr or TOTP, each with its own
+Making one the default token also needs the current default token to be one the portal manages: FIDO2, tiqr, TOTP or OTP push, each with its own
 .B sso_allow_*_mgmt
 on.
 A default token the administrator chose is never replaced or renamed from the Settings page.
@@ -2037,6 +2167,45 @@ and
 which look at the token the user already has.
 .br
 Object types: site, unit, user, token
+.TP
+.B sso_allow_otp_push_deploy \fR(bool, default: false)
+Whether an OTP push token may be chosen when the portal hands a user a new SSO token.
+That happens on the deploy page of a first login, and for the new token of a token recovery.
+\fBsso_allow_otp_push\fR has to allow it, too.
+.br
+The user chooses where the OTP goes and a push password, which the password policy has to accept.
+Then an OTP is sent there, and the token is only changed when the user types it in.
+After three wrong ones the user has to start again.
+.br
+The page offers what \fBpush_token_types\fR and the other \fBpush_token_*\fR parameters allow, and only addresses the user has.
+Without any it does not offer the type.
+.br
+The OTPs of a deploy are counted per user, see \fBotp_push_max_per_hour\fR.
+.br
+It does not say whether a recovery runs at all.
+That is decided by
+.B allow_sso_account_recovery
+and
+.BR allow_sso_token_recovery ,
+which look at the token the user already has.
+To give a user with an OTP push token a new one, \fBotp_push\fR has to be in the second one.
+.br
+Object types: site, unit, user, token
+.TP
+.B sso_allow_otp_push_trusts \fR(list)
+Comma\-separated list of sites this site trusts with setting up and managing OTP push tokens of users of other sites.
+It has to be set on
+.B both
+sites: on the site of the portal it lists the home sites of the users, on the home site the sites of the portals.
+.br
+The site of the portal sees the push password and hands on the address.
+Whoever controls it could put in an address of their own, get the OTP there and sign in as the user.
+So the home site only accepts such a request from a site in its list.
+.br
+Users of this site need no entry.
+Signing in with a push token is not affected.
+.br
+Object types: site
 .TP
 .B sso_allow_tiqr_deploy \fR(bool, default: false)
 Whether tiqr may be chosen when the portal hands a user a new SSO token.
@@ -2173,7 +2342,9 @@ Object types: site, unit, user
 .B sso_max_tiqr_token \fR(int)
 .TP
 .B sso_max_totp_token \fR(int)
-How many security keys, passkeys, tiqr phones or authenticator apps one user may hold in the Settings card of an SSO portal, between 1 and 128.
+.TP
+.B sso_max_otp_push_token \fR(int)
+How many security keys, passkeys, tiqr phones, authenticator apps or OTP push tokens one user may hold in the Settings card of an SSO portal, between 1 and 128.
 Unset means no limit.
 .br
 Counted are the tokens the card lists: the ones added at this portal, and the default token when it is of that type.
@@ -2419,6 +2590,13 @@ Restoring one puts the token back with its secret and its PIN, so the app still 
 .br
 Object types: site, unit, user
 .TP
+.B add_otp_push_token_to_trash \fR(bool, default: true)
+The same for an OTP push token the user deletes on the Settings page.
+Restoring one puts the token back with its push password and its push target.
+An address in the token is the one it had when it was deleted, so check it first.
+.br
+Object types: site, unit, user
+.TP
 .B sso_allow_login_token_redeploy \fR(bool, default: true)
 Whether a user may deploy their login token again from the Settings page of the SSO portal.
 That replaces it with a new token, of a type the
@@ -2478,6 +2656,12 @@ The same before an authenticator app is added, see
 .br
 Object types: site, unit, user
 .TP
+.B deploy_otp_push_token_reauth \fR(bool, default: true)
+The same before an OTP push token is added and before it gets a new address or push password, see
+.BR deploy_fido2_token_reauth .
+.br
+Object types: site, unit, user
+.TP
 .B deploy_device_token_reauth \fR(bool, default: true)
 The same before a device token is added, see
 .BR deploy_fido2_token_reauth .
@@ -2492,6 +2676,9 @@ The same before an attribute or the photo is changed on the Profile page, see
 .BR sso_allow_profile_edit .
 .br
 That is no credential, but a mail address or a phone number can be where a password reset or a second factor is sent to.
+.br
+An attribute the OTP of an OTP push token of the user goes to always needs it, whatever the parameter says.
+For a user of another site with such a token that is every attribute, as the site of the portal does not know where the OTP goes.
 .br
 Object types: site, unit, user
 .TP
@@ -2712,12 +2899,17 @@ Object types: site, unit, client
 .B oidc_avatar_dimensions \fR(str, default: 300x300)
 The size, as \fIwidth\fBx\fIheight\fR in pixels, in which a client gets the user's photo that the \fBpicture\fR claim points to.
 .br
-The URL of that claim carries the client:
+The URL of that claim carries the client and a signature:
 .RS
 .PP
-.I /oidc/avatar/<client_uuid>/<user_uuid>.jpg
+.I /oidc/avatar/<client_uuid>/<user_uuid>/<signature>.jpg
 .RE
 .IP
+Nobody logs in there.
+Whoever has the URL gets the photo, and without the signature nobody does.
+The signature is made with the \fBsso_secret\fR of the site.
+Changing this secret ends the old URLs, and a client gets a new one at the next login.
+.br
 The photo is resized when it is fetched, the same way as for
 .BR user_photo_dimensions .
 .br
@@ -2725,8 +2917,6 @@ The default is the square Nextcloud wants.
 Set it to the value of
 .B user_photo_dimensions
 for a client that should get the photo as it is stored.
-.br
-The URL is not authenticated: whoever puts another client into it gets the same photo in that client's size.
 .br
 Object types: site, unit, client
 .TP
@@ -3483,7 +3673,10 @@ Object types: site, unit, node, share
 .TP
 .B smtp_relay_server \fR(str, default: 127.0.0.1)
 The SMTP relay OTPme hands its mails to.
-Every mail goes through it: the backup reports, the recovery mail of the SSO portal, and whatever comes later.
+Every mail goes through it: the backup reports, the recovery mail of the SSO portal, the OTPs of push tokens, and whatever comes later.
+.br
+Only an admin can change this and the other \fBsmtp_relay_*\fR parameters.
+Who can change the relay of a unit gets the mails of its users.
 .br
 Object types: site, unit, node, share
 .TP
@@ -3565,7 +3758,8 @@ A post hook that fails is logged.
 The default is the
 .B backup_script.sh
 that OTPme ships, in the default scripts unit.
-Only an admin may set this parameter.
+Set it empty and no script runs for this node or share.
+Only an admin may set, empty or remove this parameter.
 .br
 Object types: site, unit, share, node
 .TP
@@ -3698,9 +3892,87 @@ in
 .br
 Object types: site, unit, user
 .TP
+.B otp_push_max_per_hour \fR(int, default: 5)
+How many OTPs an OTP push token sends within an hour, for all access groups together.
+After that the push password is counted as a failed login.
+\fB0\fR is no limit.
+.br
+The push password alone is not a failed login.
+So without a limit a program that has it stored would have OTPs sent again and again.
+.br
+The OTPs that are sent to set up a token in the SSO portal have a count of their own, per user.
+.br
+Object types: site, unit, user, token
+.TP
+.B push_token_types \fR(list, default: mail)
+How the OTP of an OTP push token may be sent: \fBmail\fR, \fBsms\fR.
+A token of a type that is not in the list sends nothing.
+For \fBsms\fR you need a script that sends them.
+.br
+Object types: site, unit, user, token
+.TP
+\fBpush_token_mail_attribute\fR, \fBpush_token_phone_attribute\fR (str)
+The attribute of the user that has the mail address or the phone number the OTP is sent to, e.g. \fBotpmeRecoveryMail\fR if the user needs the OTP to read the mails of the other address.
+.br
+With it the target of the token does not count, not even an address in the token.
+A user who has no address in this attribute gets no OTP.
+OTPme does not use another one.
+.br
+Without it the token says where the OTP goes, see \fBpush_target\fR in
+.BR otpme\-token (1).
+.br
+Object types: site, unit, user, token
+.TP
+.B push_token_custom_address \fR(bool, default: false)
+Whether somebody who is not an admin may set an address of its own for a token, see \fBpush_target\fR in
+.BR otpme\-token (1).
+.br
+Object types: site, unit, user
+.TP
+.B push_token_phone_prefixes \fR(list)
+What such a phone number has to start with, e.g. \fB+49\fR.
+Without a prefix no number is allowed: somebody could set one that costs a lot.
+.br
+Object types: site, unit, user
+.TP
+.B push_token_mail_from \fR(str)
+The sender of the mail with the OTP.
+There is no default: without a sender the script that OTPme ships sends no mail, and the login says so in the log.
+.br
+Object types: site, unit
+.TP
 .B default_otp_push_script \fR(str)
 The script that sends the OTP of an OTP push token to the user, e.g. by SMS or by mail.
-It is set as a path relative to the scripts unit, and the default is the \fBpush_script.sh\fR that OTPme ships.
+It is set as a path, e.g. \fBscripts/send_otp.sh\fR.
+The default is \fBscripts/push_script.sh\fR, which OTPme ships and which sends it by mail.
+It needs
+.BR curl (1)
+on the nodes and \fBpush_token_mail_from\fR, and uses the \fBsmtp_relay_*\fR parameters.
+With \fBsmtp_relay_port\fR 465 it uses SMTP over TLS.
+With a relay on another machine and \fBsmtp_relay_starttls\fR the node has to know the CA of its certificate.
+.br
+A site from before 0.3.0a295 has a script that sends nothing.
+Replace it with \fBotpme\-script add \-r scripts/push_script.sh\fR and the file pip installed, \fI/opt/otpme/lib/python3.11/site\-packages/etc/otpme/scripts/push_script.sh\fR.
+.br
+It is written to the token when the token is added, so a change is for new tokens only.
+\fBotpme\-token push_script\fR changes it for one token.
+What the script gets is in
+.BR otpme\-token (1).
+.br
+Only an admin can change it: this script gets the access data below.
+Who may edit the script can read them.
+.br
+Object types: site, unit
+.TP
+\fBpush_token_api_url\fR, \fBpush_token_api_username\fR, \fBpush_token_api_key\fR, \fBpush_token_api_password\fR (str)
+The access data of the SMS or mail gateway, for the script of \fBdefault_otp_push_script\fR.
+Set the ones the gateway needs.
+.br
+Only an admin can change them.
+The key and the password are stored encrypted with the key of the site, and \fBshow_config\fR does not show them.
+.br
+Make a system user for the script, see \fBPUSH_SCRIPT_USER\fR in
+.BR otpme.conf (5).
 .br
 Object types: site, unit
 .SS YubiKey HMAC Tokens

@@ -956,6 +956,174 @@ msgstr ""
 msgid "One-Time Password"
 msgstr ""
 
+#: templates/otp_push.html:10
+msgid "We sent you a one-time password. Please enter it here."
+msgstr ""
+
+#: views.py
+msgid "This way to send the one-time password is not allowed."
+msgstr ""
+
+#: views.py
+msgid "Too many one-time passwords were sent. Please try again later."
+msgstr ""
+
+#: views.py
+msgid "The one-time password could not be sent."
+msgstr ""
+
+#: views.py
+msgid "The one-time password is no longer valid. Please start again."
+msgstr ""
+
+#: views.py
+msgid "SMS to another number"
+msgstr ""
+
+#: views.py
+msgid "E-mail to another address"
+msgstr ""
+
+#: views.py
+msgid "SMS to"
+msgstr ""
+
+#: views.py
+msgid "E-mail to"
+msgstr ""
+
+#: templates/deploy.html
+msgid "Please enter the address or phone number."
+msgstr ""
+
+#: templates/deploy.html
+msgid "Please enter the one-time password we sent you."
+msgstr ""
+
+#: templates/deploy.html
+msgid "Sending one-time password..."
+msgstr ""
+
+#: templates/deploy.html
+msgid "One-Time Password by Message"
+msgstr ""
+
+#: views.py
+msgid "Push tokens are not enabled."
+msgstr ""
+
+#: templates/settings.html views.py
+msgid "Failed to list push tokens."
+msgstr ""
+
+#: views.py
+msgid "No address: no one-time password can be sent"
+msgstr ""
+
+#: templates/settings.html views.py
+msgid "Failed to delete push token."
+msgstr ""
+
+#: templates/settings.html views.py
+msgid "Failed to update push token."
+msgstr ""
+
+#: templates/push_steps.html
+msgid "Please enter a name."
+msgstr ""
+
+#: templates/push_steps.html templates/settings.html
+msgid "Name"
+msgstr ""
+
+#: templates/push_steps.html templates/settings.html
+msgid "e.g. my mail, my mobile"
+msgstr ""
+
+#: templates/settings.html
+msgid "No push tokens set up yet."
+msgstr ""
+
+#: templates/settings.html
+msgid "Push token added."
+msgstr ""
+
+#: templates/settings.html
+msgid "The address was changed."
+msgstr ""
+
+#: templates/settings.html
+msgid "There is no address a one-time password could be sent to."
+msgstr ""
+
+#: templates/settings.html
+msgid "Change address"
+msgstr ""
+
+#: templates/settings.html
+msgid "New address for \"{name}\". We send a one-time password there, and the old address stays until you enter it."
+msgstr ""
+
+#: templates/settings.html
+msgid "New password for \"{name}\"."
+msgstr ""
+
+#: templates/settings.html
+msgid "Delete push token \"{name}\"?"
+msgstr ""
+
+#: templates/settings.html
+msgid "Push token deleted."
+msgstr ""
+
+#: templates/settings.html
+msgid "Sign in with a password of your own. Then we send you a one-time password."
+msgstr ""
+
+#: templates/settings.html
+msgid "Add push token"
+msgstr ""
+
+#: templates/settings.html
+msgid "Push tokens"
+msgstr ""
+
+#: templates/deploy.html
+msgid "Set Up One-Time Password by Message"
+msgstr ""
+
+#: templates/deploy.html
+msgid "Send the one-time password by"
+msgstr ""
+
+#: templates/deploy.html
+msgid "Address or phone number"
+msgstr ""
+
+#: templates/deploy.html
+msgid "e.g. alice@example.org or +491701234567"
+msgstr ""
+
+#: templates/deploy.html
+msgid "Choose a password"
+msgstr ""
+
+#: templates/deploy.html
+msgid "You sign in with this password. Then we send you a one-time password."
+msgstr ""
+
+#: templates/deploy.html
+msgid "Send one-time password"
+msgstr ""
+
+#: views.py
+msgid "Wrong one-time password."
+msgstr ""
+
+#: views.py
+msgid "The one-time password is no longer valid. Please sign in again."
+msgstr ""
+
 #: templates/deploy.html:152 templates/recover_complete.html:163
 msgid "Enter OTP from app"
 msgstr ""

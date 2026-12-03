@@ -710,6 +710,74 @@ def verify(uuid, acl_list, acl, force_acl_check=False, need_exact_acl=False,
 
     return access_granted
 
+class AttributeVerifier(object):
+    """ Which LDIF attributes a token may see, for many objects.
+
+    The answer is the one verify() gives for view:attribute:<attribute>.
+    But verify() is asked for one attribute of one object, and puts the
+    ACL groups in and asks for the roles of the token each time. Most
+    objects of a search have the same ACLs for the token, they came down
+    from the same unit. So the ACLs of the token and its roles are taken
+    out of those of the object, and what they grant is found out once.
+
+    For one search and not longer: it knows nothing of a change of the
+    token, its roles or an ACL group. """
+    def __init__(self, auth_token):
+        self.auth_token = auth_token
+        self.need_acls, \
+        self.access_granted = check_access(auth_token=auth_token)
+        self.owners = frozenset()
+        self.token_roles = []
+        # Object type and the ACLs of the token -> attribute -> answer.
+        self.answers = {}
+        if not self.need_acls:
+            return
+        if not self.auth_token:
+            self.auth_token = config.auth_token
+        self.token_roles = self.auth_token.get_roles(return_type="uuid",
+                                                    recursive=True)
+        self.owners = frozenset([self.auth_token.uuid] + list(self.token_roles))
+
+    def get_answers(self, acl_list, object_type):
+        """ What is known for objects with these ACLs: the ACLs to check
+        and a dict with the answer for each attribute. """
+        own_acls = tuple([x for x in acl_list or []
+                        if x.split(":", 2)[1] in self.owners])
+        key = (object_type, own_acls)
+        try:
+            return self.answers[key]
+        except KeyError:
+            pass
+        answers = (expand_aclgroups(own_acls, object_type), {})
+        self.answers[key] = answers
+        return answers
+
+    def get_visible(self, attributes, acl_list, object_type):
+        """ Those of the attributes the token may see on an object with
+        these ACLs. """
+        if not self.need_acls:
+            if self.access_granted:
+                return list(attributes)
+            return []
+        own_acls, answers = self.get_answers(acl_list, object_type)
+        visible = []
+        for x_attr in attributes:
+            try:
+                answer = answers[x_attr]
+            except KeyError:
+                answer = False
+                for x_acl in own_acls:
+                    if check_acl(acl=x_acl,
+                                verify_acl=f"view:attribute:{x_attr}",
+                                auth_token=self.auth_token,
+                                token_roles=self.token_roles):
+                        answer = True
+                        break
+                answers[x_attr] = answer
+            if answer:
+                visible.append(x_attr)
+        return visible
+
 def check_acl(acl, verify_acl, token_roles, need_exact_acl=False, auth_token=None):
     """ Actually check the given ACL.
 

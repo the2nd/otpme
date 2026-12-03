@@ -554,7 +554,7 @@ cmd_help = {
 
 
     'auth_script'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-token auth_script {token} {auth_script}'),
+                    '_cmd_usage_help' : _('Usage: otpme-token auth_script {token} {auth_script} [-- script_options]'),
                     'cmd'   :   '<|object|> <"auth_script"> ["script_options"]',
                     '_help' :   {
                                     'cmd'                   : _('Change token authorization script.'),

@@ -72,6 +72,8 @@
           {{ gettext("Security Key (FIDO2)") }}
           {% elif tt == "tiqr" %}
           {{ gettext("Smartphone Authentication App (tiqr)") }}
+          {% elif tt == "otp_push" %}
+          {{ gettext("One-Time Password by Message") }}
           {% else %}
           {{ tt|upper }}
           {% endif %}
@@ -84,6 +86,8 @@
         {{ gettext("Register Security Key") }}
         {% elif deploy_token_types[0] == "tiqr" %}
         {{ gettext("Set Up Smartphone Authentication App") }}
+        {% elif deploy_token_types[0] == "otp_push" %}
+        {{ gettext("Set Up One-Time Password by Message") }}
         {% else %}
         {{ gettext("Set Up Authenticator App") }}
         {% endif %}
@@ -130,6 +134,11 @@
       </div>
     </div>
 
+    {% if push_options %}
+    <!-- Step 1c: a push token. -->
+    {% include "push_steps.html" %}
+    {% endif %}
+
     <!-- Step 2a: QR code for OATH tokens -->
     <div id="step-qrcode" class="is-hidden">
       <div class="qr-container"><img id="qrcodeImg" src="" alt="{{ gettext('QR Code') }}" class="img-pixelated"></div>
@@ -149,7 +158,7 @@
       <p class="deploy-hint">{{ gettext("You sign in with this PIN followed by the code from the app.") }}</p>
 
       <label for="otpInput">{{ gettext("One-Time Password") }}</label>
-      <input type="text" id="otpInput" maxlength="10" autocomplete="one-time-code" placeholder="{{ gettext('Enter OTP from app') }}">
+      <input type="password" id="otpInput" maxlength="10" autocomplete="one-time-code" placeholder="{{ gettext('Enter OTP from app') }}">
       <button type="button" id="verifyBtn" class="btn btn-primary w-full">{{ gettext("Verify & Activate") }}</button>
     </div>
 
@@ -158,5 +167,6 @@
   </div>
 </div>
 
+<script src="{{ url_for('static', filename='push_deploy.js') }}"></script>
 <script src="{{ url_for('static', filename='deploy.js') }}"></script>
 {% endblock %}

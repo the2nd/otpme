@@ -286,10 +286,11 @@ apt-get install python3.11-venv python3-dev build-essential cmake gcc gobjc++ \
     dbus-x11 fuse3 libpam-python ykcs11 pwgen
 ```
 
-Only on a node, for RADIUS and the floating IP of the cluster:
+Only on a node, for RADIUS, the floating IP of the cluster and the mails of
+push tokens:
 
 ```bash
-apt-get install freeradius freeradius-python3 haproxy
+apt-get install freeradius freeradius-python3 haproxy curl
 ```
 
 OTPme starts PostgreSQL, Redis, FreeRADIUS and HAProxy itself, with its own

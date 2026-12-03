@@ -234,6 +234,7 @@ def register_config_params():
     config.register_config_parameter(name="allow_confd_jobs",
                                     ctype=list,
                                     warn_if_exists=True,
+                                    allow_empty=True,
                                     setter=token_role_list_setter,
                                     getter=token_role_list_getter,
                                     orphans=uuid_orphans,

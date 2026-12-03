@@ -1132,6 +1132,13 @@ def show_objects(object_type, realm=None, site=None, search_regex=None,
     x_output_fields = list(table_headers)
     field_syntax_err = "Cannot mix normal and +/- field commands."
     for f in list(output_fields):
+        # An ldif: column is read from the index, and the photo of a
+        # user is not in it: it is an object of its own, see
+        # data_objects/photo.py. So the column was always empty, also
+        # for a user with a photo. A picture in a table is no use anyway.
+        if f.lstrip("+-").lower() == "ldif:jpegphoto":
+            msg = _("The photo cannot be shown as a field. Use show_ldif with -a jpegPhoto, or dump_photo.")
+            return callback.error(msg)
         if f.startswith("+") or f.startswith("-"):
             if normal_field_cmd:
                 return callback.error(field_syntax_err)
@@ -1276,14 +1283,6 @@ def show_objects(object_type, realm=None, site=None, search_regex=None,
     if verify_acls is None:
         verify_acls = write_acls + read_acls
         return_acls = list(verify_acls)
-        # An LDIF attribute is shown as ldapd hands it out: on the
-        # whitelist, or with "view:attribute:<attr>" on the object. The
-        # search returns only the ACLs it is asked for.
-        if additional_fields:
-            return_acls.append("view:attribute")
-            for x_field in additional_fields:
-                x_attribute = x_field.split(":", 1)[1]
-                return_acls.append(f"view:attribute:{x_attribute}")
 
     # If we will show only objects the user has edit permissions on
     # we do not have to query for any "view-only" ACLs. This way the
@@ -1375,11 +1374,20 @@ def show_objects(object_type, realm=None, site=None, search_regex=None,
         acl_checker = ACLChecker(acls)
         return acl_checker.check_acl
 
-    # The LDIF attributes anybody may read, see get_ldif().
-    ldif_whitelist = []
+    # An LDIF attribute is shown as ldapd hands it out, see LDIFViewer.
+    ldif_viewer = None
+    ldif_acls = {}
     if additional_fields:
-        from otpme.lib.classes.otpme_object import get_ldif_whitelist_attributes
-        ldif_whitelist = get_ldif_whitelist_attributes()
+        from otpme.lib.classes.otpme_object import LDIFViewer
+        ldif_viewer = LDIFViewer()
+        if ldif_viewer.attribute_verifier is not None and object_order:
+            # The ACLs as they are, it finds out what they grant. One
+            # query for all objects.
+            ldif_acls = backend.search(object_type=object_type,
+                                    attribute="uuid",
+                                    values=object_order,
+                                    return_raw_acls=True,
+                                    return_attributes=['read_oid'])['acls']
 
     rows = []
     if object_order:
@@ -1417,14 +1425,10 @@ def show_objects(object_type, realm=None, site=None, search_regex=None,
         # Add additional output fields.
         for attr in additional_fields:
             ldif_attribute = attr.split(":", 1)[1]
-            if ldif_attribute not in ldif_whitelist:
-                attr_acls = []
-                if object_acls is not None:
-                    attr_acls = object_acls.get(x_uuid, [])
-                attr_checker = ACLChecker(attr_acls)
-                if not attr_checker.check_acl(f"view:attribute:{ldif_attribute}"):
-                    x_row.append("-")
-                    continue
+            if not ldif_viewer.get_visible([ldif_attribute], object_type,
+                                        ldif_acls.get(x_uuid, [])):
+                x_row.append("-")
+                continue
             try:
                 attr_value = result[x_uuid][attr]
             except Exception:

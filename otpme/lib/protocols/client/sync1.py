@@ -223,6 +223,42 @@ def validate_received_object(src_site, o):
         msg = msg.format(src_site=src_site, object_id=object_id)
         raise OTPmeException(msg)
 
+# What get_sites hands out: the realm, the sites and what is needed to
+# start a sync of them.
+SITES_OBJECT_TYPES = ("realm", "site", "unit", "node", "ca")
+
+def keep_local_settings(cur_object, new_object, callback):
+    """ Give a realm or site received from another site what is ours to
+    say about it.
+
+    Set on the instance, and not by the commands (enable_auth() etc.):
+    those write the object and hand it to the cluster. The caller writes
+    the received config over it right after, on this node alone, and the
+    nodes had different objects (2026-11-30). """
+    if cur_object.description != new_object.description:
+        new_object.description = cur_object.description
+        new_object.update_extensions("change_description",
+                                    callback=callback)
+        new_object.update_index('description', new_object.description)
+    for attribute in ("auth_enabled", "sync_enabled"):
+        value = bool(getattr(cur_object, attribute))
+        if value != bool(getattr(new_object, attribute)):
+            setattr(new_object, attribute, value)
+            new_object.update_index(attribute, value)
+
+def update_realm_data(logger):
+    """ Update realm data cache. """
+    from otpme.lib import set_realm_site
+    try:
+        set_realm_site()
+    except Exception as e:
+        log_msg = _("Failed to set realm/site: {error}", log=True)[1]
+        log_msg = log_msg.format(error=e)
+        logger.critical(log_msg)
+        return False
+    # Update realm data cache file.
+    config.update_realm_data()
+
 class OTPmeSyncP1(OTPmeClient1):
     """ Class that implements sync client for protocol OTPme-sync-1.0. """
     def __init__(self, **kwargs):
@@ -2830,11 +2866,222 @@ class OTPmeSyncP1(OTPmeClient1):
 
         return exit_status
 
+    def sync_sites(self, realm, site, request_site_cert=False,
+        object_types=SITES_OBJECT_TYPES, need_cluster_status=True):
+        """ Get the realm and the sites from the peer, the master node of
+        the given site, and write them. False if it did not give them.
+
+        <object_types> limits what is written. <need_cluster_status>:
+        without it nothing that is here already is written, because who
+        the master node is must be sane. A node that starts knows it, and
+        has no cluster status yet (clusterd).
+
+        Nothing is deleted. What was done is in self.sites_status.
+
+        The caller holds the sync lock, hostd does so for all sites. """
+        from otpme.lib import host
+        self.sites_status = {
+                        # The sites the peer named.
+                        'sites'                 : [],
+                        'added'                 : 0,
+                        'updated'               : 0,
+                        'update_realm_ca_data'  : False,
+                        }
+        peer_site = backend.get_object(object_type="site",
+                                        realm=realm,
+                                        name=site)
+        if not peer_site:
+            msg = _("Unknown site: {realm}/{site}")
+            msg = msg.format(realm=realm, site=site)
+            raise OTPmeException(msg)
+
+        # Get sync parameters.
+        this_host = backend.get_object(uuid=config.uuid)
+        sync_params = this_host.get_sync_parameters(config.realm, site,
+                                                    self.connection.peer.uuid)
+
+        # Get sites from master node. With what our code reads: the
+        # peer takes the objects down to it where it stores a newer
+        # version.
+        command_args = dict(sync_params)
+        command_args['config_versions'] = config.get_config_versions()
+        status, \
+        status_code, \
+        response, \
+        binary_data = self.connection.send("get_sites", command_args=command_args)
+
+        if status_code != status_codes.OK:
+            log_msg = _("Error receiving sites list: {site}: {response}", log=True)[1]
+            log_msg = log_msg.format(site=peer_site.oid, response=response)
+            self.logger.warning(log_msg)
+            return False
+
+        site_certs = []
+        update_site_certs = False
+        # Get sites and their objects from response.
+        for x in response:
+            site_oid = oid.get(object_id=x)
+            sub_site = False
+            if site_oid.name.startswith(f"{peer_site.oid.name}."):
+                sub_site = True
+            if config.realm_master_node:
+                if site_oid.site != peer_site.oid.site:
+                    if not sub_site:
+                        log_msg = _("Uuuh received wrong site object from site: {site}: {site_oid}", log=True)[1]
+                        log_msg = log_msg.format(site=peer_site.oid, site_oid=site_oid)
+                        self.logger.critical(log_msg)
+                        continue
+            # Remember site we synced
+            self.sites_status['sites'].append(site_oid)
+            # Load, verify and write all site objects.
+            for x_id, encoded_config, object_checksum in response[site_oid]:
+                # Get object ID.
+                object_id = oid.get(object_id=x_id)
+                # Check for valid object type.
+                object_type = object_id.object_type
+                if object_type not in SITES_OBJECT_TYPES:
+                    log_msg = _("Received not permitted object from sites sync: {object_id}", log=True)[1]
+                    log_msg = log_msg.format(object_id=object_id)
+                    self.logger.critical(log_msg)
+                    continue
+                if object_type not in object_types:
+                    continue
+                # Get object config.
+                object_config = json.decode(encoded_config, encoding="hex")
+                # Load instance.
+                try:
+                    new_object = backend.get_instance_from_oid(object_id, object_config)
+                except Exception as e:
+                    log_msg = _("Failed to load object: {object_id}: {error}", log=True)[1]
+                    log_msg = log_msg.format(object_id=object_id, error=e)
+                    self.logger.critical(log_msg)
+                    continue
+                # Make sure the object is valid.
+                try:
+                    validate_received_object(site_oid, new_object)
+                except Exception as e:
+                    log_msg = _("Received invalid object: {error}", log=True)[1]
+                    log_msg = log_msg.format(error=e)
+                    self.logger.critical(log_msg)
+                    continue
+
+                # Get OID.
+                x_oid = new_object.oid
+                # Get object config to write to backend.
+                object_config = new_object.object_config.copy()
+                # Get current object.
+                cur_object = backend.get_object(object_id=x_oid)
+                if cur_object:
+                    # No need to update object if checksum matches.
+                    sync_checksum = backend.get_sync_checksum(x_oid)
+                    if not request_site_cert:
+                        if sync_checksum == object_checksum:
+                            continue
+                    # We to stop if cluster is not ready, because we need a
+                    # sane master node status.
+                    if self.host_type == "node":
+                        if need_cluster_status:
+                            if not config.cluster_status:
+                                break
+                    # Dont update sub sites from parent sites. Sub sites are synced
+                    # from their own sites.
+                    if config.realm_master_node:
+                        if sub_site:
+                            continue
+                    # Nor our own sub sites from the master site: we
+                    # added them and hold them whole, the master site
+                    # has the reduced copy. Taking it, the parent site
+                    # lost what makes it the parent (SUB).
+                    # The sites send their units and CA too.
+                    if self.host_type == "node":
+                        if object_type == "site":
+                            if peer_site.uuid != config.site_uuid:
+                                if cur_object.sub == config.site_uuid:
+                                    continue
+                    if config.master_node:
+                        # Realm/site objects need some special handling (e.g.
+                        # preserve auth/sync settings.
+                        if object_type == "realm" or object_type == "site":
+                            callback = config.get_callback()
+                            callback.disable()
+                            keep_local_settings(cur_object, new_object,
+                                                callback=callback)
+                            # Update object config.
+                            new_object.update_object_config()
+                            # Get object config of updated object.
+                            object_config = new_object.object_config.copy()
+                    # Update sync checksum of object.
+                    object_config['SYNC_CHECKSUM'] = object_checksum
+                    self.sites_status['updated'] += 1
+                    log_msg = _("Updating object: {oid}", log=True)[1]
+                    log_msg = log_msg.format(oid=x_oid)
+                    self.logger.info(log_msg)
+                    if self.host_type == "node":
+                        if config.master_node:
+                            if request_site_cert:
+                                update_site_certs = True
+                        else:
+                            update_site_certs = True
+                else:
+                    # Do not (re)-add own sub site from master site (e.g. delete on this site).
+                    if not config.realm_master_node:
+                        if sub_site:
+                            continue
+                    log_msg = _("Adding new object: {oid}", log=True)[1]
+                    log_msg = log_msg.format(oid=x_oid)
+                    self.logger.info(log_msg)
+                    self.sites_status['added'] += 1
+                    update_site_certs = True
+
+                # Write object to backend. We cannot use new_object._write() because this
+                # triggers other things we do not want/need on sync.
+                try:
+                    backend.write_config(object_id=x_oid,
+                                    object_config=object_config,
+                                    full_data_update=True,
+                                    full_acl_update=True,
+                                    full_index_update=True,
+                                    full_ldif_update=True)
+                except Exception as e:
+                    log_msg = _("Failed to write object: {oid}: {error}", log=True)[1]
+                    log_msg = log_msg.format(oid=x_oid, error=e)
+                    self.logger.critical(log_msg)
+                    config.raise_exception()
+                # For CAs we have to update CA data and reload daemons.
+                if object_type == "ca":
+                    self.sites_status['update_realm_ca_data'] = True
+                if object_type == "site":
+                    if request_site_cert:
+                        update_site_certs = True
+                    if update_site_certs:
+                        site_certs.append({
+                                        'name'  : new_object.name,
+                                        'realm' : new_object.realm,
+                                        'cert'  : new_object.cert,
+                                    })
+
+        # Update site certs.
+        if update_site_certs:
+            host.update_data(site_certs=site_certs,
+                            force_site_certs=request_site_cert)
+        return True
+
+    def update_realm_ca_data(self):
+        """ Update realm CA data, which reloads daemons. """
+        if self.host_type == "node":
+            if not config.realm_master_node:
+                return
+        log_msg = _("Updating realm CA data...", log=True)[1]
+        self.logger.info(log_msg)
+        realm = backend.get_object(uuid=config.realm_uuid)
+        realm.update_ca_data(force=True, verify_acls=False)
+
     def do_sync(self, sync_type="objects", sync_last_used=False,
         ignore_changed_objects=False, skip_object_deletion=False,
         sync_older_objects=False, max_tries=3, resync=False,
         offline=False, remove_orphan_objects=False,
-        realm=config.realm, site=config.site):
+        realm=config.realm, site=config.site, request_site_cert=False,
+        sites_object_types=SITES_OBJECT_TYPES, need_cluster_status=True):
         """ Sync objects with realm/site. """
         sync_status = False
 
@@ -2866,6 +3113,19 @@ class OTPmeSyncP1(OTPmeClient1):
                 msg = _("Unable to sync without connection to syncd.")
                 raise OTPmeException(msg)
             sync_status = self.sync_ssh_authorized_keys()
+        elif sync_type == "sites":
+            if not self.connection:
+                msg = _("Unable to sync without connection to syncd.")
+                raise OTPmeException(msg)
+            sync_status = self.sync_sites(realm=realm,
+                                site=site,
+                                object_types=sites_object_types,
+                                request_site_cert=request_site_cert,
+                                need_cluster_status=need_cluster_status)
+            if sync_status:
+                if self.sites_status['update_realm_ca_data']:
+                    self.update_realm_ca_data()
+                update_realm_data(self.logger)
         else:
             msg = _("Unknown sync type: {sync_type}")
             msg = msg.format(sync_type=sync_type)

@@ -27,7 +27,6 @@ from otpme.lib.otpme_acl import denied_msg
 from otpme.lib.classes.realm import ADMIN_USER
 from otpme.lib.job.callback import JobCallback
 from otpme.lib.typing import match_class_typing
-from otpme.lib.cache import assigned_host_cache
 from otpme.lib.daemon.scriptd import run_script
 from otpme.lib.classes.otpme_object import OTPmeObject
 from otpme.lib.classes.otpme_object import name_len_setter
@@ -4860,13 +4859,13 @@ class Share(OTPmeObject):
         if share_notifications:
             callback.post_methods.append(post_method)
 
-    @assigned_host_cache.cache_method()
     def is_assigned_host(
         self,
         host_uuid: str,
         include_roles: bool=False,
         include_groups: bool=False,
         ):
+        """ Not cached, see OTPmeObject.is_assigned_token(). """
         if host_uuid in self.hosts:
             return self.uuid
         if include_groups:

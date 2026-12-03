@@ -42,6 +42,8 @@ Those parameters say so below.
 .B BIN_DIR
 The directory of the OTPme commands (default: \fI/usr/local/bin\fR).
 \fBotpme\-agent\fR and \fBotpme\-controld\fR are started from there, and scripts find the commands there: it comes first in their \fBPATH\fR and is in \fBOTPME_BIN_DIR\fR.
+A mount runs \fBsetreadahead\fR from there with sudo, see
+.BR otpme\-mount (1).
 .TP
 .B TIMEZONE
 The time zone of the certificates a CA issues (default: \fBEurope/Berlin\fR).
@@ -545,12 +547,18 @@ Only the signers of the host count for these users; every other user gets their 
 .nh
 scriptd runs the scripts of a node: authorization scripts of users and tokens, the scripts of \fBscript_otp\fR and \fBscript_static\fR tokens, push scripts, share scripts and the vote script.
 It never runs a script as root or as \fBUSER\fR/\fBGROUP\fR.
-An authorization script, the script of a \fBscript_otp\fR or \fBscript_static\fR token and a push script run as the user they are for and with the group of that user.
-The authorization script of a user and a push script also get the other groups of the user.
-A share script and the vote script run as the user and group below.
+An authorization script and the script of a \fBscript_otp\fR or \fBscript_static\fR token run as the user they are for and with the group of that user.
+The authorization script of a user also gets the other groups of the user.
+A share script, the vote script and a push script run as the user and group below.
 .TP
 \fBROOT_SCRIPT_USER\fR, \fBROOT_SCRIPT_GROUP
 The user and group a script runs as instead of root or \fBUSER\fR/\fBGROUP\fR (default: \fBnobody\fR and \fBnogroup\fR).
+.TP
+\fBPUSH_SCRIPT_USER\fR, \fBPUSH_SCRIPT_GROUP
+The user and group a push script runs as (default: \fBROOT_SCRIPT_USER\fR and \fBROOT_SCRIPT_GROUP\fR).
+Make a system user for it if the script gets the access data of a gateway (\fBpush_token_api_key\fR in
+.BR otpme (7)):
+every process of the same user can read them and the OTP.
 .hy
 .ad
 .SH PAM LOGGING

@@ -71,6 +71,22 @@ class AuthHandler(object):
             return False
         return bool(dst_token.count_fails)
 
+    def given_token_counts_fails(self, token):
+        """ Does a failed login with the given token of the request
+        (user_token) count? Only where somebody who got this far has
+        something to guess: the PIN of a tiqr token, see self.tiqr_pin,
+        and the OTP of an otp_push token, see self.otp_push_id. The other given tokens answer a challenge. """
+        verify_token = token
+        if token.destination_token:
+            verify_token = token.dst_token
+        if not verify_token:
+            return False
+        if verify_token.pass_type == "tiqr":
+            return bool(self.tiqr_pin)
+        if verify_token.pass_type == "otp_push":
+            return bool(self.otp_push_id)
+        return False
+
     def get_one_iter_hash(self, password, quiet=False):
         """ Get (insecure) one iteration password hash. """
         x_hash = stuff.get_one_iter_hash(self.user.name,
@@ -1182,6 +1198,11 @@ class AuthHandler(object):
                 self.valid_user_tokens_otp_push = [ token ]
             if token_pass_type == "link":
                 self.valid_user_tokens_link = [ token ]
+            # A token that was given does not go through the selection
+            # below, which says what counts: without this a wrong PIN
+            # was never counted.
+            if self.given_token_counts_fails(token):
+                self.count_fails_tokens.append(token)
 
         else:
             log_msg = _("Selecting user tokens based on access_group '{access_group}'", log=True)[1]
@@ -1189,7 +1210,7 @@ class AuthHandler(object):
             self.logger.debug(log_msg)
 
             # Make sure we honor self.require_pass_types when selecting tokens.
-            select_tokens = ['otp', 'ssh', 'static', 'smartcard', 'tiqr', 'dot1x', 'link']
+            select_tokens = ['otp', 'ssh_key', 'static', 'smartcard', 'tiqr', 'dot1x', 'link']
             if self.auth_mode == "static" or self.auth_mode == "auto":
                 if self.require_pass_types \
                 and "static" not in self.require_pass_types:
@@ -1210,12 +1231,12 @@ class AuthHandler(object):
                 if self.require_pass_types \
                 and "ssh_key" not in self.require_pass_types:
                     try:
-                        select_tokens.remove('ssh')
+                        select_tokens.remove('ssh_key')
                     except ValueError:
                         pass
             else:
                 try:
-                    select_tokens.remove('ssh')
+                    select_tokens.remove('ssh_key')
                 except ValueError:
                     pass
 
@@ -1251,7 +1272,7 @@ class AuthHandler(object):
                 except ValueError:
                     pass
                 try:
-                    select_tokens.remove('ssh')
+                    select_tokens.remove('ssh_key')
                 except ValueError:
                     pass
                 try:
@@ -1267,6 +1288,23 @@ class AuthHandler(object):
                     select_tokens.remove('dot1x')
                 except ValueError:
                     pass
+
+            # The script of a script token checks a password or an OTP. A
+            # request without one (smartcard, tiqr, ssh) must not run it:
+            # a script that e.g. does a LDAP bind may take no password
+            # for an anonymous one.
+            if self.auth_type in ("clear-text", "mschap") \
+            and not (self.auth_client and self.auth_client.dot1x_auth):
+                pass_types = ["script_static", "script_otp"]
+                # The password and the OTP of an otp_push token come in
+                # one string, which MSCHAP does not give us.
+                if self.auth_type == "clear-text":
+                    pass_types.append("otp_push")
+                for pass_type in pass_types:
+                    if self.require_pass_types \
+                    and pass_type not in self.require_pass_types:
+                        continue
+                    select_tokens.append(pass_type)
 
             valid_ags = [self.auth_group]
             master_group = self.auth_group.get_master_group()
@@ -1311,12 +1349,18 @@ class AuthHandler(object):
                         # What is guessed is the secret of the token
                         # the link points to.
                         self.count_fails_tokens.append(token)
-                    if token.pass_type == "static" or token.pass_type == "script_static":
+                    if token.pass_type == "static":
                         self.valid_user_tokens_static.append(token)
-                    if token.pass_type == "otp" \
-                    or token.pass_type == "script_otp" \
-                    or token.pass_type == "otp_push":
+                    if token.pass_type == "otp":
                         self.valid_user_tokens_otp.append(token)
+                    if token.pass_type == "otp_push":
+                        self.valid_user_tokens_otp_push.append(token)
+                    # Lists of their own, verified after the tokens we
+                    # can check without running a script.
+                    if token.pass_type == "script_static":
+                        self.valid_user_tokens_script_static.append(token)
+                    if token.pass_type == "script_otp":
+                        self.valid_user_tokens_script_otp.append(token)
                     if token.pass_type == "ssh_key":
                         self.valid_user_tokens_ssh.append(token)
                     if token.pass_type == "smartcard":
@@ -1471,6 +1515,11 @@ class AuthHandler(object):
             token_verify_parms['otp'] = self.password
 
         if _verify_token.token_type.startswith("script_"):
+            # No password or OTP, nothing to check. get_user_tokens()
+            # does not select it then, but the default token and the
+            # destination of a link get here without its checks.
+            if self.auth_type not in ("clear-text", "mschap"):
+                return None
             token_verify_parms['auth_user'] = self.user.name
             token_verify_parms['auth_group'] = self.access_group
             token_verify_parms['auth_token'] = _verify_token.name
@@ -1485,10 +1534,18 @@ class AuthHandler(object):
                 token_verify_parms['auth_challenge'] = self.challenge
                 token_verify_parms['auth_response'] = self.response
 
-        if _verify_token.pass_type == "otp_push":
-            token_verify_parms['challenge'] = self.challenge
-            token_verify_parms['response'] = self.response
-            token_verify_parms['password'] = self.password
+        # Not only in get_user_tokens(), which the default token does not
+        # go through. A temp password of the token is a normal password.
+        if _verify_token.pass_type == "otp_push" and not temp:
+            if self.auth_type != "clear-text":
+                return None
+            if self.auth_client and self.auth_client.dot1x_auth:
+                return None
+            # Other types are refused after the verify, but this one
+            # sends an OTP.
+            if self.allowed_token_types \
+            and _verify_token.token_type not in self.allowed_token_types:
+                return None
 
         if self.auth_client and self.auth_client.dot1x_auth:
             if self.auth_type == "clear-text":
@@ -1533,6 +1590,10 @@ class AuthHandler(object):
         log_msg = _("Verifying {token_type}-token '{token_path}'.", log=True)[1]
         log_msg = log_msg.format(token_type=token.token_type, token_path=token.rel_path)
         self.logger.debug(log_msg)
+
+        # A verify() that raises is logged and means "not this token".
+        # Unset, it ended the login with an UnboundLocalError.
+        verify_status = None
 
         # Only a destination token on another site has to be verified
         # there. One of our own is verified right here like any other
@@ -1647,7 +1708,25 @@ class AuthHandler(object):
                         config.raise_exception()
                 else:
                     try:
-                        verify_status = _verify_token.verify(**token_verify_parms)
+                        if _verify_token.pass_type == "otp_push" \
+                        and _verify_token.site != config.site:
+                            verify_status = self.verify_push_remote(_verify_token)
+                        elif _verify_token.pass_type == "otp_push" \
+                        and self.otp_push_id:
+                            verify_status = _verify_token.verify_push_id(
+                                            push_id=self.otp_push_id,
+                                            otp=self.password,
+                                            access_group=self.auth_group.uuid,
+                                            session_uuid=self.new_session_uuid)
+                        elif _verify_token.pass_type == "otp_push":
+                            # True with password and OTP, "push" with
+                            # the password alone.
+                            verify_status = _verify_token.verify_push(
+                                            password=self.password,
+                                            access_group=self.auth_group.uuid,
+                                            session_uuid=self.new_session_uuid)
+                        else:
+                            verify_status = _verify_token.verify(**token_verify_parms)
                     except Exception as e:
                         log_msg = _("Verification of token '{token_name}' returned error: {error}", log=True)[1]
                         log_msg = log_msg.format(token_name=token.name, error=e)
@@ -1702,7 +1781,11 @@ class AuthHandler(object):
                     self.pass_hash_params = self.verify_token.temp_password_hash_params
                     self.request_cacheable = True
             elif self.verify_token.password_hash:
-                if not self.verify_token.second_factor_token_enabled:
+                # The hash of an otp_push token is that of its password
+                # without the OTP. A session with it would let in the
+                # password alone.
+                if not self.verify_token.second_factor_token_enabled \
+                and self.verify_token.pass_type != "otp_push":
                     self.password_hash = self.verify_token.password_hash
                     self.pass_hash_params = self.verify_token.password_hash_params
             if not self.password_hash:
@@ -1714,8 +1797,9 @@ class AuthHandler(object):
         # twice per request.
 
         # otp_push tokens need special handling.
-        if self.verify_token.pass_type == "otp_push" and verify_status:
-            log_msg = _("Token '{token_name}' verified successful. Sending OTP to user...", log=True)[1]
+        if self.verify_token.pass_type == "otp_push" \
+        and not self.temp_password_auth and verify_status is not True:
+            log_msg = _("Push password of token '{token_name}' is correct. Sending OTP to user...", log=True)[1]
             log_msg = log_msg.format(token_name=token.name)
             self.logger.debug(log_msg)
             # Make sure auth will fail.
@@ -1724,8 +1808,22 @@ class AuthHandler(object):
             self.count_fails = False
             # Now send the OTP.
             try:
-                self.verify_token.send_otp()
-                otp_sent = True
+                if self.push_answer is None:
+                    self.sent_push_id = self.verify_token.send_otp(self.auth_group.uuid)
+                    otp_sent = True
+                else:
+                    # The site of the token sent it, or not.
+                    self.sent_push_id = self.push_answer.get('push_id')
+                    otp_sent = bool(self.sent_push_id)
+                    if self.push_answer.get('otp_push_limit'):
+                        self.count_fails = True
+            except LimitReached as e:
+                # Too many OTPs sent. From here on it is a failed login
+                # like any other, else the password could be sent
+                # without end.
+                self.logger.warning(str(e))
+                self.count_fails = True
+                otp_sent = False
             except Exception as e:
                 log_msg = _("Error sending OTP to user: {error}", log=True)[1]
                 log_msg = log_msg.format(error=e)
@@ -1946,7 +2044,7 @@ class AuthHandler(object):
                     self.auth_message = "LOGIN_OK_SCRIPT_OTP"
                 else:
                     self.auth_message = "AUTH_OK_SCRIPT_OTP"
-            if self.verify_token.pass_type == "otp":
+            if self.verify_token.pass_type in ("otp", "otp_push"):
                 if self.realm_login:
                     self.auth_message = "LOGIN_OK_OTP"
                 else:
@@ -2016,6 +2114,58 @@ class AuthHandler(object):
             if self.auth_failed:
                 return False
         # Default should be None (e.g. no valid token found)
+        return None
+
+    def verify_push_remote(self, token):
+        """ Verify an otp_push token of another site, whose secrets we
+        have (site trust). Done there all the same: the script that sends
+        the OTP and its access data are not here.
+
+        As OtppushToken.verify_push(): True, "push" or None. """
+        jwt_challenge = stuff.gen_secret(32)
+        verify_args = {
+                    'username'          : self.user.name,
+                    'token_uuid'        : token.uuid,
+                    'password'          : self.password,
+                    'host'              : config.host_data['name'],
+                    'jwt_reason'        : "DST_TOKEN_VERIFY",
+                    'jwt_access_group'  : f"{config.site}/{self.access_group}",
+                    'jwt_challenge'     : jwt_challenge,
+                    }
+        try:
+            authd_conn = connections.get("authd",
+                                        realm=config.realm,
+                                        site=token.site,
+                                        auto_preauth=True,
+                                        auto_auth=False)
+        except Exception as e:
+            log_msg = _("Failed to connect to the site of the push token: {token}: {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
+            return None
+        try:
+            status, \
+            status_code, \
+            response, \
+            binary_data = authd_conn.send(command="token_verify",
+                                        command_args=verify_args)
+        except Exception as e:
+            log_msg = _("Failed to verify push token on its site: {token}: {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
+            return None
+        finally:
+            authd_conn.close()
+        if not isinstance(response, dict):
+            return None
+        if status is True:
+            if self.verify_dst_token_jwt(response.get('jwt'), token,
+                                        jwt_challenge):
+                return True
+            return None
+        if response.get('otp_push') or response.get('otp_push_limit'):
+            self.push_answer = response
+            return "push"
         return None
 
     def verify_dst_token_jwt(self, dst_jwt, dst_token, jwt_challenge):
@@ -2659,7 +2809,7 @@ class AuthHandler(object):
         auth_group=None, auth_client=None, oidc_context=False, oidc_scope="",
         oidc_nonce=None, oidc_redirect_uri=None, oidc_code_challenge=None,
         oidc_code_challenge_method=None, oidc_skip_backchannel_client=None,
-        oidc_skip_backchannel=False, extra_amr=None):
+        oidc_skip_backchannel=False, extra_amr=None, otp_push_id=None):
         """
         Try to authenticate user:
             auth_type can be clear-text, mschap or ssh:
@@ -2760,6 +2910,13 @@ class AuthHandler(object):
         self.tiqr_pin = None
         if isinstance(token_auth_data, dict):
             self.tiqr_pin = token_auth_data.get('pin')
+        # The push ID of an OTP an otp_push token sent, for a login that
+        # has the OTP as its password. Only with user_token.
+        self.otp_push_id = otp_push_id
+        # The one of the OTP this request had sent.
+        self.sent_push_id = None
+        # What the site of the token said, see verify_push_remote().
+        self.push_answer = None
         # amr values the caller vouches for, for the session this makes:
         # a factor the site of a token of another site checked (the PIN
         # of a tiqr token), see Session.extra_amr. A PIN checked here is
@@ -3104,7 +3261,10 @@ class AuthHandler(object):
 
         if not self.auth_failed and self.auth_status is False:
             # Generate hash to be used for REALM sessions and to check for used
-            # SOTP.
+            # SOTP. Six digits are not enough for that, the push ID makes
+            # it one of its own.
+            if self.otp_push_id and not self.one_iter_hash:
+                self.one_iter_hash = self.get_one_iter_hash(f"otp-push:{self.otp_push_id}:{self.password}")
             if self.password and not self.one_iter_hash:
                 self.one_iter_hash = self.get_one_iter_hash(self.password)
             # Each wrong tiqr PIN counted once, as a wrong password.
@@ -3841,6 +4001,12 @@ class AuthHandler(object):
 
         if self.auth_message == "AUTH_GROUP_DISABLED":
             auth_response['group_maintenance'] = True
+
+        # For the portal, which asks for the OTP next. Nobody else: other
+        # daemons hand this answer to their client as it is.
+        if self.auth_message == "AUTH_OTP_PUSH" \
+        and self.access_group == config.sso_access_group:
+            auth_response['otp_push_id'] = self.sent_push_id
 
         # Finally return.
         return auth_response

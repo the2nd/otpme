@@ -1701,6 +1701,10 @@ class OTPmeHost(OTPmeClientObject):
         otpme_version = ""
         packages = ""
         last_inventory_update = ""
+        # When the host certificate became valid and when it runs out,
+        # as the host reported them with its inventory.
+        cert_valid_from = ""
+        cert_valid_until = ""
         if self.realm == config.realm:
             from otpme.lib.classes.data_objects.host_inventory import get_host_inventory
             inventory = get_host_inventory(self.uuid)
@@ -1715,12 +1719,18 @@ class OTPmeHost(OTPmeClientObject):
                 packages = len(inventory.packages)
                 if inventory.last_inventory_update:
                     last_inventory_update = datetime.datetime.fromtimestamp(inventory.last_inventory_update)
+                if inventory.cert_valid_from is not None:
+                    cert_valid_from = datetime.datetime.fromtimestamp(inventory.cert_valid_from)
+                if inventory.cert_valid_until is not None:
+                    cert_valid_until = datetime.datetime.fromtimestamp(inventory.cert_valid_until)
         lines.append(f'OS="{os_name}"')
         lines.append(f'OS_VERSION="{os_version}"')
         lines.append(f'KERNEL="{kernel}"')
         lines.append(f'REBOOT_REQUIRED="{reboot_required}"')
         lines.append(f'OTPME_VERSION="{otpme_version}"')
         lines.append(f'PACKAGES="{packages}"')
+        lines.append(f'CERT_VALID_FROM="{cert_valid_from}"')
+        lines.append(f'CERT_VALID_UNTIL="{cert_valid_until}"')
         lines.append(f'LAST_INVENTORY_UPDATE="{last_inventory_update}"')
         # The software bundles that name the host, see swbundle.py. Only
         # hosts are added to bundles, nodes are not.

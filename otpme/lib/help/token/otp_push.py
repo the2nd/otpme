@@ -35,27 +35,20 @@ cmd_help = {
                                 },
                 },
 
-    'enable_mschap'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-token enable_mschap {token}'),
-                    'cmd'   :   '<|object|>',
+    'push_script'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-token push_script {token} {push_script} [-- script_options]'),
+                    'cmd'   :   '<|object|> <"push_script"> ["script_options"]',
                     '_help' :   {
-                                    'cmd'                   : _('Enable MSCHAP authentication.'),
+                                    'cmd'                   : _('Change the script that sends the OTP.'),
                                 },
                 },
 
-    'disable_mschap'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-token disable_mschap {token}'),
-                    'cmd'   :   '<|object|>',
+    'push_target'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-token push_target {token} {mail|sms} [target] [address]'),
+                    'cmd'   :   '<|object|> <"push_type"> ["push_target"] ["push_address"]',
                     '_help' :   {
-                                    'cmd'                   : _('Disable MSCHAP authentication.'),
+                                    'cmd'                   : _('Change how the OTP is sent, and where to.'),
                                 },
                 },
 
-    'remove_nt_hash'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-token remove_nt_hash {token}'),
-                    'cmd'   :   '<|object|>',
-                    '_help' :   {
-                                    'cmd'                   : _('Remove NT hash used for MSCHAP authentication.'),
-                                },
-                },
     }

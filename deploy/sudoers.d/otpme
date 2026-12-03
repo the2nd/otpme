@@ -1,1 +1,1 @@
-ALL ALL=NOPASSWD: /usr/local/bin/setreadahead *
+ALL ALL=NOPASSWD: /opt/otpme/bin/setreadahead *
