@@ -116,9 +116,9 @@ whoever may see it.
 <!-- -->
 
 **show_oid** \[**--full**\] *client*  
-Show the OID of the client: **client\|\<realm\>/\<site\>/\<name\>**.
+Show the OID of the client: **client\|&lt;realm\>/&lt;site\>/&lt;name\>**.
 With **--full** the full OID, which names the unit as well:
-**client\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**client\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *client***  
@@ -1136,7 +1136,7 @@ brackets:
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

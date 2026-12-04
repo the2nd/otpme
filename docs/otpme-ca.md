@@ -69,9 +69,9 @@ A column you may not see says **-**. With a CA named, this prints the
 object itself instead of a table row, one value per line.
 
 **show_oid** \[**--full**\] *ca*  
-Show the OID of the CA: **ca\|\<realm\>/\<site\>/\<name\>**. With
+Show the OID of the CA: **ca\|&lt;realm\>/&lt;site\>/&lt;name\>**. With
 **--full** the full OID, which names the unit as well:
-**ca\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**ca\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *ca***  
@@ -188,7 +188,7 @@ what the unit or the site says.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-The ACL is per parameter, **set:config:\<parameter\>**.
+The ACL is per parameter, **set:config:&lt;parameter\>**.
 
 **show_config *ca* \[*parameter*\]**  
 The parameters set on the CA itself, or only the one named. Nothing is
@@ -399,7 +399,7 @@ When the machine is gone, or its key got out.
 
 ## Checking a certificate
 
-**openssl verify -CAfile \<(otpme-ca dump_cert SITE_CA; otpme-ca dump_ca_chain SITE_CA) backup1.pem**  
+**openssl verify -CAfile &lt;(otpme-ca dump_cert SITE_CA; otpme-ca dump_ca_chain SITE_CA) backup1.pem**  
 Whether **SITE_CA** issued the certificate, checked up to **REALM_CA**.
 
 ## The CRL
@@ -429,8 +429,8 @@ brackets:
 
 */var/lib/otpme/tree/*  
 The objects of the realm, on the nodes and, by sync, on the hosts. A CA
-is the directory *\<name\>.ca* in the unit **cas** of its site, e.g.
-*\<realm\>.realm/\<site\>.site/cas.unit/SITE_CA.ca/*, with its settings
+is the directory *&lt;name\>.ca* in the unit **cas** of its site, e.g.
+*&lt;realm\>.realm/&lt;site\>.site/cas.unit/SITE_CA.ca/*, with its settings
 in *object.json*. Change them with the commands above, not in the file.
 
 */etc/otpme/ssl/ca.pem*  
@@ -446,7 +446,7 @@ others against it. OTPme writes it anew when a CA or its CRL changes.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

@@ -105,7 +105,7 @@ With a bundle named, this prints the bundle itself, one value per line:
 is empty. That needs **view_public:object**.
 
 **show_oid** \[**--full**\] *swbundle*  
-Show the OID of the bundle: **swbundle\|\<realm\>/\<site\>/\<name\>**.
+Show the OID of the bundle: **swbundle\|&lt;realm\>/&lt;site\>/&lt;name\>**.
 With **--full** the full OID, which names the unit as well.  
 Needs the ACL **view_public:object**.
 
@@ -268,7 +268,7 @@ A package for every system.
 **otpme-swbundle add_package --os debian office hunspell-de-de**  
 Only for Debian hosts.
 
-**otpme-swbundle add_package --os-version debian-12 office openssl=3.0.15-1\~deb12u1**  
+**otpme-swbundle add_package --os-version debian-12 office openssl=3.0.15-1~deb12u1**  
 Only for Debian 12, in exactly that version.
 
 **otpme-swbundle add base**  
@@ -299,9 +299,9 @@ hooks every object type has, and these:
 # FILES
 
 */var/lib/otpme/tree/*  
-The objects of the realm. A bundle is the directory *\<name\>.swbundle*
+The objects of the realm. A bundle is the directory *&lt;name\>.swbundle*
 in the directory of its unit, e.g.
-*\<realm\>.realm/\<site\>.site/swbundles.unit/office.swbundle/*, on the
+*&lt;realm\>.realm/&lt;site\>.site/swbundles.unit/office.swbundle/*, on the
 nodes of every site, never on a host. Change them with the commands
 above, not in the files.
 
@@ -313,7 +313,7 @@ above, not in the files.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

@@ -129,6 +129,7 @@ PASS_LOCAL_SUBCOMMANDS = [
                         'change_entry',
                         'del_entry',
                         'show_password',
+                        'clipboard',
                         ]
 
 class CommandHandler(object):
@@ -1595,7 +1596,7 @@ class CommandHandler(object):
         backup_host_fp in otpme(7) and BACKUP_HOST_FP in
         otpme.conf(5)): without one nothing is sent, and a wrong one
         fails. check_fp=False is for get_server_fp, which is how one
-        learns it.
+        learns it. No host authentication, see below.
         """
         from otpme.lib import filetools
         from otpme.lib.classes.backup import verify_server_fp
@@ -1609,12 +1610,21 @@ class CommandHandler(object):
         cert = None
         key = None
         ca_data = None
-        # A machine outside of OTPme has no host key to authenticate
-        # with, and no objects to check the server against: it has the
-        # fingerprint alone.
-        require_host_auth = True
+        # The fingerprint is what tells us this is the backup server, not
+        # a host authentication. That one only says the peer is some node
+        # or host of the realm, and it goes both ways: the server has to
+        # find us first. A backup host knows the nodes, but not the other
+        # hosts (they are not synced to hosts), so for a host as client
+        # it failed with "'NoneType' object has no attribute 'fqdn'". It
+        # was asked for since 944937785, and backups of hosts stopped
+        # working then. A machine outside of OTPme has no host key at all.
+        require_host_auth = False
+        # get_server_fp only reads the certificate the server shows in
+        # the TLS handshake, and sends no command: no preauth either.
+        auto_preauth = True
+        if not check_fp:
+            auto_preauth = False
         if config.backup_client_cert:
-            require_host_auth = False
             if not config.backup_client_key:
                 msg = _("Missing backup client cert.")
                 raise OTPmeException(msg)
@@ -1644,7 +1654,7 @@ class CommandHandler(object):
                                         node=host,
                                         timeout=3600,
                                         auto_auth=False,
-                                        auto_preauth=True,
+                                        auto_preauth=auto_preauth,
                                         encrypt_session=False,
                                         verify_preauth=False,
                                         require_host_auth=require_host_auth,
@@ -2047,10 +2057,10 @@ class CommandHandler(object):
         """ The fingerprint of the certificate of the backup server of
         <backup_object>, to be set as BACKUP_HOST_FP or backup_host_fp.
 
-        The server proves its host key first (except for a machine
-        outside of OTPme, which has nothing to check it against), so
-        what is printed is the cert of the host the realm knows by that
-        name.
+        Only the TLS handshake runs, without a host authentication (see
+        get_backupd_conn()). TLS checks that the site CA signed the
+        cert; whether it is the cert of the right host is what the
+        admin checks by comparing the fingerprint, before setting it.
         """
         from otpme.lib.classes.backup import get_server_fp
         load_result = self.load_backup_object(backup_object)

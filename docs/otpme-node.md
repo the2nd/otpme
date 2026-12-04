@@ -93,9 +93,9 @@ between the columns, and **--csv-sep** uses another separator.
 <!-- -->
 
 **show_oid** \[**--full**\] *node*  
-Show the OID of the node: **node\|\<realm\>/\<name\>**. With **--full**
+Show the OID of the node: **node\|&lt;realm\>/&lt;name\>**. With **--full**
 the full OID, which names the site and unit as well:
-**node\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**node\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *node***  
@@ -914,9 +914,9 @@ nowhere else, see **otpme.conf**(5).
 */etc/otpme/ssl/*  
 Its certificate and keys: **cert.pem** with **key.pem** for TLS,
 **hostkey.pem** for the key pair the realm holds the public half of,
-**ca.pem** for the chain and **\<realm\>-\<site\>.pem** for the site.
+**ca.pem** for the chain and **&lt;realm\>-&lt;site\>.pem** for the site.
 
-*/var/cache/otpme/ssh/authorized_keys/\<user\>/authorized_keys*  
+*/var/cache/otpme/ssh/authorized_keys/&lt;user\>/authorized_keys*  
 The SSH keys of that user, as sshd gets them through
 **otpme-get-authorized-keys**.
 
@@ -932,7 +932,7 @@ The SSH keys of that user, as sshd gets them through
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

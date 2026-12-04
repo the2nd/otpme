@@ -236,9 +236,9 @@ The same for one of the three, where the others should stay as they are.
 <!-- -->
 
 **show_oid** \[**--full**\] *token*  
-Show the OID of the token: **token\|\<realm\>/\<user\>/\<name\>**. With
+Show the OID of the token: **token\|&lt;realm\>/&lt;user\>/&lt;name\>**. With
 **--full** the full OID, which names the site as well:
-**token\|\<realm\>/\<site\>/\<user\>/\<name\>**.  
+**token\|&lt;realm\>/&lt;site\>/&lt;user\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *token***  
@@ -584,10 +584,10 @@ backup file, the three subkeys go to the card. The SSH public key of the
 token is the authentication key.
 
 Before the keys go to the card, deploy writes a backup of them. Default
-path: */dev/shm/\<real_name\>.gpg*, with spaces replaced by underscores.
+path: */dev/shm/&lt;real_name\>.gpg*, with spaces replaced by underscores.
 Keep that file. Without it the keys are gone when the card breaks.
 
-Deploy refuses to start when a gpg-agent is running or when *\~/.gnupg*
+Deploy refuses to start when a gpg-agent is running or when *~/.gnupg*
 exists. It needs its own GPG home directory.
 
 **--key-len *bits***  
@@ -627,7 +627,7 @@ Where the key backup goes depends on the config parameter
 **private_key_backup_key** of the site or unit:
 
 > -   Not set: deploy writes a local backup file. Default path:
->     */dev/shm/\<user\>\_\<token\>.json*. The file holds both private
+>     */dev/shm/&lt;user\>\_&lt;token\>.json*. The file holds both private
 >     keys as PEM in a JSON file. Both are encrypted, with the token
 >     password or with a second password deploy asks for.
 >
@@ -1481,12 +1481,12 @@ brackets:
 The objects of the realm, on a node. A token lives under the user it
 belongs to.
 
-*/var/cache/otpme/offline/\<user_uuid\>/*  
+*/var/cache/otpme/offline/&lt;user_uuid\>/*  
 The tokens a host can check while it cannot reach the realm, one
 directory per user. Written at login, and only for a token that allows
 it — see **Offline Configuration** above.
 
-*/var/cache/otpme/ssh/authorized_keys/\<user\>/authorized_keys*  
+*/var/cache/otpme/ssh/authorized_keys/&lt;user\>/authorized_keys*  
 The keys of the SSH tokens of that user, on a host, as sshd reads them.
 Written by **hostd** from the tokens of the realm.
 
@@ -1498,7 +1498,7 @@ Written by **hostd** from the tokens of the realm.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

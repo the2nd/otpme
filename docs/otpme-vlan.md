@@ -139,9 +139,9 @@ VLAN itself, one value per line: **VLAN_ID**, **TOKENS**, **ROLES**,
 **view_public:object**.
 
 **show_oid** \[**--full**\] *vlan*  
-Show the OID of the VLAN: **vlan\|\<realm\>/\<site\>/\<name\>**. With
+Show the OID of the VLAN: **vlan\|&lt;realm\>/&lt;site\>/&lt;name\>**. With
 **--full** the full OID, which names the unit as well:
-**vlan\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**vlan\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *vlan***  
@@ -441,18 +441,18 @@ what the units or the site say.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-Needs the ACL **set:config:\<parameter\>**.
+Needs the ACL **set:config:&lt;parameter\>**.
 
 **show_config *vlan* \[*parameter*\]**  
 The parameters set on the VLAN itself, or only the one named. Nothing is
 shown for a parameter that the VLAN gets from a unit or from the site.  
-Needs the ACL **view:config:\<parameter\>**.
+Needs the ACL **view:config:&lt;parameter\>**.
 
 **get_config *vlan* *parameter***  
 What the parameter comes to for the VLAN, once the VLAN, its units and
 the site have been looked at. So this answers what applies, where
 **show_config** answers what was set here.  
-Needs the ACL **view:config:\<parameter\>**.
+Needs the ACL **view:config:&lt;parameter\>**.
 
 **description *vlan* \[*description*\]**  
 Set the description. Without one OTPme asks and offers the current text
@@ -592,9 +592,9 @@ brackets:
 # FILES
 
 */var/lib/otpme/tree/*  
-The objects of the realm. A VLAN is the directory *\<name\>.vlan* in the
+The objects of the realm. A VLAN is the directory *&lt;name\>.vlan* in the
 directory of its unit, e.g.
-*\<realm\>.realm/\<site\>.site/vlans.unit/guests.vlan/*, with its
+*&lt;realm\>.realm/&lt;site\>.site/vlans.unit/guests.vlan/*, with its
 settings in *object.json*, on the nodes of every site, never on a host.
 Change them with the commands above, not in the files.
 
@@ -607,7 +607,7 @@ Change them with the commands above, not in the files.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

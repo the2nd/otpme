@@ -8,6 +8,7 @@
 /var/log/otpme/audit.log
 /var/log/otpme/radius-module.log
 /var/log/otpme/pam.log
+/var/log/otpme/backup/*.log
 {
 	create 0660 otpme otpme
 	daily

@@ -293,6 +293,12 @@ push tokens:
 apt-get install freeradius freeradius-python3 haproxy curl
 ```
 
+Debian builds the Python module of FreeRADIUS so that it handles one
+request at a time. A package built without this limit is on GitHub in
+[deploy/freeradius](https://github.com/the2nd/otpme/tree/main/deploy/freeradius).
+Its `README`, also in `/etc/otpme/deploy/freeradius/`, says how to install
+it and how to build it for another version.
+
 OTPme starts PostgreSQL, Redis, FreeRADIUS and HAProxy itself, with its own
 configuration. Stop the services Debian started and keep them from starting
 at boot:

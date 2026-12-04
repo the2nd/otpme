@@ -87,9 +87,9 @@ device is a pattern with **\***, not a regex, see **SELECTING OBJECTS**
 in **otpme**(1).
 
 **show_oid** \[**--full**\] *device*  
-Show the OID of the device: **device\|\<realm\>/\<name\>**. With
+Show the OID of the device: **device\|&lt;realm\>/&lt;name\>**. With
 **--full** the full OID, which names the unit as well:
-**device\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**device\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *device***  
@@ -172,7 +172,7 @@ Or the device names the VLAN in its **vlans** config parameter, see
 
 This needs **assign** on the VLAN. Where the device has none, it is
 taken from the units above it, and else from its site. A VLAN of another
-site is written as *\<site\>/\<vlan\>*; it counts only where the
+site is written as *&lt;site\>/&lt;vlan\>*; it counts only where the
 **vlan_trusts** of the site that answers allow it.
 
 Only the VLANs of the site that answers the RADIUS request name a
@@ -192,7 +192,7 @@ for that.
 List the passwords that belong to the device and that you may look at,
 by **view_public**, **view** or **view:entries** on the password. *TYPE*
 is **name** (the default), **read_oid**, **full_oid** or **uuid**. A
-name of another site is shown as *\<site\>/\<password\>*.
+name of another site is shown as *&lt;site\>/&lt;password\>*.
 
 **show_password *device* \[*entry*\]**  
 Show the entries of these passwords, with their passwords. With *entry*
@@ -492,9 +492,9 @@ brackets:
 
 */var/lib/otpme/tree/*  
 The objects of the realm, on the nodes; devices are not synced to hosts.
-A device is the directory *\<device\>.device* in the directory of its
+A device is the directory *&lt;device\>.device* in the directory of its
 unit, e.g.
-*\<realm\>.realm/\<site\>.site/devices.unit/ip-phone-1.device/*, with
+*&lt;realm\>.realm/&lt;site\>.site/devices.unit/ip-phone-1.device/*, with
 its settings in *object.json*. Change them with the commands above, not
 in the file.
 
@@ -507,7 +507,7 @@ in the file.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

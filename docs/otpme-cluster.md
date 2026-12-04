@@ -365,7 +365,7 @@ Back to the default, half the enabled nodes.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

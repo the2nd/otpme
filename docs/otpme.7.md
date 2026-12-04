@@ -568,14 +568,14 @@ load.
 On the client the share is mounted below the mount root
 (**MOUNT_ROOT_DIR**, default */otpme*):
 
-> */otpme/\<user\>/\<realm\>/\<site\>/\<share\>*
+> */otpme/&lt;user\>/&lt;realm\>/&lt;site\>/&lt;share\>*
 
 A share has an ID, and that is what **otpme-mount** takes:
 
-> *\<realm\>/\<site\>/\<share\>*
+> *&lt;realm\>/&lt;site\>/&lt;share\>*
 
 The realm is part of it because two realms may have a site of the same
-name. You can leave it out and write *\<site\>/\<share\>*; then it is a
+name. You can leave it out and write *&lt;site\>/&lt;share\>*; then it is a
 share of your own realm.
 
 A **home share** is a special share which gives every user an own
@@ -1150,7 +1150,7 @@ private part of this key can decrypt the backups of all these tokens.
 If the parameter has no value, OTPme creates a key pair when you set it.
 This happens on the computer where you run the command: only the public
 key goes to OTPme, the private key is written to a file you choose
-(*/dev/shm/\<name\>.pem* by default). Keep this file in a safe place
+(*/dev/shm/&lt;name\>.pem* by default). Keep this file in a safe place
 outside of OTPme, for example on an encrypted medium in a safe. Without
 it the key backups of the tokens can not be restored.  
 Can only be changed by an admin.  
@@ -1297,7 +1297,7 @@ The type of this default token. Every token type of OTPme can be used,
 see **Tokens** above.  
 Object types: site, unit
 
-**default_sso_token_name (str, default: sso-\<realm\>-\<site\>)**  
+**default_sso_token_name (str, default: sso-&lt;realm\>-&lt;site\>)**  
 The name of the token that the SSO portal deploys, recovers and gives
 the role of the default token to. It must be another name than
 **default_token_name**.  
@@ -1479,7 +1479,7 @@ Users of this site need no entry, and an entry for this site is
 refused.  
 Object types: site
 
-**password_allowed_chars (str, default: 0-9A-Za-z!@#$%&\*()\_+-={}\[\]:;\<\>.?/)**  
+**password_allowed_chars (str, default: 0-9A-Za-z!@#$%&\*()\_+-={}\[\]:;&lt;\>.?/)**  
 Which characters a password may have. Ranges like **0-9** are allowed.
 The password policy checks this, see **otpme-policy**(1).  
 Object types: site, unit, user
@@ -2379,7 +2379,7 @@ means the realm name is used.
 The app files the account under an identifier made from this name, and
 that identifier becomes the host part of the authentication URL. So only
 characters that may appear there are accepted: letters, digits and
-**-.\_\~!$&'()\*+,;=**. Setting a name with any other character is
+**-.\_~!$&'()\*+,;=**. Setting a name with any other character is
 refused, and the message names the characters.  
 A space is a good example of why. Enrollment would still work, because
 the app gets that part as JSON. But the login URL would be unparsable
@@ -2783,7 +2783,7 @@ The size, as *width***x***height* in pixels, in which a client gets the
 user's photo that the **picture** claim points to.  
 The URL of that claim carries the client and a signature:
 
-*/oidc/avatar/\<client_uuid\>/\<user_uuid\>/\<signature\>.jpg*
+*/oidc/avatar/&lt;client_uuid\>/&lt;user_uuid\>/&lt;signature\>.jpg*
 
 Nobody logs in there. Whoever has the URL gets the photo, and without
 the signature nobody does. The signature is made with the **sso_secret**
@@ -3384,7 +3384,7 @@ bytes. Without a key a backup is refused. Lose it, and the backups
 cannot be read any more. Set on the site or a unit, it is the key of
 every object below that has none of its own.  
 It is stored encrypted with the key of the site. **show_config** shows
-it in clear to whoever may read it, and **\<hidden\>** where the site
+it in clear to whoever may read it, and **&lt;hidden\>** where the site
 key is not available.  
 Object types: site, unit, node, share
 
@@ -3464,7 +3464,7 @@ Object types: site, unit, node, share
 **smtp_relay_password (str)**  
 The password for the SMTP authentication.  
 It is stored encrypted with the key of the site, like **backup_key**.
-**show_config** shows **\<hidden\>** where that key is not available.  
+**show_config** shows **&lt;hidden\>** where that key is not available.  
 Object types: site, unit, node, share
 
 **backup_mode (str)**  
@@ -3841,7 +3841,7 @@ The data of this host: the objects, the indexes and the caches.
 */var/log/otpme/*  
 The log files, one per daemon.
 
-*\~/.otpme/otpme.conf*  
+*~/.otpme/otpme.conf*  
 The settings of one user, e.g. which agent to talk to.
 
 # SEE ALSO
@@ -3862,7 +3862,7 @@ The settings of one user, e.g. which agent to talk to.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

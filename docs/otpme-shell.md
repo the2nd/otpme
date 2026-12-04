@@ -57,7 +57,7 @@ the config parameter **allow_confd_jobs**.
 A **remote_access** signer may ask for a shell, and gets in with the key
 of an SSH token that may log in to this host as the user the shell runs
 as: the keys OTPme hands to sshd, see **FILES**. A key in
-*\~/.ssh/authorized_keys* does not count. A signer that may bring its
+*~/.ssh/authorized_keys* does not count. A signer that may bring its
 own key (**--allow-throwaway-key**) needs nothing but its signature, and
 gets any shell, root included. Give that one only to whom you trust with
 root access. See **otpme-tool**(1) for signers.
@@ -68,7 +68,7 @@ Your SSH agent offers its keys and the host takes the first one it
 allows. The host allows the keys of the **authorized_keys** file OTPme
 keeps for the user the shell runs as, see **FILES**. Those are the same
 keys **otpme-get-authorized-keys** hands to sshd. A key in
-*\~/.ssh/authorized_keys* does not count.
+*~/.ssh/authorized_keys* does not count.
 
 So nothing has to be set up for a session. The key you log into the host
 with is the key you get a shell with. A key taken away from a user is
@@ -310,11 +310,11 @@ keys were skipped.
 
 # FILES
 
-*/var/cache/otpme/ssh/authorized_keys/\<user\>/authorized_keys*  
+*/var/cache/otpme/ssh/authorized_keys/&lt;user\>/authorized_keys*  
 The keys the host allows, on the host. Written by **hostd** from the SSH
 tokens of the realm.
 
-*/var/log/otpme/confd/\<job_uuid\>.log*  
+*/var/log/otpme/confd/&lt;job_uuid\>.log*  
 The log of one session, on the host. Never what was said in the session.
 
 # NOTES
@@ -357,7 +357,7 @@ with the environment of whoever asked for it would run their code.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

@@ -95,9 +95,9 @@ type and size among them.
 
 **show_oid** \[**--full**\] *dictionary*  
 Show the OID of the dictionary:
-**dictionary\|\<realm\>/\<site\>/\<name\>**. With **--full** the full
+**dictionary\|&lt;realm\>/&lt;site\>/&lt;name\>**. With **--full** the full
 OID, which names the unit as well:
-**dictionary\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**dictionary\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *dictionary***  
@@ -335,7 +335,7 @@ afterwards is what the units or the site say.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-The ACL is per parameter, **set:config:\<parameter\>**.
+The ACL is per parameter, **set:config:&lt;parameter\>**.
 
 **show_config *dictionary* \[*parameter*\]**  
 The parameters set on the dictionary itself, or only the one named.
@@ -447,13 +447,13 @@ in brackets:
 
 */var/lib/otpme/tree/*  
 The objects of the realm, on the nodes and, by sync, on the hosts. A
-dictionary is the directory *\<name\>.dictionary* in the directory of
+dictionary is the directory *&lt;name\>.dictionary* in the directory of
 its unit, e.g.
-*\<realm\>.realm/\<site\>.site/dictionaries.unit/german.dictionary/*.
+*&lt;realm\>.realm/&lt;site\>.site/dictionaries.unit/german.dictionary/*.
 Its entries are in *object.json*, with the rest of its settings. Change
 them with the commands above, not in the file.
 
-*/etc/otpme/dicts/\<name\>.gz*  
+*/etc/otpme/dicts/&lt;name\>.gz*  
 The words of the dictionaries a site comes with. A file is read once,
 when the site adds its dictionary; changing the file later does not
 change the dictionary.
@@ -465,7 +465,7 @@ change the dictionary.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

@@ -16,7 +16,7 @@ the user is needed -- a user whose key is kept on the server gets
 nothing to keep. Kept in the offline dir of the user, next to the
 offline tokens, and replaced as a whole by every fetch.
 
-otpme-pass show, list, list_entries and show_password read it when no
+otpme-pass show, list, list_entries, show_password and clipboard read it when no
 node can be reached, and say how old it is. Nothing is changed offline.
 """
 import os
@@ -46,6 +46,7 @@ OFFLINE_SUBCOMMANDS = [
                     'list',
                     'list_entries',
                     'show_password',
+                    'clipboard',
                     ]
 
 # The columns of "otpme-pass show" that the cache can fill.
@@ -226,7 +227,10 @@ def handle_offline(subcommand, cache, unwrap_key, object_name=None,
     action = "list"
     if subcommand == "show_password":
         action = "show"
+    if subcommand == "clipboard":
+        action = "clipboard"
     entry_name = command_args.get('entry_name')
     _response, output = pass_crypt.read_entries(action, objects,
-                                                entry_name, unwrap_key)
+                                                entry_name, unwrap_key,
+                                                clear_after=command_args.get('clear_after'))
     return output

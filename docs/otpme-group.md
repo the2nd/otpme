@@ -101,9 +101,9 @@ group is a pattern with **\***, not a regex, see **SELECTING OBJECTS**
 in **otpme**(1).
 
 **show_oid** \[**--full**\] *group*  
-Show the OID of the group: **group\|\<realm\>/\<name\>**. With
+Show the OID of the group: **group\|&lt;realm\>/&lt;name\>**. With
 **--full** the full OID, which names the site and unit as well:
-**group\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**group\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *group***  
@@ -144,7 +144,7 @@ inheritance is on for it (off for groups by default, see
 **enable_acl_inheritance**), the default ACLs of the old unit are taken
 away and those of the new one given. **--keep-acls** keeps all ACLs as
 they are.  
-With a full path, */\<realm\>/\<site\>/\<unit\>*, the group moves to
+With a full path, */&lt;realm\>/&lt;site\>/&lt;unit\>*, the group moves to
 that site; its policies go with it by name. The groups the realm and the
 sites come with cannot be moved.  
 Needs **move** on the group and **add:group** on the unit.
@@ -172,12 +172,12 @@ default group it is are members as well. A disabled token or role counts
 for nothing.
 
 **add_token** \[**--sign**\] \[**--tags** *tag1,tag2*\] \[**--no-auto-sign**\] \[**--auto-remove** *time*\] *group* *token*  
-Put a token (*\<user\>/\<token\>*) into the group.  
+Put a token (*&lt;user\>/&lt;token\>*) into the group.  
 It is signed when you ask for it, when the group says **auto_sign**, or
 when your login token or user says **sign_changes**. The signature is
 made with your login token and says the token is in this group. A token
 signer of a host that wants this tag (**otpme-tool add_signer --tag
-group:\<group\>**) lets only the SSH keys of signed members in, see
+group:&lt;group\>**) lets only the SSH keys of signed members in, see
 **otpme-tool**(1).  
 Needs **add:token**.
 
@@ -205,7 +205,7 @@ Needs **remove:token**.
 **list_tokens** \[**--return-type** *type*\] \[**--token-types** *t1,t2*\] *group*  
 The tokens put into the group, disabled ones too; not those of its
 roles. **--return-type** picks what is printed: **rel_path** (default,
-*\<user\>/\<token\>*), **read_oid**, **full_oid** or **uuid**.
+*&lt;user\>/&lt;token\>*), **read_oid**, **full_oid** or **uuid**.
 **--token-types** narrows it to those types, e.g. **hotp,totp**.  
 Needs **view:tokens**.
 
@@ -216,7 +216,7 @@ when. Only the lists you may see are shown (**view:tokens**,
 
 **add_role** \[**--auto-remove** *time*\] *group* *role*  
 Put a role into the group. One of another site is written as
-*\<site\>/\<role\>*.  
+*&lt;site\>/&lt;role\>*.  
 **--auto-remove** *time* takes the role out again at *time*, as with
 **add_token**.  
 Needs **add:role**.
@@ -227,7 +227,7 @@ Needs **remove:role**.
 
 **list_roles** \[**--return-type** *type*\] *group*  
 The roles in the group, disabled ones too; one of another site as
-*\<site\>/\<role\>*. **--return-type** picks what is printed: **name**
+*&lt;site\>/&lt;role\>*. **--return-type** picks what is printed: **name**
 (default), **read_oid**, **full_oid** or **uuid**.  
 Needs **view:roles**.
 
@@ -466,7 +466,7 @@ what a unit above or the site says.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-The ACL is per parameter, **set:config:\<parameter\>**.
+The ACL is per parameter, **set:config:&lt;parameter\>**.
 
 **show_config *group* \[*parameter*\]**  
 The parameters set on the group itself, or only the one named. Nothing
@@ -689,8 +689,8 @@ brackets:
 
 */var/lib/otpme/tree/*  
 The objects of the realm, on the nodes and, by sync, on the hosts. A
-group is the directory *\<group\>.group* in the directory of its unit,
-e.g. *\<realm\>.realm/\<site\>.site/groups.unit/developers.group/*, with
+group is the directory *&lt;group\>.group* in the directory of its unit,
+e.g. *&lt;realm\>.realm/&lt;site\>.site/groups.unit/developers.group/*, with
 its settings in *object.json*. Change them with the commands above, not
 in the file.
 
@@ -706,7 +706,7 @@ on a host or node. */etc/group.cache* points to it.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

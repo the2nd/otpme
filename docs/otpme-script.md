@@ -119,7 +119,7 @@ A name that is no script is a pattern with **\***, not a regex, see
 
 **show_oid** \[**--full**\] *script*  
 Show the OID of the script:
-**script\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**. **--full** is
+**script\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**. **--full** is
 accepted and shows the same.  
 Needs the ACL **view_public:object**.
 
@@ -175,7 +175,7 @@ Needs **view:script** or **dump** on the script.
 Open the script in your editor, **$EDITOR** or else **vim**. When you
 close the editor, the new content is saved, like with **add -r**. If
 nothing changed, nothing is saved. The file you edit is in
-*\~/.otpme/edit/*; if saving fails, it is kept and its path is shown.  
+*~/.otpme/edit/*; if saving fails, it is kept and its path is shown.  
 Needs **view:script** or **dump**, and **edit:script** on the script.
 
 **--sign**  
@@ -368,19 +368,19 @@ afterwards is what the units or the site say.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-Needs the ACL **set:config:\<parameter\>**.
+Needs the ACL **set:config:&lt;parameter\>**.
 
 **show_config *script* \[*parameter*\]**  
 The parameters set on the script itself, or only the one named. Nothing
 is shown for a parameter that the script gets from a unit or from the
 site.  
-Needs the ACL **view:config:\<parameter\>**.
+Needs the ACL **view:config:&lt;parameter\>**.
 
 **get_config *script* *parameter***  
 What the parameter comes to for the script, once the script, its units
 and the site have been looked at. So this answers what applies, where
 **show_config** answers what was set here.  
-Needs the ACL **view:config:\<parameter\>**.
+Needs the ACL **view:config:&lt;parameter\>**.
 
 **description *script* \[*description*\]**  
 Set the description. Without one OTPme asks and offers the current text
@@ -569,19 +569,19 @@ On a node: the scripts a new site gets, one script per file, in the unit
 **scripts**.
 
 */var/lib/otpme/tree/*  
-The objects of the realm. A script is the directory *\<name\>.script* in
+The objects of the realm. A script is the directory *&lt;name\>.script* in
 the directory of its unit, e.g.
-*\<realm\>.realm/\<site\>.site/scripts.unit/key_script.sh.script/*, with
+*&lt;realm\>.realm/&lt;site\>.site/scripts.unit/key_script.sh.script/*, with
 its content and signatures in *object.json*, the content encrypted. It
 is synced to the nodes only, not to the hosts. Change it with the
 commands above, not in the file.
 
-*/var/cache/otpme/offline/\<user_uuid\>/scripts/*  
+*/var/cache/otpme/offline/&lt;user_uuid\>/scripts/*  
 On a host: the scripts of a user as the last login brought them, with
 their signatures: **login.script**, **key.script** and
 **ssh-agent.script**.
 
-*\~/.otpme/edit/*  
+*~/.otpme/edit/*  
 The file **edit** opens in your editor.
 
 # SEE ALSO
@@ -593,7 +593,7 @@ The file **edit** opens in your editor.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

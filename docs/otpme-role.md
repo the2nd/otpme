@@ -76,9 +76,9 @@ between the columns, and **--csv-sep** uses another separator.
 <!-- -->
 
 **show_oid** \[**--full**\] *role*  
-Show the OID of the role: **role\|\<realm\>/\<site\>/\<name\>**. With
+Show the OID of the role: **role\|&lt;realm\>/&lt;site\>/&lt;name\>**. With
 **--full** the full OID, which names the unit as well:
-**role\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**role\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *role***  
@@ -891,7 +891,7 @@ created in. A host holds no full role, only the view it answers a login
 with: the UUIDs of the members, the login interfaces they may use, the
 dynamic groups and the policies on the role.
 
-*/var/cache/otpme/ssh/authorized_keys/\<user\>/authorized_keys*  
+*/var/cache/otpme/ssh/authorized_keys/&lt;user\>/authorized_keys*  
 The SSH keys that may log in to this host, one file per user. A key is
 only written here while a role of the host holds the token — see
 **otpme-host**(1) and **add_role** there.
@@ -906,7 +906,7 @@ only written here while a role of the host holds the token — see
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

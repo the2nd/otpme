@@ -78,9 +78,9 @@ row. A name that is no pool is a pattern with **\***, not a regex, see
 **SELECTING OBJECTS** in **otpme**(1).
 
 **show_oid** \[**--full**\] *pool*  
-Show the OID of the pool: **pool\|\<realm\>/\<site\>/\<name\>**. With
+Show the OID of the pool: **pool\|&lt;realm\>/&lt;site\>/&lt;name\>**. With
 **--full** the full OID, which names the unit as well:
-**pool\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**pool\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *pool***  
@@ -255,19 +255,19 @@ what a unit above or the site says.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-The ACL is per parameter, **set:config:\<parameter\>**.
+The ACL is per parameter, **set:config:&lt;parameter\>**.
 
 **show_config *pool* \[*parameter*\]**  
 The parameters set on the pool itself, or only the one named. Nothing is
 shown for a parameter that the pool gets from a unit or from the site.  
-The ACL is per parameter, **view:config:\<parameter\>**. Without one, a
+The ACL is per parameter, **view:config:&lt;parameter\>**. Without one, a
 parameter is left out of the list.
 
 **get_config *pool* *parameter***  
 What the parameter comes to for the pool, once the pool, the units above
 and the site have been looked at. So this answers what applies, where
 **show_config** answers what was set here.  
-Needs **view:config:\<parameter\>**.
+Needs **view:config:&lt;parameter\>**.
 
 **description *pool* \[*description*\]**  
 Set the description. Without one OTPme asks and offers the current text
@@ -413,8 +413,8 @@ hooks every object type has, and no others.
 
 */var/lib/otpme/tree/*  
 The objects of the realm, on the nodes. Hosts get no pools. A pool is
-the directory *\<pool\>.pool* in the directory of its unit, e.g.
-*\<realm\>.realm/\<site\>.site/pools.unit/fileservers.pool/*, with its
+the directory *&lt;pool\>.pool* in the directory of its unit, e.g.
+*&lt;realm\>.realm/&lt;site\>.site/pools.unit/fileservers.pool/*, with its
 settings in *object.json*. Change them with the commands above, not in
 the file.
 
@@ -426,7 +426,7 @@ the file.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

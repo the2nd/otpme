@@ -94,6 +94,16 @@ cmd_help = {
                                 },
                 },
 
+    'clipboard'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-pass clipboard [--offline] [--clear seconds] {password} [entry]'),
+                    'cmd'   :   '--offline :offline=True: --clear :"clear_after": <|object|> ["entry_name"]',
+                    '_help' :   {
+                                    'cmd'                   : _('Copy the password of an entry to the clipboard.'),
+                                    '--offline'             : _('Use the passwords kept on this host, without asking a node.'),
+                                    '--clear'               : _('Clear the clipboard after this many seconds, 0 never (default: 45).'),
+                                },
+                },
+
     'list_entries'    : {
                     '_cmd_usage_help' : _('Usage: otpme-pass list_entries [--offline] {password}'),
                     'cmd'   :   '--offline :offline=True: <|object|>',

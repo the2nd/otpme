@@ -3557,6 +3557,13 @@ joe@host1:~$ echo secret > /otpme/joe/otpme.org/munich/testcrypt/file1
 joe@host1:~$ cat /otpme/joe/otpme.org/munich/testcrypt/file1
 secret
 
+# Show where file1 is on the node, below the root directory of the share.
+# getfattr is in the package attr.
+joe@host1:~$ getfattr -n user.otpme.encrypted_path /otpme/joe/otpme.org/munich/testcrypt/file1
+getfattr: Removing leading '/' from absolute path names
+# file: otpme/joe/otpme.org/munich/testcrypt/file1
+user.otpme.encrypted_path="/5X5Vg5zzd6Y5yAB8t_hZwehlIGIyx_0r-P_kGhwVbgsp"
+
 # Leave the session of joe.
 joe@host1:~$ exit
 
@@ -3572,6 +3579,23 @@ drwxr-xr-x 5 root root          3 Nov 27 00:13 ..
 
 # Log in as the admin again.
 root@host1:~# login dave
+```
+
+`user.otpme.encrypted_path` tells you where a file is on the node. No file
+stores it: OTPme works it out when you ask. So `getfattr -d` does not show
+it, a copy does not take it along, and it cannot be set. It helps to get a
+file back by hand, without a restore share (see *Restore Shares* in
+chapter 32). The backup of an encrypted share holds the encrypted names, so
+restore the file by its encrypted path. Then copy it back to the same path
+below the root directory of the share. The encrypted name of a file belongs
+to its directory, so it only works there:
+
+```console
+# Restore file1 of the encrypted share by its encrypted path.
+root@node1:~# otpme-backup restore --path /5X5Vg5zzd6Y5yAB8t_hZwehlIGIyx_0r-P_kGhwVbgsp --destination /tmp/restore share:testcrypt
+
+# Put it back where it was on the node.
+root@node1:~# cp -a /tmp/restore/5X5Vg5zzd6Y5yAB8t_hZwehlIGIyx_0r-P_kGhwVbgsp /otpme-mounts/testcrypt/
 ```
 
 ### Encrypted Home Shares
@@ -7494,6 +7518,11 @@ server1/idrac
     password: <password>
     url: https://server1-idrac.example.org
     notes:
+
+# Copy the password to the clipboard instead. This needs a desktop
+# (wl-clipboard, xclip or xsel). The clipboard is cleared after 45 seconds.
+joe@host1:~$ otpme-pass clipboard server1 idrac
+Password of server1/idrac copied to the clipboard, cleared in 45 seconds.
 
 # Set a new password for the entry.
 joe@host1:~$ otpme-pass change_entry --password server1 idrac

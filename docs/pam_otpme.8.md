@@ -152,7 +152,7 @@ while the session lasts.
 The connection has to exist. **ca-cert** and **domain-suffix-match**
 make the supplicant check the RADIUS server before it sends anything.
 All nodes of a site have the certificate of the site, with
-*\<site\>.\<realm\>* as its name, so one **domain-suffix-match** covers
+*&lt;site\>.&lt;realm\>* as its name, so one **domain-suffix-match** covers
 every RADIUS node. Identity and password are only placeholders here:
 
     nmcli connection add type ethernet con-name "dot1x-lan" ifname enp0s25 \
@@ -227,7 +227,7 @@ So a score of 0 to 2 gets 6 iterations, 3 to 5 gets 5, and 6 to 10 gets
 
 **online_greeting**  
 After a login to the realm, show "You are logged in to REALM
-'\<realm\>'.".
+'&lt;realm\>'.".
 
 **offline_greeting**  
 After a login with the offline copy of the token, show "You are logged
@@ -325,18 +325,18 @@ Where pam_otpme logs to, see PAM LOGGING in **otpme.conf**(5).
 The log with **PAM_USE_LOGFILE**, see **PAM_LOGFILE** in
 **otpme.conf**(5).
 
-*/var/cache/otpme/offline-tokens/\<user uuid\>/*  
+*/var/cache/otpme/offline-tokens/&lt;user uuid\>/*  
 The offline copies of the tokens of a user, see **cache_login_tokens**,
 their used OTPs and counters, and the private keys of the user. Only
 root and the OTPme user can read them, see **OFFLINE AUTHENTICATION** in
 **otpme**(7).
 
-*/var/cache/otpme/offline/\<user uuid\>/*  
+*/var/cache/otpme/offline/&lt;user uuid\>/*  
 The login session kept with the offline copies, see
 **enable_session_keep** in **otpme-token**(1), and the scripts and the
 key mode otpme-agent needs.
 
-*/var/cache/otpme/env/\<user\>/*  
+*/var/cache/otpme/env/&lt;user\>/*  
 What a login of the user leaves for later, e.g. for the SSH agent when
 the session ends.
 
@@ -353,7 +353,7 @@ pam_python is described in the Debian package **libpam-python-doc**.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

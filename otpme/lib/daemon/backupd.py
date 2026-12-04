@@ -5,6 +5,7 @@ import sys
 import html
 import time
 import signal
+import logging
 import setproctitle
 from datetime import datetime
 
@@ -20,6 +21,7 @@ from otpme.lib import log
 from otpme.lib import config
 from otpme.lib import script
 from otpme.lib import backend
+from otpme.lib import filetools
 from otpme.lib import maintenance
 from otpme.lib import connections
 from otpme.lib.mail import send_mail
@@ -46,6 +48,10 @@ DEFAULT_BACKUP_RETRY_COUNT = 12
 BACKUP_SCRIPT_NAME = "backup_script.sh"
 # What backup_pre_script_fail takes, see register_config_params().
 BACKUP_PRE_SCRIPT_FAIL_MODES = ["abort", "report"]
+# Each backup logs to <LOG_DIR>/backup/<type>-<name>.log as well, see
+# add_backup_log().
+BACKUP_LOG_DIR = "backup"
+BACKUP_LOG_FORMAT = "%(asctime)s [%(process)d] %(levelname)s: %(message)s"
 
 def register():
     """ Register OTPme daemon. """
@@ -660,6 +666,31 @@ class BackupDaemon(OTPmeDaemon):
             return log_msg
         return None
 
+    def add_backup_log(self, o):
+        """ Write what the backup of <o> logs to a log of its own as well,
+        <LOG_DIR>/backup/<type>-<name>.log. The type is in the name
+        because a node and a share may have the same name. The log of
+        backupd gets it all the same.
+
+        It runs in the child of the backup, so the handler goes with
+        that process. A log that cannot be written does not stop the
+        backup. """
+        log_dir = os.path.join(config.log_dir, BACKUP_LOG_DIR)
+        log_file = os.path.join(log_dir, f"{o.type}-{o.name}.log")
+        try:
+            filetools.create_dir(log_dir, mode=0o750)
+            log.ensure_logfile(log_file)
+            handler = log.OTPmeFileHandler(log_file)
+        except Exception as e:
+            log_msg = _("Cannot write backup log: {log_file}: {e}", log=True)[1]
+            log_msg = log_msg.format(log_file=log_file, e=e)
+            self.logger.warning(log_msg)
+            return None
+        handler.setFormatter(logging.Formatter(BACKUP_LOG_FORMAT,
+                                            datefmt="%Y-%m-%d %H:%M:%S"))
+        self.logger.addHandler(handler)
+        return log_file
+
     def start_backup(self, o):
         from otpme.lib.classes.command_handler import CommandHandler
         multiprocessing.atfork(exit_on_signal=True)
@@ -668,6 +699,7 @@ class BackupDaemon(OTPmeDaemon):
         banner = f"{config.log_name}: {o.type}:{o.name}"
         self.logger = log.setup_logger(banner=banner, pid=True,
                                         existing_logger=config.logger)
+        self.add_backup_log(o)
         backup_object = f"{o.type}:{o.name}"
         subject = _("Backup {status} {backup_object}")
         failed = None

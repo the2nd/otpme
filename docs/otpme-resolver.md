@@ -82,9 +82,9 @@ A column you may not see says **-**. With a resolver named, this prints
 the object itself instead of a table row, one value per line.
 
 **show_oid** \[**--full**\] *resolver*  
-Show the OID of the resolver: **resolver\|\<realm\>/\<site\>/\<name\>**.
+Show the OID of the resolver: **resolver\|&lt;realm\>/&lt;site\>/&lt;name\>**.
 With **--full** the full OID, which names the unit as well:
-**resolver\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**resolver\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *resolver***  
@@ -423,19 +423,19 @@ afterwards is what the units or the site say.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-Needs the ACL **set:config:\<parameter\>** (admin only).
+Needs the ACL **set:config:&lt;parameter\>** (admin only).
 
 **show_config *resolver* \[*parameter*\]**  
 The parameters set on the resolver itself, or only the one named.
 Nothing is shown for a parameter that the resolver gets from a unit or
 from the site.  
-Needs the ACL **view:config:\<parameter\>**.
+Needs the ACL **view:config:&lt;parameter\>**.
 
 **get_config *resolver* *parameter***  
 What the parameter comes to for the resolver, once the resolver, its
 units and the site have been looked at. So this answers what applies,
 where **show_config** answers what was set here.  
-Needs the ACL **view:config:\<parameter\>**.
+Needs the ACL **view:config:&lt;parameter\>**.
 
 **description *resolver* \[*description*\]**  
 Set the description. Without one OTPme asks and offers the current text
@@ -653,8 +653,8 @@ hand.
 
 */var/lib/otpme/tree/*  
 The objects of the realm. A resolver is the directory
-*\<name\>.resolver* in the directory of its unit, e.g.
-*\<realm\>.realm/\<site\>.site/resolvers.unit/ldap1.resolver/*, with its
+*&lt;name\>.resolver* in the directory of its unit, e.g.
+*&lt;realm\>.realm/&lt;site\>.site/resolvers.unit/ldap1.resolver/*, with its
 settings in *object.json*, the login password encrypted. It is synced to
 the nodes only, not to the hosts. Change it with the commands above, not
 in the file.
@@ -667,7 +667,7 @@ in the file.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

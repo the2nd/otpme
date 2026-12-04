@@ -154,6 +154,14 @@ commands = {
                     },
                 },
             },
+    'clipboard'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'clipboard',
+                    'job_type'          : 'process',
+                    },
+                },
+            },
     'list_entries'   : {
             'default'    : {
                 'exists'    : {
@@ -2018,6 +2026,18 @@ class OTPmePassword(OTPmeObject):
         ):
         """ Show the entries, the passwords too. """
         return self._read("show", callback=callback)
+
+    @check_acls(['view:entries'])
+    @audit_log()
+    def clipboard(
+        self,
+        callback: JobCallback=default_callback,
+        **kwargs,
+        ):
+        """ Have the client put the password of an entry into the
+        clipboard. As show_password: it reads the password, so the audit
+        log gets it as well. """
+        return self._read("clipboard", callback=callback)
 
     @check_acls(['view:entries'])
     def list_entries(

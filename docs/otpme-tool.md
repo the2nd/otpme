@@ -501,7 +501,7 @@ The signer types:
 >     **host_mgmt** give full control over the host.
 
 **--private** works on the signers of your own user, in
-*\~/.otpme/signers/*, instead of the ones of the host. A user that is
+*~/.otpme/signers/*, instead of the ones of the host. A user that is
 not root always works on their own. Only **token**, **key_script** and
 **agent_script** signers can be private. The host asks them only where
 **FORCE_TOKEN_SIGNERS**, **FORCE_KEY_SCRIPT_SIGNERS** or
@@ -1047,13 +1047,13 @@ What makes the machine a member: **join** writes them. **leave
 
 */etc/otpme/ssl/*  
 The certificate and keys of the machine, and the certificate of each
-site as **\<realm\>-\<site\>.pem**. The sync does not replace a site
+site as **&lt;realm\>-&lt;site\>.pem**. The sync does not replace a site
 certificate, **sync --request-site-cert sites** does.
 
-*/etc/otpme/signers/\<type\>/*  
+*/etc/otpme/signers/&lt;type\>/*  
 The signers of the machine, one directory per signer type, as
 **add_signer** writes them. With **--private**, and for a user that is
-not root: *\~/.otpme/signers/*.
+not root: *~/.otpme/signers/*.
 
 */var/lib/otpme/*  
 On a node: the objects of the realm. **backup** reads them, **restore**
@@ -1081,7 +1081,7 @@ new ones over.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

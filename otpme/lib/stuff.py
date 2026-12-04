@@ -1845,13 +1845,15 @@ def verify_key_script(username, key_script=None,
         msg = _("Key script verification failed: No key script signatures found.")
         raise OTPmeException(msg)
 
-    # Verify key script.
+    # Verify key script. By its path, as script.run() does: a host has no
+    # script objects, and the log named the script by its UUID only.
     try:
         signing.verify_signatures(signer_type="key_script",
                                 signers=script_signers,
                                 signatures=signatures,
                                 sign_data=key_script,
-                                stop_on_fist_match=True)
+                                stop_on_fist_match=True,
+                                object_label=key_script_path)
     except OTPmeException as e:
         config.raise_exception()
         msg = _("No valid key script signatures found: {e}")

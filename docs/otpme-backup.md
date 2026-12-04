@@ -39,8 +39,11 @@ The backup daemon starts the backups of nodes and shares by itself,
 within **backup_time** and no sooner than **backup_interval** after the
 last one: a node backs itself up, and the shares of a site are backed up
 by its master node. It applies the retention after each of them, and
-sends the report mail, see **CONFIG PARAMETERS**. A host is backed up
-only with **otpme-backup start localhost**.
+sends the report mail, see **CONFIG PARAMETERS**. What a backup logs
+goes into the log of the backup daemon and into a log of its own,
+*backup/&lt;type\>-&lt;name\>.log* in the log directory of the node, for
+example *backup/share-data.log*. A host is backed up only with
+**otpme-backup start localhost**.
 
 Which snapshots the retention keeps say the files *.daily*, *.weekly*
 and *.monthly* in the repository on the backup server, each with a
@@ -297,17 +300,27 @@ directly in */tmp/restore*.
 **otpme-backup restore --dry-run --destination /tmp/restore node:node1**  
 Show what a restore of the newest snapshot would write.
 
+**otpme-backup restore --path /5X5Vg5zzd6Y5yAB8t_hZwehlIGIyx_0r-P_kGhwVbgsp --destination /tmp/restore share:testcrypt**  
+The backup of an encrypted share holds the encrypted names. Restore one
+file by the path that **getfattr -n user.otpme.encrypted_path** shows
+for it on a mount, see **otpme-share**(1). Copy it back to the same path
+below the root directory of the share.
+
 # FILES
 
 */var/backups/*  
 **BACKUP_DIR** on the backup server. A repository is the directory
-*\<site\>/\<type\>/\<name\>/* in it, for example *berlin/share/data/*,
+*&lt;site\>/&lt;type\>/&lt;name\>/* in it, for example *berlin/share/data/*,
 with its password in *.password*, the retention in *.daily*, *.weekly*
 and *.monthly*, and its jobs in *jobs/*.
 
 */var/log/otpme/backup-jobs.log*  
 What the jobs of the backup server did: the snapshots they deleted, the
 space the repack got back, errors.
+
+*/var/log/otpme/backup/&lt;type\>-&lt;name\>.log*  
+On a node: the log of each backup the backup daemon started, for example
+*node-node1.log* or *share-data.log*.
 
 # SEE ALSO
 
@@ -317,7 +330,7 @@ space the repack got back, errors.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

@@ -208,6 +208,13 @@ data_files = [
                         'deploy/pam/pam-python/README',
                     ]
                 ),
+                # How to get and build the thread safe rlm_python3. The
+                # packages themselves stay on GitHub.
+                ('/etc/otpme/deploy/freeradius',
+                    [
+                        'deploy/freeradius/README',
+                    ]
+                ),
                 # Lets the FUSE mount set the readahead of its mount
                 # point. Copied to /etc/sudoers.d by hand, like the PAM
                 # files: an install does not hand out sudo rights.

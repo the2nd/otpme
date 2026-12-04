@@ -221,9 +221,9 @@ which the table does not show.
 <!-- -->
 
 **show_oid** \[**--full**\] *share*  
-Show the OID of the share: **share\|\<realm\>/\<site\>/\<name\>**. With
+Show the OID of the share: **share\|&lt;realm\>/&lt;site\>/&lt;name\>**. With
 **--full** the full OID, which names the unit as well:
-**share\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**share\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *share***  
@@ -421,6 +421,16 @@ encrypted later, or plain again.
 
 The data is encrypted on the host, before it leaves it. The node stores
 what it gets: file names and file contents reach it encrypted.
+
+So a file on the node cannot be found by its name. On a mount,
+**getfattr -n user.otpme.encrypted_path** *file* shows where a file or
+directory is on the node: its path below the root directory of the
+share, see **root_dir**. With it a file can be got back by hand, e.g.
+from a backup without a restore share, see **otpme-backup**(1). Put it
+back to the same path: the encrypted name of a file belongs to its
+directory. No file stores this attribute: **getfattr -d** does not show
+it, a copy does not take it along, and it cannot be set or removed.
+**getfattr** is in the Debian package **attr**.
 
 There is one share key, made from the master password. The share keeps a
 copy of it for every user who has a token on the share, each encrypted
@@ -1090,10 +1100,10 @@ Add a token to the share
 Add a pool to the share
 
 **otpme-share add --home-share homes**  
-Create a home share, each user gets *\<share_root\>/homes/\<user uuid\>*
+Create a home share, each user gets *&lt;share_root\>/homes/&lt;user uuid\>*
 
 **otpme-share add --home-share-uid homes**  
-The same, but each user gets *\<share_root\>/homes/\<username\>*
+The same, but each user gets *&lt;share_root\>/homes/&lt;username\>*
 
 **otpme-share home_share_permissions homes 0o750**  
 Let the home dirs group be readable
@@ -1134,7 +1144,7 @@ brackets:
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

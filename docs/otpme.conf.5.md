@@ -5,7 +5,7 @@ otpme.conf - OTPme configuration file
 # SYNOPSIS
 
 */etc/otpme/otpme.conf*  
-*\~/.otpme/otpme.conf*
+*~/.otpme/otpme.conf*
 
 # DESCRIPTION
 
@@ -29,7 +29,7 @@ A command reads the file each time it runs. The daemons read it when
 they start, and again on **otpme-controld reload**.
 
 A user can set some parameters for themselves, in
-*\~/.otpme/otpme.conf*; that one wins for them. Those parameters say so
+*~/.otpme/otpme.conf*; that one wins for them. Those parameters say so
 below.
 
 */etc/otpme/otpme.conf.dist* has all parameters with a comment on each,
@@ -54,7 +54,7 @@ The language of the output (default: **env**). **env** takes it from
 it is **en**. There are **en**, **de**, **es**, **fr** and **it**; any
 other gives a message and **en**. What the servers answer is in the
 language of the user, if one was set with **otpme-user language**. A
-user can set it in *\~/.otpme/otpme.conf* as well.
+user can set it in *~/.otpme/otpme.conf* as well.
 
 **LOG_LANGUAGE**  
 The language of the log messages (default: **en**).
@@ -71,13 +71,13 @@ administrator has to see to that; a missing one is then an error.
 **PINENTRY**  
 The pinentry program (default: */usr/bin/pinentry*). **otpme-agent**
 asks for the PIN and for a confirmation with it, and **otpme-pinentry**
-wraps it. A user can set it in *\~/.otpme/otpme.conf* as well.
+wraps it. A user can set it in *~/.otpme/otpme.conf* as well.
 
 **USE_MGMTD_SOCKET**  
 Whether a command goes to the local mgmtd through its socket when nobody
 is logged in, as the global option **--socket** does (default:
 **False**). Without it, such a command fails with "Not logged in". Only
-on a node, where mgmtd runs. A user can set it in *\~/.otpme/otpme.conf*
+on a node, where mgmtd runs. A user can set it in *~/.otpme/otpme.conf*
 as well.
 
 **USE_PAGER**  
@@ -85,7 +85,7 @@ Whether long output of a command is shown through a pager, only ever on
 a terminal (default: **auto**). **auto** pages when the output does not
 fit the terminal, **True** always, **False** never. The pager is the one
 **PAGER** names, else **pager** or **less**. A user can set it in
-*\~/.otpme/otpme.conf* as well.
+*~/.otpme/otpme.conf* as well.
 
 # INDEX DATABASE
 
@@ -442,7 +442,7 @@ the key was made and **regen_master_key** gives another key.
 **OFFLINE_TOKEN_HASH_TYPE**  
 How the key that encrypts the offline login data of a user on a host is
 made from their password (default: **Argon2_i**). It counts for offline
-logins saved from then on. A user can set it in *\~/.otpme/otpme.conf*
+logins saved from then on. A user can set it in *~/.otpme/otpme.conf*
 as well.
 
 **OFFLINE_MAX_FAIL**  
@@ -458,7 +458,7 @@ offline login of that user works, also with the right password. See
 How **export --password** makes its key from the password (default:
 **Argon2_i**). The export keeps the salt but not the hash type:
 **otpme-tool import** has to run with the same one. A user can set it in
-*\~/.otpme/otpme.conf* as well.
+*~/.otpme/otpme.conf* as well.
 
 The hash types are **Argon2_i**, **Argon2_id**, **Argon2_d** and
 **PBKDF2**.
@@ -520,7 +520,7 @@ The log files (default: */var/log/otpme*).
 
 **MOUNT_ROOT_DIR**  
 Where shares are mounted on a host (default: */otpme*), as
-*\<user\>/\<realm\>/\<site\>/\<share\>*. It is owned by root and the
+*&lt;user\>/&lt;realm\>/&lt;site\>/&lt;share\>*. It is owned by root and the
 group **realmusers**, mode 0770.
 
 **SHARE_ROOT**  
@@ -583,7 +583,7 @@ A signer is a user or a role whose signatures this host accepts, see
 **add_signer** in **otpme-tool**(1). The signers of the host check token
 signatures (e.g. whether an SSH token is signed for a group), the key
 script and the agent script. A user can have private signers of their
-own for these three, in *\~/.otpme/signers/* (**add_signer --private**).
+own for these three, in *~/.otpme/signers/* (**add_signer --private**).
 These parameters say whether those count. A disabled signer never
 counts.
 
@@ -833,7 +833,7 @@ one that is not running.
 
 **CONTROLD_HEARTBEAT_TIMEOUT**  
 Seconds controld waits for the answer to a heartbeat (default: **15**).
-If you see "Daemon '\<name\>' is not responding" in the log under high
+If you see "Daemon '&lt;name\>' is not responding" in the log under high
 load, make this longer.
 
 **CONTROLD_HEARTBEAT_RETRY_INTERVAL**  
@@ -1099,7 +1099,7 @@ node (default: not set).
 */etc/otpme/otpme.conf*  
 This file.
 
-*\~/.otpme/otpme.conf*  
+*~/.otpme/otpme.conf*  
 The config file of a user, for the parameters that say "A user can set
 it" above. Any other parameter in it is ignored.
 
@@ -1129,7 +1129,7 @@ or MySQL. The parameters of this file for that program then do nothing.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

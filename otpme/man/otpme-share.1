@@ -415,6 +415,14 @@ An encrypted share is made with \fBadd \-\-crypt\fR; a share cannot be made encr
 The data is encrypted on the host, before it leaves it.
 The node stores what it gets: file names and file contents reach it encrypted.
 .PP
+So a file on the node cannot be found by its name.
+On a mount, \fBgetfattr \-n user.otpme.encrypted_path\fR \fIfile\fR shows where a file or directory is on the node: its path below the root directory of the share, see \fBroot_dir\fR.
+With it a file can be got back by hand, e.g. from a backup without a restore share, see
+.BR otpme\-backup (1).
+Put it back to the same path: the encrypted name of a file belongs to its directory.
+No file stores this attribute: \fBgetfattr \-d\fR does not show it, a copy does not take it along, and it cannot be set or removed.
+\fBgetfattr\fR is in the Debian package \fBattr\fR.
+.PP
 There is one share key, made from the master password.
 The share keeps a copy of it for every user who has a token on the share, each encrypted for that user, so that only they can open it.
 A copy is made when the first token of a user is added and removed with their last one, see \fBToken and Role Management\fR below.

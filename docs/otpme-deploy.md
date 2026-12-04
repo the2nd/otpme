@@ -745,7 +745,7 @@ Jobs, results and markers of confd, on the host.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

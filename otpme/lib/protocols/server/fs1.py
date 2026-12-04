@@ -311,8 +311,11 @@ class OTPmeFsP1(OTPmeFsServer1):
         server_fp=None):
         """ Connection to the backupd of <host>, whose certificate has to
         be the one <server_fp> (backup_host_fp) names, as for
-        otpme-backup. fsd is a daemon, so the server proves its host key
-        as well (OTPmeClient1.require_host_auth). """
+        otpme-backup. The fingerprint says it is the backup server, so no
+        host authentication, also not the one a daemon asks for by
+        default (OTPmeClient1.require_host_auth): it goes both ways, and
+        a backup host does not know every client, see
+        CommandHandler.get_backupd_conn(). """
         from otpme.lib.classes.backup import verify_server_fp
         if not server_fp:
             msg, log_msg = _("No backup host fingerprint configured for share: {share}", log=True)
@@ -328,6 +331,7 @@ class OTPmeFsP1(OTPmeFsServer1):
                                         auto_preauth=True,
                                         encrypt_session=False,
                                         verify_preauth=False,
+                                        require_host_auth=False,
                                         backup_key=backup_key,
                                         backup_home_dir=home_dir,
                                         interactive=False)

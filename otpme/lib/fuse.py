@@ -48,6 +48,13 @@ last_create_cache = None
 last_create_cache_time = 0.0
 
 UTIME_NOW = 1073741823
+
+# On an encrypted share, the path of a file or directory as it is stored
+# on the node, relative to the share: getfattr -n user.otpme.encrypted_path.
+# Nothing stores it, EncryptedFS.getxattr() works it out. It is not in
+# listxattr(), so cp -a, rsync -X and tar --xattrs do not copy it, and it
+# cannot be set or removed.
+ENCRYPTED_PATH_XATTR = "user.otpme.encrypted_path"
 CONF_FILE = "otpmecryptfs.conf"
 DIRIV_NAME = "otpmecryptfs.diriv"
 LONGNAME_PREFIX = "otpmecryptfs.longname."
@@ -3572,6 +3579,12 @@ class EncryptedFS(OTPmeFS):
 
     def getxattr(self, path: str, name: str, position: int = 0, use_diriv_cache: bool=True) -> bytes:
         """Get extended attributes (including POSIX ACLs) from encrypted filesystem"""
+        if name == ENCRYPTED_PATH_XATTR:
+            # Without the cache of the directory IVs: someone looks for
+            # this name on the node, an old IV would send them to the
+            # wrong one.
+            enc = self._map_plain_to_enc(path, use_diriv_cache=False)
+            return enc.encode()
         # Before the name is mapped, which may read from the node: the
         # answer does not depend on the file. See OTPmeFS.getxattr().
         if name not in ACL_XATTRS:
@@ -3594,6 +3607,8 @@ class EncryptedFS(OTPmeFS):
 
     def setxattr(self, path: str, name: str, value: bytes, options: int, position: int = 0, use_diriv_cache: bool=True) -> int:
         """Set extended attributes (including POSIX ACLs) on encrypted filesystem"""
+        if name == ENCRYPTED_PATH_XATTR:
+            raise fuse.FuseOSError(errno.EPERM)
         enc = self._map_plain_to_enc(path, use_diriv_cache=use_diriv_cache)
         try:
             return super().setxattr(enc, name, value, options, position)
@@ -3618,6 +3633,8 @@ class EncryptedFS(OTPmeFS):
 
     def removexattr(self, path: str, name: str, use_diriv_cache: bool=True) -> int:
         """Remove extended attributes from encrypted filesystem"""
+        if name == ENCRYPTED_PATH_XATTR:
+            raise fuse.FuseOSError(errno.EPERM)
         enc = self._map_plain_to_enc(path, use_diriv_cache=use_diriv_cache)
         try:
             return super().removexattr(enc, name)

@@ -85,7 +85,7 @@ That needs **view_public:object** on the unit.
 <!-- -->
 
 **show_oid** \[**--full**\] *unit*  
-Show the OID of the unit: **unit\|\<realm\>/\<site\>/\<unit_path\>**.
+Show the OID of the unit: **unit\|&lt;realm\>/&lt;site\>/&lt;unit_path\>**.
 **--full** is accepted and shows the same.  
 Needs the ACL **view_public:object**.
 
@@ -174,7 +174,7 @@ what a unit above or the site says.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-The ACL is per parameter, **set:config:\<parameter\>**.
+The ACL is per parameter, **set:config:&lt;parameter\>**.
 
 **show_config *unit* \[*parameter*\]**  
 The parameters set on the unit itself, or only the one named. Nothing is
@@ -598,9 +598,9 @@ brackets:
 
 > set_config_parameter (config).
 
-It also has **pre_add\_\<type\>** before an object of that type is added
-below the unit, and **post_add\_\<type\>** after it, e.g.
-**pre_add_user**. *\<type\>* is one of:
+It also has **pre_add\_&lt;type\>** before an object of that type is added
+below the unit, and **post_add\_&lt;type\>** after it, e.g.
+**pre_add_user**. *&lt;type\>* is one of:
 
 > accessgroup, aclgroup, ca, client, device, dictionary, group, host,
 > node, pass, policy, pool, resolver, role, scope, script, share,
@@ -610,11 +610,11 @@ below the unit, and **post_add\_\<type\>** after it, e.g.
 
 */var/lib/otpme/tree/*  
 The objects of the realm, on the nodes and, by sync, on the hosts. A
-unit is the directory *\<unit\>.unit* in the directory of its site, or
+unit is the directory *&lt;unit\>.unit* in the directory of its site, or
 of the unit above it, e.g.
-*\<realm\>.realm/\<site\>.site/linux.unit/users.unit/*, with its
+*&lt;realm\>.realm/&lt;site\>.site/linux.unit/users.unit/*, with its
 settings in *object.json*. The objects of the unit are in it as
-*\<name\>.\<type\>*. Change them with the commands above, not in the
+*&lt;name\>.&lt;type\>*. Change them with the commands above, not in the
 files.
 
 # SEE ALSO
@@ -625,7 +625,7 @@ files.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

@@ -132,7 +132,7 @@ value you may not see is left empty. That needs the ACL
 <!-- -->
 
 **show_oid** \[**--full**\] *site*  
-Show the OID of the site: **site\|\<realm\>/\<site\>**. **--full** is
+Show the OID of the site: **site\|&lt;realm\>/&lt;site\>**. **--full** is
 accepted and shows the same.  
 Needs the ACL **view_public:object**.
 
@@ -734,7 +734,7 @@ like a server fault but is the client refusing the chain. To see what is
 actually served:
 
 openssl s_client -connect *sso_fqdn*:443 -servername *sso_fqdn*
--showcerts \</dev/null \| grep -c 'BEGIN CERTIFICATE'
+-showcerts &lt;/dev/null \| grep -c 'BEGIN CERTIFICATE'
 
 **sso_key *site* \[*key_file*\]**  
 Set the key of that certificate, from a file in PEM format. Without a
@@ -1397,7 +1397,7 @@ brackets:
 
 # FILES
 
-*/etc/otpme/ssl/\<realm\>-\<site\>.pem*  
+*/etc/otpme/ssl/&lt;realm\>-&lt;site\>.pem*  
 The certificate of a site, as each node and host keeps it. It is not
 replaced by the sync, see **renew_cert**.
 
@@ -1411,7 +1411,7 @@ replaced by the sync, see **renew_cert**.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

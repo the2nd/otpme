@@ -90,9 +90,9 @@ With a host named, this prints the host itself, one value per line.
 <!-- -->
 
 **show_oid** \[**--full**\] *host*  
-Show the OID of the host: **host\|\<realm\>/\<name\>**. With **--full**
+Show the OID of the host: **host\|&lt;realm\>/&lt;name\>**. With **--full**
 the full OID, which names the site and unit as well:
-**host\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**host\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *host***  
@@ -261,8 +261,8 @@ configured there and not in the realm:
 
 > **otpme-tool add_signer --signer-type token *user\|role***
 
-The signer is named by its OID, **user\|\<realm\>/\<name\>** or
-**role\|\<realm\>/\<site\>/\<name\>**, and stored by UUID, so a rename
+The signer is named by its OID, **user\|&lt;realm\>/&lt;name\>** or
+**role\|&lt;realm\>/&lt;site\>/&lt;name\>**, and stored by UUID, so a rename
 keeps the signer. It is added for one type of thing. With a signer of
 type **token** the host only lets an SSH key log in that carries a
 signature of that signer; a key without one is ignored. Who signs a
@@ -305,7 +305,7 @@ Or the host names the VLAN in its **vlans** config parameter, see
 
 This needs **assign** on the VLAN. Where the host has none, it is taken
 from the units above it, and else from its site. A VLAN of another site
-is written as *\<site\>/\<vlan\>*; it counts only where the
+is written as *&lt;site\>/&lt;vlan\>*; it counts only where the
 **vlan_trusts** of the site that answers allow it.
 
 Only the VLANs of the site that answers the RADIUS request name a host.
@@ -406,7 +406,7 @@ you may see it; the host has no ACL for that.
 List the passwords that belong to the host and that you may look at, by
 **view_public**, **view** or **view:entries** on the password. *TYPE* is
 **name** (the default), **read_oid**, **full_oid** or **uuid**. A name
-of another site is shown as *\<site\>/\<password\>*.
+of another site is shown as *&lt;site\>/&lt;password\>*.
 
 **show_password *host* \[*entry*\]**  
 Show the entries of these passwords, with their passwords. With *entry*
@@ -625,8 +625,8 @@ carries a signature of a signer of its own type, see **Signers** above.
 **config *host* allow_confd_jobs *token\|role***  
 The tokens and roles that may send a job to this host. Unset means
 nobody.  
-Both are named by their OID, **token\|\<realm\>/\<user\>/\<name\>** and
-**role\|\<realm\>/\<site\>/\<name\>**, and stored by UUID: a rename
+Both are named by their OID, **token\|&lt;realm\>/&lt;user\>/&lt;name\>** and
+**role\|&lt;realm\>/&lt;site\>/&lt;name\>**, and stored by UUID: a rename
 keeps the permission, and a new object of the same name does not inherit
 it. A token counts as named when it is in a named role, however deep the
 nesting goes.
@@ -1046,19 +1046,19 @@ Its own config file. **VALID_LOGIN_USERS**, **DENY_LOGIN_USERS**,
 */etc/otpme/ssl/*  
 Its certificate and keys: **cert.pem** with **key.pem** for TLS,
 **hostkey.pem** for the key pair the realm holds the public half of,
-**ca.pem** for the chain and **\<realm\>-\<site\>.pem** for the site.
+**ca.pem** for the chain and **&lt;realm\>-&lt;site\>.pem** for the site.
 
-*/etc/otpme/signers/\<type\>/*  
+*/etc/otpme/signers/&lt;type\>/*  
 The signers of the machine, one directory per signer type, as
 **otpme-tool add_signer** writes them. The ones a user added for
-themselves are in *\~/.otpme/signers/*.
+themselves are in *~/.otpme/signers/*.
 
-*/var/cache/otpme/ssh/authorized_keys/\<user\>/authorized_keys*  
+*/var/cache/otpme/ssh/authorized_keys/&lt;user\>/authorized_keys*  
 The SSH keys of that user, as sshd gets them through
 **otpme-get-authorized-keys**. Written by **hostd** from the tokens the
 host holds.
 
-*/var/cache/otpme/offline/\<user_uuid\>/*  
+*/var/cache/otpme/offline/&lt;user_uuid\>/*  
 The tokens the machine can check while it cannot reach the realm, one
 directory per user.
 
@@ -1077,7 +1077,7 @@ which is what the machine resolves them from.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

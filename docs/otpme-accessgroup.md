@@ -111,9 +111,9 @@ UUID, which is how **remove_orphans** has something to find.
 
 **show_oid** \[**--full**\] *accessgroup*  
 Show the OID of the access group:
-**accessgroup\|\<realm\>/\<site\>/\<name\>**. With **--full** the full
+**accessgroup\|&lt;realm\>/&lt;site\>/&lt;name\>**. With **--full** the full
 OID, which names the unit as well:
-**accessgroup\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**accessgroup\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *accessgroup***  
@@ -981,7 +981,7 @@ in brackets:
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

@@ -180,9 +180,9 @@ may not see is empty. That needs **view_public:object**.
 
 **show_oid** \[**--full**\] *aclgroup*  
 Show the OID of the ACL group:
-**aclgroup\|\<realm\>/\<site\>/\<name\>**. With **--full** the full OID,
+**aclgroup\|&lt;realm\>/&lt;site\>/&lt;name\>**. With **--full** the full OID,
 which names the unit as well:
-**aclgroup\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**aclgroup\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs **view_public:object**.
 
 **show_uuid *aclgroup***  
@@ -490,19 +490,19 @@ afterwards is what the units or the site say.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-Needs the ACL **set:config:\<parameter\>**.
+Needs the ACL **set:config:&lt;parameter\>**.
 
 **show_config *aclgroup* \[*parameter*\]**  
 The parameters set on the ACL group itself, or only the one named.
 Nothing is shown for a parameter that the ACL group gets from a unit or
 from the site.  
-Needs the ACL **view:config:\<parameter\>**.
+Needs the ACL **view:config:&lt;parameter\>**.
 
 **get_config *aclgroup* *parameter***  
 What the parameter comes to for the ACL group, once the ACL group, its
 units and the site have been looked at. So this answers what applies,
 where **show_config** answers what was set here.  
-Needs the ACL **view:config:\<parameter\>**.
+Needs the ACL **view:config:&lt;parameter\>**.
 
 **description *aclgroup* \[*description*\]**  
 Set the description. Without one OTPme asks and offers the current text
@@ -618,8 +618,8 @@ the hooks every object type has, and these:
 
 */var/lib/otpme/tree/*  
 The objects of the realm. An ACL group is the directory
-*\<name\>.aclgroup* in the directory of its unit, e.g.
-*\<realm\>.realm/\<site\>.site/aclgroups.unit/USERMANAGER.aclgroup/*,
+*&lt;name\>.aclgroup* in the directory of its unit, e.g.
+*&lt;realm\>.realm/&lt;site\>.site/aclgroups.unit/USERMANAGER.aclgroup/*,
 with its settings in *object.json*, on the nodes of every site, never on
 a host. Change them with the commands above, not in the files.
 
@@ -632,7 +632,7 @@ a host. Change them with the commands above, not in the files.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

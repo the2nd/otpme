@@ -225,9 +225,9 @@ shows the passwords of that unit, see **SELECTING OBJECTS** in
 **otpme**(1).
 
 **show_oid** \[**--full**\] *password*  
-Show the OID of the password: **pass\|\<realm\>/\<site\>/\<name\>**.
+Show the OID of the password: **pass\|&lt;realm\>/&lt;site\>/&lt;name\>**.
 With **--full** the full OID, which names the unit as well:
-**pass\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**pass\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *password***  
@@ -282,6 +282,23 @@ Print the entries with their passwords, or only *entry*:
 
 **--offline** reads what this host keeps, see **Offline use** above.
 Online, each call is written to the audit log.  
+Needs **view:entries** and a key.
+
+**clipboard** \[**--offline**\] \[**--clear** *seconds*\] *password* \[*entry*\]  
+Copy the password of *entry* to the clipboard of your desktop, instead
+of printing it. Without *entry* the password must have only one entry.
+
+It takes **wl-copy** on Wayland, else **xclip** or **xsel** on X11
+(Debian packages **wl-clipboard**, **xclip**, **xsel**). They get the
+password on stdin, not on the command line. Without **WAYLAND_DISPLAY**
+or **DISPLAY**, e.g. in an SSH session, there is no clipboard and the
+command fails.
+
+After 45 seconds, or **--clear** *seconds*, the clipboard is cleared,
+but only if it still holds the password: what you copied since stays.
+**--clear 0** does not clear it.
+
+**--offline** and the audit log as with **show_password**.  
 Needs **view:entries** and a key.
 
 **list_entries** \[**--offline**\] *password*  
@@ -527,19 +544,19 @@ afterwards is whatever the unit or the site says.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-The ACL is per parameter, **set:config:\<parameter\>**.
+The ACL is per parameter, **set:config:&lt;parameter\>**.
 
 **get_config *password* *parameter***  
 What the parameter comes to for this password object, once the object,
 its units and its site have been looked at. So this answers what
 applies, where **show_config** answers what was set here.  
-Needs the ACL **view:config:\<parameter\>**.
+Needs the ACL **view:config:&lt;parameter\>**.
 
 **show_config *password* \[*parameter*\]**  
 The parameters set on the password object itself, or only the one named.
 Nothing is shown for a parameter that it gets from a unit or from the
 site.  
-Needs the ACL **view:config:\<parameter\>**; without it a parameter is
+Needs the ACL **view:config:&lt;parameter\>**; without it a parameter is
 left out of the list, and one named is refused.
 
 **description *password* \[*description*\]**  
@@ -678,13 +695,13 @@ brackets:
 # FILES
 
 */var/lib/otpme/tree/*  
-The objects of the realm. A password is the directory *\<name\>.pass* in
+The objects of the realm. A password is the directory *&lt;name\>.pass* in
 the directory of its unit, e.g.
-*\<realm\>.realm/\<site\>.site/passwords.unit/node1.pass/*, with its
+*&lt;realm\>.realm/&lt;site\>.site/passwords.unit/node1.pass/*, with its
 settings in *object.json*, on the nodes of its site only, never on a
 host. Change them with the commands above, not in the files.
 
-*/var/cache/otpme/offline/\<user_uuid\>/pass.json*  
+*/var/cache/otpme/offline/&lt;user_uuid\>/pass.json*  
 The passwords a host keeps for the user, see **Offline use**. The
 directory is *offline* below **CACHE_DIR** in **otpme.conf**(5).
 **otpme-agent** writes it for the user, readable by the user alone, and
@@ -702,7 +719,7 @@ are in clear.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

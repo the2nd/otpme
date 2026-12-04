@@ -24,10 +24,12 @@ The backup server has to show the certificate you named: its SHA256 fingerprint 
 Without it no command talks to the backup server, and with a wrong one the command fails before the password is sent.
 \fBget_server_fp\fR shows it.
 The site CA signs every host certificate, so without this any host of the realm could pose as the backup server.
-On top of that the backup server has to prove its host key, as a node or host of the realm; a machine outside of OTPme (\fBBACKUP_CLIENT_CERT\fR) has the fingerprint alone.
+The fingerprint is the whole check, also on a node or host of the realm: there is no host authentication with the backup server.
+It would go both ways, and a backup host does not know the other hosts.
 .PP
 The backup daemon starts the backups of nodes and shares by itself, within \fBbackup_time\fR and no sooner than \fBbackup_interval\fR after the last one: a node backs itself up, and the shares of a site are backed up by its master node.
 It applies the retention after each of them, and sends the report mail, see \fBCONFIG PARAMETERS\fR.
+What a backup logs goes into the log of the backup daemon and into a log of its own, \fIbackup/<type>\-<name>.log\fR in the log directory of the node, for example \fIbackup/share\-data.log\fR.
 A host is backed up only with \fBotpme\-backup start localhost\fR.
 .PP
 Which snapshots the retention keeps say the files \fI.daily\fR, \fI.weekly\fR and \fI.monthly\fR in the repository on the backup server, each with a number in it.
@@ -117,8 +119,9 @@ Without \fB\-\-recursive\fR only what is directly in it.
 .B get_server_fp \fIbackup_object\fR
 Show the SHA256 fingerprint of the certificate of the backup server of the object, as 64 hex characters.
 Set it as \fBbackup_host_fp\fR, or as \fBBACKUP_HOST_FP\fR for \fBlocalhost\fR.
-The backup server proves its host key first, so the fingerprint is that of the node or host the realm knows by that name.
-Compare it with the one on the backup server, \fBopenssl x509 \-in /etc/otpme/ssl/cert.pem \-noout \-fingerprint \-sha256\fR, before you set it.
+It only makes the TLS connection, without a host authentication, so it also works on a host the backup server does not know and on a machine outside of OTPme.
+TLS checks that the CA signed the certificate, not which host it belongs to.
+So compare the fingerprint with the one on the backup server, \fBopenssl x509 \-in /etc/otpme/ssl/cert.pem \-noout \-fingerprint \-sha256\fR, before you set it.
 .TP
 .B status
 List the backups running on this machine, with the time each one started.
@@ -259,6 +262,12 @@ Restore only \fI/etc/otpme\fR of that snapshot; what was in it ends up directly 
 .TP
 .B otpme-backup restore \-\-dry\-run \-\-destination /tmp/restore node:node1
 Show what a restore of the newest snapshot would write.
+.TP
+.B otpme-backup restore \-\-path /5X5Vg5zzd6Y5yAB8t_hZwehlIGIyx_0r\-P_kGhwVbgsp \-\-destination /tmp/restore share:testcrypt
+The backup of an encrypted share holds the encrypted names.
+Restore one file by the path that \fBgetfattr \-n user.otpme.encrypted_path\fR shows for it on a mount, see
+.BR otpme\-share (1).
+Copy it back to the same path below the root directory of the share.
 .hy
 .ad
 .SH FILES
@@ -271,6 +280,9 @@ A repository is the directory \fI<site>/<type>/<name>/\fR in it, for example \fI
 .TP
 \fI/var/log/otpme/backup\-jobs.log\fR
 What the jobs of the backup server did: the snapshots they deleted, the space the repack got back, errors.
+.TP
+\fI/var/log/otpme/backup/<type>\-<name>.log\fR
+On a node: the log of each backup the backup daemon started, for example \fInode\-node1.log\fR or \fIshare\-data.log\fR.
 .hy
 .ad
 .SH SEE ALSO

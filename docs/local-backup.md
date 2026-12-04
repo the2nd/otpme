@@ -17,7 +17,7 @@ retention by hand. It can also back up into a directory and restore from
 it, on any machine.
 
 *repository* is the directory of the repository. On a backup server of
-OTPme that is *\<BACKUP_DIR\>/\<site\>/\<type\>/\<name\>*, for example
+OTPme that is *&lt;BACKUP_DIR\>/&lt;site\>/&lt;type\>/&lt;name\>*, for example
 */var/backups/berlin/share/data*, see **otpme-backup**(1). Only
 **backup** makes a repository; every other command on a directory
 without one says so and changes nothing.
@@ -134,7 +134,7 @@ The jobs of all repositories on the backup server.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

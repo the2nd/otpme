@@ -120,7 +120,7 @@ Create a policy. The type is given with **--type**, e.g. **otpme-policy
 --type password add pw-default**. See **POLICY TYPES** for the types.  
 A policy goes to the unit **policies**, or to the one a **defaultunits**
 policy of your user names. Name another unit as *unit*/*policy*. Needs
-**add:policy**, or **add:policy:\<type\>**, on that unit.  
+**add:policy**, or **add:policy:&lt;type\>**, on that unit.  
 A new policy does nothing until it is assigned to an object, see
 **Policy Assignment**.
 
@@ -130,7 +130,7 @@ bring it back with its assignments; **--no-trash** deletes it right
 away.  
 The question names every object the policy is assigned to; **-f**
 deletes without asking. Needs **delete:object** on the policy, or
-**delete:policy** (or **delete:policy:\<type\>**) on its unit.
+**delete:policy** (or **delete:policy:&lt;type\>**) on its unit.
 
 **show** \[**-a**\] \[**-z** *N*\] \[**--fields** *F1,F2*\] \[**--limit** *N*\] \[**--policy-limit** *N*\] \[*policy*\]  
 Without a policy, a table of all of them with their unit, type and
@@ -158,9 +158,9 @@ policy.
 <!-- -->
 
 **show_oid** \[**--full**\] *policy*  
-Show the OID of the policy: **policy\|\<realm\>/\<site\>/\<name\>**.
+Show the OID of the policy: **policy\|&lt;realm\>/&lt;site\>/&lt;name\>**.
 With **--full** the full OID, which names the unit as well:
-**policy\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**policy\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *policy***  
@@ -211,7 +211,7 @@ afterwards is whatever the unit or the site says.
 Append the value to a parameter that holds a list, instead of replacing
 what is there.
 
-The ACL is per parameter, **set:config:\<parameter\>**.
+The ACL is per parameter, **set:config:&lt;parameter\>**.
 
 **show_config *policy* \[*parameter*\]**  
 The parameters set on the policy itself, or only the one named. Nothing
@@ -768,7 +768,7 @@ A new site has **id_range** with **uidNumber:s:70000-80000** and
 Ranges must not overlap with any range of any idrange policy, also of
 other sites.
 
-A range is written *\<attribute\>:\<type\>:\<start\>-\<end\>*, e.g.
+A range is written *&lt;attribute\>:&lt;type\>:&lt;start\>-&lt;end\>*, e.g.
 **uidNumber:s:70000-80000**. *attribute* is **uidNumber** or
 **gidNumber**. Type **s** hands out the numbers in order, going on after
 the last one handed out. When that was the last number of the range, it
@@ -1028,9 +1028,9 @@ type has, and these; a command of another name is in brackets:
 
 */var/lib/otpme/tree/*  
 The objects of the realm, on the nodes and, by sync, on the hosts. A
-policy is the directory *\<policy\>.policy* in the directory of its
+policy is the directory *&lt;policy\>.policy* in the directory of its
 unit, e.g.
-*\<realm\>.realm/\<site\>.site/policies.unit/password_strength.policy/*,
+*&lt;realm\>.realm/&lt;site\>.site/policies.unit/password_strength.policy/*,
 with its settings in *object.json*. Change them with the commands above,
 not in the file.
 
@@ -1044,7 +1044,7 @@ not in the file.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

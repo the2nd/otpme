@@ -62,9 +62,9 @@ depends on your ACLs on it, and a token you have no ACL on is left out.
 <!-- -->
 
 **show_oid** \[**--full**\] *user*  
-Show the OID of the user: **user\|\<realm\>/\<name\>**. With **--full**
+Show the OID of the user: **user\|&lt;realm\>/&lt;name\>**. With **--full**
 the full OID, which names the site and unit as well:
-**user\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**user\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *user***  
@@ -314,7 +314,7 @@ The agent holds the PIN login of the card, its PIV session. Logging in
 with the token opens it; where there is none, the agent asks for the
 PIN. It stays open for the **key_cache_time** of the user, or for
 **YUBIKEY_PIV_TIMEOUT** seconds where that is set in
-*\~/.otpme/otpme-agent.conf*; with neither, until the agent ends.  
+*~/.otpme/otpme-agent.conf*; with neither, until the agent ends.  
 While the session is open, the agent asks to confirm each use of the
 card, with what it is for, e.g. the share or the password. It asks only
 in a graphical session: on a console the shell reads the terminal, so
@@ -1229,7 +1229,7 @@ brackets:
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

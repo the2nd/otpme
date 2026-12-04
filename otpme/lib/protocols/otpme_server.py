@@ -1975,6 +1975,16 @@ class OTPmeServer1(object):
 
     def authenticate_host(self, command, command_args):
         """ Authenticate host/node. """
+        # A daemon that takes clients outside of OTPme (require_host
+        # False, as backupd) has no peer for a client it does not know.
+        # Such a client cannot authenticate as a host: say so, instead
+        # of failing on self.peer.fqdn ("'NoneType' object has no
+        # attribute 'fqdn'").
+        if self.peer is None:
+            log_msg = _("Host authentication from unknown node/host: {client_cn}", log=True)[1]
+            log_msg = log_msg.format(client_cn=self.client_cn)
+            self.logger.warning(log_msg)
+            raise OTPmeException("AUTH_UNKNOWN_HOST")
         if self.peer_challenge:
             try:
                 peer_response = command_args['client_response']
@@ -2012,7 +2022,8 @@ class OTPmeServer1(object):
             log_msg = _("Peer certificate CN '{client_cn}' does not match FQDN of {peer_type}: {peer_fqdn}", log=True)[1]
             log_msg = log_msg.format(client_cn=self.client_cn, peer_type=self.peer.type, peer_fqdn=self.peer.fqdn)
             self.logger.warning(log_msg)
-            raise OTPmeException(msg)
+            # msg was never set here: the refusal came as a NameError.
+            raise OTPmeException("AUTH_FAILED")
 
         if config.debug_level("host_auth") > 0:
             log_msg = _("Verified peer certificate CN: {peer_fqdn}", log=True)[1]

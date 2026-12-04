@@ -1,0 +1,86 @@
+Patched freeradius-python3
+==========================
+
+OTPme answers RADIUS requests through the FreeRADIUS module rlm_python3.
+Debian builds this module as RLM_TYPE_THREAD_UNSAFE. FreeRADIUS then runs
+only one Python call at a time, and all RADIUS requests wait for each
+other. These packages are built with the module marked thread safe.
+rlm_python3 already gives each thread its own Python thread state.
+They are not in the pip package. Get them from GitHub:
+
+  https://github.com/the2nd/otpme/tree/main/deploy/freeradius
+
+FreeRADIUS changed the module to thread unsafe in 3.0.18, and says it may
+crash at random when it runs as thread safe: "The change was made because
+the Python interpreter isn't thread-safe. Even for one module." (Alan
+DeKok, 2019-09-07, freeradius-users, "Python Module Threading Issue"):
+
+  https://lists.freeradius.org/hyperkitty/list/freeradius-users@lists.freeradius.org/thread/7K2XKICTQFSWPAIIJGS5EF6AIDT43KHE/
+
+With the OTPme module no crashes were seen. If FreeRADIUS crashes on a
+node, install the package of Debian again (apt-mark unhold
+freeradius-python3, apt-get install --reinstall freeradius-python3) and
+see if the crashes stop.
+
+  freeradius-python3_3.2.1+dfsg-4+deb12u1_amd64.deb    Debian 12 (bookworm)
+  freeradius-python3_3.2.7+dfsg-1+deb13u2_amd64.deb    Debian 13 (trixie)
+
+Install the package on each node:
+
+  apt-get install freeradius
+  wget https://github.com/the2nd/otpme/raw/main/deploy/freeradius/freeradius-python3_3.2.1+dfsg-4+deb12u1_amd64.deb
+  dpkg -i freeradius-python3_3.2.1+dfsg-4+deb12u1_amd64.deb
+
+Keep apt from replacing it with the package of Debian:
+
+  apt-mark hold freeradius-python3
+
+The package must have the same version as freeradius. When Debian
+updates freeradius, build the package again for the new version.
+
+
+Build the package
+-----------------
+
+The change is one line, so there is no patch file.
+
+1. Get the source. deb-src must be in the apt sources.
+
+     mkdir /root/fr-build
+     cd /root/fr-build
+     apt-get source freeradius
+     apt-get build-dep freeradius
+
+2. Edit src/modules/rlm_python3/rlm_python3.c. At the end of the file, in
+   "module_t rlm_python3 = {", change
+
+     .type		= RLM_TYPE_THREAD_UNSAFE,
+
+   to
+
+     .type		= 0,
+
+3. Build the packages. The tests are skipped.
+
+     cd freeradius-3.2.1+dfsg
+     DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -b -uc -us
+
+   The build makes all FreeRADIUS packages in /root/fr-build. Only
+   freeradius-python3_<version>_amd64.deb is needed.
+
+4. Check that the module is marked thread safe. The 4 bytes after the
+   name pointer in the module struct are the type, and must be 0:
+
+     so=/usr/lib/freeradius/rlm_python3.so
+     a=$(nm -D $so | awk '/ rlm_python3$/{print $1}')
+     set -- $(readelf -SW $so | awk '$2==".data"{print $4, $5}')
+     xxd -s $((0x$a - 0x$1 + 0x$2 + 16)) -l 4 $so
+
+   The package of Debian shows "0100 0000", the patched one "0000 0000".
+   Run this after the package is installed, or set so= to the file in the
+   extracted package (dpkg-deb -x <deb> <dir>).
+
+5. Install the package as above. otpme-controld starts FreeRADIUS, so
+   restart OTPme on the node to load the new module:
+
+     otpme-controld restart

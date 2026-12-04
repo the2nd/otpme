@@ -100,9 +100,9 @@ UUID, which is how **remove_orphans** has something to find.
 <!-- -->
 
 **show_oid** \[**--full**\] *scope*  
-Show the OID of the scope: **scope\|\<realm\>/\<site\>/\<name\>**. With
+Show the OID of the scope: **scope\|&lt;realm\>/&lt;site\>/&lt;name\>**. With
 **--full** the full OID, which names the unit as well:
-**scope\|\<realm\>/\<site\>/\<unit_path\>/\<name\>**.  
+**scope\|&lt;realm\>/&lt;site\>/&lt;unit_path\>/&lt;name\>**.  
 Needs the ACL **view_public:object**.
 
 **show_uuid *scope***  
@@ -716,7 +716,7 @@ brackets:
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

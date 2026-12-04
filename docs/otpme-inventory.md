@@ -100,8 +100,8 @@ are shown, with their name. So a search for **'disk_size\>=100G'** shows
 says which disk it is, the vendor, the model and the serial, where the
 host knows them: **sdb=150.0G(SEAGATE ST1000NM0055 ZA12345)**. With
 **--upgradable** it is the package, the version installed and the
-version the system offers: **openssl=3.0.15-1\~deb12u1 -\>
-3.0.17-1\~deb12u1**.  
+version the system offers: **openssl=3.0.15-1~deb12u1 -\>
+3.0.17-1~deb12u1**.  
 Only hosts whose **allow_inventory** lets you read them are listed; the
 others are left out without a word.
 
@@ -122,11 +122,11 @@ install.
 With **--host** it is the system of that host. **--os-version** and
 **--arch** are refused then: the host says both. Each line is a package,
 and behind it the version installed on the host, if it is:
-**openssl=3.0.17-1\~deb12u1 installed=3.0.15-1\~deb12u1**.
+**openssl=3.0.17-1~deb12u1 installed=3.0.15-1~deb12u1**.
 
 Without it, **--os-version** and **--arch** say which systems, with
 wildcards, and each line starts with its system: **debian-12 amd64
-openssl=3.0.17-1\~deb12u1**. Without them it is every system you may
+openssl=3.0.17-1~deb12u1**. Without them it is every system you may
 see.
 
 It needs a reference host for the system, see **REFERENCE HOSTS**.
@@ -168,19 +168,19 @@ operator and a value; the fields are in **HARDWARE FIELDS**.
     example **'model=PowerEdge\*'**. **virtual** takes **yes** or
     **no**.
 
--   ***field*\>*value***, ***field*\<*value***, ***field*\>=*value***
-    and ***field*\<=*value*** compare. Only **cpu_count**, **memory**
+-   ***field*\>*value***, ***field*&lt;*value***, ***field*\>=*value***
+    and ***field*&lt;=*value*** compare. Only **cpu_count**, **memory**
     and **disk_size** can be compared. A size is written the way it is
-    shown, for example **'memory\<8G'**.
+    shown, for example **'memory&lt;8G'**.
 
-Put the expression in quotes. **\>** and **\<** are redirections in the
+Put the expression in quotes. **\>** and **&lt;** are redirections in the
 shell, and **\*** is a file name pattern.
 
 **--cert-valid-until *date***  
 Only hosts whose host certificate runs out on this day. Write the day as
-**02.12.2026** or **2026-12-02**. Put **\<**, **\<=**, **\>** or **\>=**
-in front to compare, for example **'\<=02.12.2026'**: runs out on that
-day or before. **\<** means before that day, **\>** after that day. A
+**02.12.2026** or **2026-12-02**. Put **&lt;**, **&lt;=**, **\>** or **\>=**
+in front to compare, for example **'&lt;=02.12.2026'**: runs out on that
+day or before. **&lt;** means before that day, **\>** after that day. A
 day counts in the local time of the node that answers, and the dates are
 shown in it. Put the date in quotes when you use an operator.  
 The host reports the dates of its certificate itself, with its
@@ -208,8 +208,8 @@ Global options work with every command, see **otpme**(1).
 
 Who may read the inventory of a host is set with the **allow_inventory**
 config parameter. It holds tokens and roles, named by their OID,
-**token\|\<realm\>/\<user\>/\<name\>** and
-**role\|\<realm\>/\<site\>/\<name\>**, and stored by UUID: a rename
+**token\|&lt;realm\>/&lt;user\>/&lt;name\>** and
+**role\|&lt;realm\>/&lt;site\>/&lt;name\>**, and stored by UUID: a rename
 keeps the permission, and a new object of the same name does not inherit
 it. A token may read the inventory when it is named, or when it is in a
 role that is named. Roles inside roles count too.
@@ -484,8 +484,8 @@ How much memory the host has, from */proc/meminfo*. Can be compared.
 Write it as a size, for example **8G**.  
 It is **MemTotal**, what the kernel has left after taking its own share,
 so a little under what is built in: a host with 32 GB shows about
-**31.2G**. So **'memory\<8G'** finds the hosts with 8 GB as well; ask
-for **'memory\<7G'** to leave them out.
+**31.2G**. So **'memory&lt;8G'** finds the hosts with 8 GB as well; ask
+for **'memory&lt;7G'** to leave them out.
 
 **disk**, **disk_size**, **disk_serial**, **disk_vendor**, **disk_model**  
 One entry per disk, from */sys/block*. **disk** is the name, for example
@@ -677,7 +677,7 @@ A host that has not reported a version yet is left out.
 
 ## Find hosts whose certificate runs out
 
-**otpme-inventory search --cert-valid-until '\<=02.12.2026'**  
+**otpme-inventory search --cert-valid-until '&lt;=02.12.2026'**  
 Show all hosts whose host certificate runs out on 2 December 2026 or
 before. The line says when:
 
@@ -685,7 +685,7 @@ before. The line says when:
 >     client1 2026-11-30 09:12
 >     server1 2026-12-02 11:00
 
-**otpme-inventory search --cert-valid-until '\<2026-12-02' --reboot-required**  
+**otpme-inventory search --cert-valid-until '&lt;2026-12-02' --reboot-required**  
 The same with the other way to write a day, and only hosts that also
 have to be rebooted.
 
@@ -700,7 +700,7 @@ Show all Dell PowerEdge servers.
 **otpme-inventory search --hardware virtual=no**  
 Show all hosts that are not virtual machines.
 
-**otpme-inventory search --hardware 'memory\<7G'**  
+**otpme-inventory search --hardware 'memory&lt;7G'**  
 Show all hosts with less than 8 GB built in. A host with 8 GB shows
 about **7.8G**, see **HARDWARE FIELDS**.
 
@@ -797,12 +797,12 @@ The Debian 12 hosts with a kernel package that can be updated.
 # FILES
 
 */var/lib/otpme/data/host_inventory/*  
-The inventories, one directory *\<realm\>/\<site\>/\<host uuid\>/* per
+The inventories, one directory *&lt;realm\>/&lt;site\>/&lt;host uuid\>/* per
 host with *object.json* in it, on the nodes of the site that keeps them.
 
 */var/lib/otpme/data/os_packages/*  
-What the systems offer, one directory *\<realm\>/\<site\>/\<os
-version\>/\<arch\>/* per system, see **REFERENCE HOSTS**.
+What the systems offer, one directory *&lt;realm\>/&lt;site\>/&lt;os
+version\>/&lt;arch\>/* per system, see **REFERENCE HOSTS**.
 
 Read them with the commands above, not in the files.
 
@@ -813,7 +813,7 @@ Read them with the commands above, not in the files.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

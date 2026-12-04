@@ -29,10 +29,10 @@ may see.
 
 A share has an ID, and that is what this command takes:
 
-> *\<realm\>/\<site\>/\<share\>*
+> *&lt;realm\>/&lt;site\>/&lt;share\>*
 
 The realm is part of it because two realms may have a site of the same
-name. Leave it out and write *\<site\>/\<share\>*; then it is a share of
+name. Leave it out and write *&lt;site\>/&lt;share\>*; then it is a share of
 your own realm.
 
 ## Where it is mounted
@@ -41,7 +41,7 @@ Give a mountpoint and the share is mounted there.
 
 Leave it out and **otpme-agent** mounts the share at the usual place:
 
-> */otpme/\<user\>/\<realm\>/\<site\>/\<share\>*
+> */otpme/&lt;user\>/&lt;realm\>/&lt;site\>/&lt;share\>*
 
 The first part is the mount root (**MOUNT_ROOT_DIR**, see
 **otpme.conf**(5)). The directories are made as needed and belong to
@@ -176,7 +176,7 @@ looking at what a mount does.
 
 **otpme-mount berlin/projects**  
 Mount the share *projects* of site *berlin* at
-*/otpme/\<user\>/\<realm\>/berlin/projects*.
+*/otpme/&lt;user\>/&lt;realm\>/berlin/projects*.
 
 **otpme-mount example.org/berlin/projects /mnt/projects**  
 Mount it at */mnt/projects*, with the realm written out.
@@ -247,7 +247,7 @@ works, only slower on large reads.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

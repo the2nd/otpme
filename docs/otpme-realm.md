@@ -117,7 +117,7 @@ add** to those of the new site.
 <!-- -->
 
 **show_oid** \[**--full**\] *realm*  
-Show the OID of the realm: **realm\|\<realm\>**. **--full** is accepted
+Show the OID of the realm: **realm\|&lt;realm\>**. **--full** is accepted
 and shows the same.  
 Needs the ACL **view_public:object**.
 
@@ -587,9 +587,9 @@ hooks every object type has, and these:
 > disable_auth, disable_sync, enable_auth, enable_sync,
 > set_config_parameter, update_ca_data.
 
-It also has **pre_add\_\<type\>** before an object of that type is added
-below the realm, and **post_add\_\<type\>** after it, e.g.
-**pre_add_site**. *\<type\>* is one of:
+It also has **pre_add\_&lt;type\>** before an object of that type is added
+below the realm, and **post_add\_&lt;type\>** after it, e.g.
+**pre_add_site**. *&lt;type\>* is one of:
 
 > site.
 
@@ -597,7 +597,7 @@ below the realm, and **post_add\_\<type\>** after it, e.g.
 
 */var/lib/otpme/tree/*  
 The objects of the realm, on the nodes and, by sync, on the hosts. The
-realm is the directory *\<realm\>.realm*, e.g. *example.org.realm/*,
+realm is the directory *&lt;realm\>.realm*, e.g. *example.org.realm/*,
 with its settings in *object.json*; the directories of its sites are in
 it. Change them with the commands above, not in the file.
 
@@ -615,7 +615,7 @@ place.
 
 # AUTHOR
 
-the2nd \<the2nd@otpme.org\>
+the2nd &lt;the2nd@otpme.org\>
 
 # NOTE
 

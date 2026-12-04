@@ -39,6 +39,7 @@ LOCAL_ARGS = [
             'url',
             'notes',
             'new_password',
+            'clear_after',
             ]
 
 # The fields of an entry besides its password.
@@ -286,7 +287,8 @@ def handle_request(request, unwrap_key, get_password, local_args=None,
         fields[x] = local_args.get(x)
 
     if action not in WRITE_ACTIONS:
-        return read_entries(action, objects, entry_name, unwrap_key)
+        return read_entries(action, objects, entry_name, unwrap_key,
+                            clear_after=local_args.get('clear_after'))
 
     x_object = objects[0]
     # Only the users a signature names, and of those only the ones that
@@ -378,8 +380,15 @@ def handle_request(request, unwrap_key, get_password, local_args=None,
         output = "\n".join(lines)
     return response, output
 
-def read_entries(action, objects, entry_name, unwrap_key):
-    """ Show or list the entries of the given objects. """
+def read_entries(action, objects, entry_name, unwrap_key, clear_after=None,
+    to_clipboard=None):
+    """ Show or list the entries of the given objects.
+
+    With the action "clipboard" the password of one entry goes into the
+    clipboard instead, see otpme.lib.clipboard: the one named, or the
+    only one. <clear_after> seconds later it is taken out again (None:
+    the default, 0: never). <to_clipboard> is clipboard.copy() where
+    nothing else is given. """
     found = []
     unreadable = []
     for x_object in objects:
@@ -410,6 +419,41 @@ def read_entries(action, objects, entry_name, unwrap_key):
             msg = _("Entry found in more than one password: {entry_name}: {objects}")
             msg = msg.format(entry_name=entry_name, objects=x_names)
             raise OTPmeException(msg)
+
+    if action == "clipboard":
+        if not found:
+            msg = _("Password has no entries.")
+            raise OTPmeException(msg)
+        if len(found) > 1:
+            x_names = ", ".join(f"{x[0]}/{x[1]}" for x in found)
+            msg = _("More than one entry, name one: {entries}")
+            msg = msg.format(entries=x_names)
+            raise OTPmeException(msg)
+        x_object_name, x_name, x_entry = found[0]
+        if not x_entry.get('password'):
+            msg = _("Entry has no password: {object_name}/{entry}")
+            msg = msg.format(object_name=x_object_name, entry=x_name)
+            raise OTPmeException(msg)
+        from otpme.lib import clipboard
+        if to_clipboard is None:
+            to_clipboard = clipboard.copy
+        if clear_after is None:
+            clear_after = clipboard.DEFAULT_CLEAR_AFTER
+        try:
+            clear_after = int(clear_after or 0)
+        except ValueError as e:
+            msg = _("Invalid seconds: {clear_after}")
+            msg = msg.format(clear_after=clear_after)
+            raise OTPmeException(msg) from e
+        to_clipboard(x_entry['password'], clear_after=clear_after)
+        if clear_after:
+            output = _("Password of {object_name}/{entry} copied to the clipboard, cleared in {seconds} seconds.")
+            output = output.format(object_name=x_object_name, entry=x_name,
+                                    seconds=clear_after)
+        else:
+            output = _("Password of {object_name}/{entry} copied to the clipboard.")
+            output = output.format(object_name=x_object_name, entry=x_name)
+        return {'shown': True}, output
 
     show_password = action == "show"
     output = []
