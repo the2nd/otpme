@@ -30,9 +30,10 @@ fingerprint is **backup_host_fp** for a node or share, and
 talks to the backup server, and with a wrong one the command fails
 before the password is sent. **get_server_fp** shows it. The site CA
 signs every host certificate, so without this any host of the realm
-could pose as the backup server. On top of that the backup server has to
-prove its host key, as a node or host of the realm; a machine outside of
-OTPme (**BACKUP_CLIENT_CERT**) has the fingerprint alone.
+could pose as the backup server. The fingerprint is the whole check,
+also on a node or host of the realm: there is no host authentication
+with the backup server. It would go both ways, and a backup host does
+not know the other hosts.
 
 The backup daemon starts the backups of nodes and shares by itself,
 within **backup_time** and no sooner than **backup_interval** after the
@@ -134,11 +135,13 @@ directly in it. **--full-path** shows each entry with its whole path.
 **get_server_fp *backup_object***  
 Show the SHA256 fingerprint of the certificate of the backup server of
 the object, as 64 hex characters. Set it as **backup_host_fp**, or as
-**BACKUP_HOST_FP** for **localhost**. The backup server proves its host
-key first, so the fingerprint is that of the node or host the realm
-knows by that name. Compare it with the one on the backup server,
-**openssl x509 -in /etc/otpme/ssl/cert.pem -noout -fingerprint
--sha256**, before you set it.
+**BACKUP_HOST_FP** for **localhost**. It only makes the TLS connection,
+without a host authentication, so it also works on a host the backup
+server does not know and on a machine outside of OTPme. TLS checks that
+the CA signed the certificate, not which host it belongs to. So compare
+the fingerprint with the one on the backup server, **openssl x509 -in
+/etc/otpme/ssl/cert.pem -noout -fingerprint -sha256**, before you set
+it.
 
 **status**  
 List the backups running on this machine, with the time each one

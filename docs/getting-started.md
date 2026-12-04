@@ -142,6 +142,7 @@ gets none. Dictionaries can be added later, see `otpme-dictionary(1)`.
 ```console
 # Start all OTPme daemons on node1. This prints nothing and returns before they are ready.
 root@node1:~# otpme-controld start
+
 # Show the state of the cluster. Wait until it says Online.
 root@node1:~# otpme-cluster status
 Reading cluster data from node: node1
@@ -165,9 +166,11 @@ login.
 ```console
 # Set USE_MGMTD_SOCKET="True" in this file.
 root@node1:~# editor /etc/otpme/otpme.conf
+
 # Show that root has no OTPme login.
 root@node1:~# otpme-tool whoami
 You are not logged in.
+
 # Manage OTPme all the same, through the local socket.
 root@node1:~# otpme-user list
 TOKENSTORE
@@ -187,14 +190,18 @@ portal. The commands create the corresponding certificates automatically:
 root@node1:~# otpme-site mgmt_fqdn munich mgmt.munich.otpme.org
 This also creates a new mgmt certificate. Change mgmt FQDN of site 'munich' to 'mgmt.munich.otpme.org'?: y
 Generating new certificate...
+
 # Let ldapd load the new certificate. A reload is not enough.
 root@node1:~# otpme-controld restart ldapd
+
 # Set the name of the SSO portal, and create its certificate.
 root@node1:~# otpme-site sso_fqdn munich sso.munich.otpme.org
 This also creates a new SSO certificate. Change SSO FQDN of site 'munich' to 'sso.munich.otpme.org'?: y
 Generating new certificate...
+
 # Let the portal load its new certificate.
 root@node1:~# otpme-controld reload httpd
+
 # Check that LDAP shows a valid certificate for the new name.
 root@node1:~# echo | openssl s_client -connect mgmt.munich.otpme.org:636 -CAfile /etc/otpme/ssl/ca.pem -verify_hostname mgmt.munich.otpme.org 2>/dev/null | grep Verification
 Verification: OK
@@ -210,6 +217,7 @@ join:
 root@node1:~# otpme-host add host1
 Adding host: host1
 You can use the following JOTP to join the host: <jotp>
+
 # Show the fingerprint of the site certificate, to compare it at the join.
 root@node1:~# openssl x509 -in /etc/otpme/ssl/otpme.org-munich.pem -noout -fingerprint -sha256
 sha256 Fingerprint=<fingerprint>
@@ -242,6 +250,7 @@ Starting OTPme daemons...
 Creating DB indexes...
 Host host1 joined realm otpme.org.
 You can use the following LOTP to leave the realm: <lotp>
+
 # Show that the first sync has run.
 root@host1:~# otpme-tool sync_status
 /otpme.org/munich: nsscache: 22:59:09 26.11.2026 (0:00:14)
@@ -269,8 +278,10 @@ Install `pam_python`, link the module and copy the OTPme PAM files.
 ```console
 # Install the PAM module that runs Python scripts as PAM modules.
 root@host1:~# apt-get install libpam-python
+
 # Link the OTPme script to where pam_python.so looks for it.
 root@host1:~# ln -s /etc/otpme/deploy/pam/pam-python/pam_otpme.py /lib/security/
+
 # Copy otpme-auth, otpme-account and otpme-session to /etc/pam.d/.
 root@host1:~# cp /etc/otpme/deploy/pam/otpme-* /etc/pam.d/
 ```
@@ -327,10 +338,12 @@ Adding token: login
 NOTE: You may want to add a second factor token (e.g. OTP token) to improve security.
 Token password: <password>
 Adding token dave/login to role REALM_USER.
+
 # Set the password of this token.
 root@node1:~# otpme-token --type password password dave/login
 New password: <password>
 Re-type password: <password>
+
 # Make dave a site admin.
 root@node1:~# otpme-role add_token SITE_ADMIN dave/login
 Add token 'dave/login' to role 'SITE_ADMIN'?: y
@@ -345,11 +358,13 @@ the background, `sync_status` shows when it is done:
 root@node1:~# otpme-host add_token host1 dave/login
 Add token 'dave/login' to host 'host1'?: y
 Adding token dave/login to host host1.
+
 # Start a sync, so that host1 gets the user dave.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Show when the sync is done.
 root@host1:~# otpme-tool sync_status
 /otpme.org/munich: nsscache: 22:59:09 26.11.2026 (0:01:33)
@@ -357,6 +372,7 @@ root@host1:~# otpme-tool sync_status
 /otpme.org/munich: ssh_authorized_keys: 23:00:37 26.11.2026 (0:00:05)
 /otpme.org/munich: token_counters: 23:00:37 26.11.2026 (0:00:05)
 /otpme.org/munich: used_otps: 23:00:37 26.11.2026 (0:00:05)
+
 # Check that dave has arrived on host1. realmusers must be there.
 root@host1:~# id dave
 uid=70001(dave) gid=70001(munich) groups=70001(munich),70000(realmusers)
@@ -390,6 +406,7 @@ Key imported to slot KEY_MANAGEMENT.
 Trying to preserve token ACLs...
 Trying to preserve token config parameters...
 Yubikey PIV token deployed successful.
+
 # End the session that is still logged in with the password token.
 dave@host1:~$ exit
 ```
@@ -409,13 +426,16 @@ the last one:
 # Let dave sign and decrypt on the YubiKey.
 root@node1:~# otpme-user key_script dave scripts/key_script.sh -- --yubikey-piv
 Change key script of user 'dave' to 'scripts/key_script.sh'?: y
+
 # Keep the card open for 5 minutes after the PIN.
 root@node1:~# otpme-user key_cache_time dave 5m
 Change key cache time of user 'dave' to '5m'?: y
+
 # Load the key into the SSH agent at login, without asking at each use. otpme-shell needs this.
 # Without --no-confirm each use must be confirmed in a window, so it works only in a graphical session.
 root@node1:~# otpme-user agent_script dave scripts/agent_script.sh -- --yubikey-piv --no-confirm
 Change agent script of user 'dave' to 'scripts/agent_script.sh'?: y
+
 # Bring the new token and these settings to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
@@ -434,6 +454,7 @@ from here on are run by the admin on `host1`. Log in first:
 ```console
 # Log in with the YubiKey. Most commands from here on run in this session.
 root@host1:~# login dave
+
 # Show that the keys of the YubiKey are in the SSH agent.
 dave@host1:~$ ssh-add -l
 2048 SHA256:<fingerprint> PIV AUTH pubkey (RSA)
@@ -453,6 +474,7 @@ is not asked:
 # Let one login hold for 1 hour while dave keeps working.
 root@node1:~# otpme-policy --type authonaction reauth_timeout auth_on_action 1h
 Change reauth timeout of policy 'auth_on_action' to '1h'?: y
+
 # Or do not ask the token of dave at all.
 root@node1:~# otpme-policy --type authonaction whitelist_token auth_on_action dave/login
 The token is then exempt from the reauth. Whitelist token 'dave/login' in policy 'auth_on_action'?: y
@@ -518,16 +540,20 @@ dave@host1:~$ otpme-accessgroup add wlan
 You need to re-authenticate for this action.
 Smartcard password: <pin>
 Adding accessgroup: wlan
+
 # Add the access point as a RADIUS client. This shows its secret.
 dave@host1:~$ otpme-client add ap01 192.168.1.10
 Adding client: ap01
 Radius secret: <secret>
+
 # Connect the access point to the access group.
 dave@host1:~$ otpme-client access_group ap01 wlan
 Change access group of client 'ap01' to 'wlan'?: y
+
 # Allow RADIUS requests from node1 itself.
 dave@host1:~$ otpme-client add_address ap01 127.0.0.1
 Add address '127.0.0.1' to client 'ap01'?: y
+
 # Reload FreeRADIUS, so that it knows the new address.
 root@node1:~# otpme-tool radius reload
 Radius reloaded successful.
@@ -551,17 +577,21 @@ Adding token: login
 Token secret: <token_secret>
 Token PIN: <pin>
 Adding token alice/login to role REALM_USER.
+
 # Add the WLAN token of alice. This shows the password.
 dave@host1:~$ otpme-token --type password add --enable-mschap alice/notebook-wlan
 Adding token: notebook-wlan
 Token password: <password>
+
 # Add a role for all WLAN users.
 dave@host1:~$ otpme-role add wlan-user
 Adding role: wlan-user
+
 # Give the role access to the WLAN.
 dave@host1:~$ otpme-accessgroup add_role wlan wlan-user
 Add role 'wlan-user' to accessgroup 'wlan'?: y
 Adding role to accessgroup 'wlan'.
+
 # Put the token of alice into the role.
 dave@host1:~$ otpme-role add_token wlan-user alice/notebook-wlan
 Add token 'alice/notebook-wlan' to role 'wlan-user'?: y
@@ -577,18 +607,22 @@ password and with MSCHAP:
 # Check the password directly with OTPme, without RADIUS.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
+
 # Work out the MSCHAP values a WLAN device would send for this password.
 root@node1:~# otpme-tool gen_mschap alice <password>
 NT_KEY: <nt_key>
 MSCHAP_CHALLENGE: <challenge>
 MSCHAP_RESPONSE: <response>
+
 # Check these MSCHAP values directly with OTPme.
 root@node1:~# otpme-auth verify_mschap --socket alice <challenge> <response> ap01
 NT_KEY: <nt_key>
+
 # Send a real RADIUS request with the password to FreeRADIUS.
 root@node1:~# otpme-tool radius test alice <password> ap01 <secret>
 Sending radius request.
 Radius request successful.
+
 # Send a RADIUS request like a WLAN device does (EAP-MSCHAPv2).
 root@node1:~# otpme-tool radius test --mschap alice <password> ap01 <secret>
 Sending MSCHAP radius request.
@@ -620,22 +654,28 @@ be disabled independently. `-f` skips the question:
 dave@host1:~$ otpme-user -f disable alice
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Test the login. It must fail now.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Reject
+
 # Enable alice again.
 dave@host1:~$ otpme-user -f enable alice
+
 # Test the login. It must work again.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
 
 # Disable only the WLAN token. alice and the other tokens stay active.
 dave@host1:~$ otpme-token -f disable alice/notebook-wlan
+
 # Test the login. It must fail now.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Reject
+
 # Enable the WLAN token again.
 dave@host1:~$ otpme-token -f enable alice/notebook-wlan
+
 # Test the login. It must work again.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
@@ -652,11 +692,13 @@ dave@host1:~$ otpme-accessgroup max_fail wlan 3
 Change max fail of accessgroup 'wlan' to '3'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Log in twice with a wrong password.
 root@node1:~# otpme-auth verify --socket alice $RANDOM ap01
 Reject
 root@node1:~# otpme-auth verify --socket alice $RANDOM ap01
 Reject
+
 # Show the failed logins at the access group, here (wlan (2)).
 dave@host1:~$ otpme-token show alice/notebook-wlan$
  Token                Type      Status   Offline   Keep      Roles      Accessgroups  ...
@@ -664,9 +706,11 @@ dave@host1:~$ otpme-token show alice/notebook-wlan$
  alice/notebook-wlan  password  Enabled  Disabled  Disabled  wlan-user  (wlan (2))    ...
 
 Total 1 token(s).
+
 # The third failed login blocks alice.
 root@node1:~# otpme-auth verify --socket alice $RANDOM ap01
 Reject
+
 # Show the block at the access group, here (wlan (B)).
 dave@host1:~$ otpme-token show alice/notebook-wlan$
  Token                Type      Status   Offline   Keep      Roles      Accessgroups  ...
@@ -674,6 +718,7 @@ dave@host1:~$ otpme-token show alice/notebook-wlan$
  alice/notebook-wlan  password  Enabled  Disabled  Disabled  wlan-user  (wlan (B))    ...
 
 Total 1 token(s).
+
 # Wait 5 seconds, then test the right password. It must fail because of the block.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Reject
@@ -690,6 +735,7 @@ dave@host1:~$ otpme-user unblock alice wlan
 Unblock user 'alice'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Show that (B) is gone.
 dave@host1:~$ otpme-token show alice/notebook-wlan$
  Token                Type      Status   Offline   Keep      Roles      Accessgroups  ...
@@ -697,6 +743,7 @@ dave@host1:~$ otpme-token show alice/notebook-wlan$
  alice/notebook-wlan  password  Enabled  Disabled  Disabled  wlan-user  (wlan)        ...
 
 Total 1 token(s).
+
 # Test the right password. It must work again.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
@@ -710,6 +757,7 @@ dave@host1:~$ otpme-accessgroup max_fail_reset wlan 1m
 Change max fail reset time of accessgroup 'wlan' to '1m'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Block alice again with three wrong passwords.
 root@node1:~# otpme-auth verify --socket alice $RANDOM ap01
 Reject
@@ -717,9 +765,11 @@ root@node1:~# otpme-auth verify --socket alice $RANDOM ap01
 Reject
 root@node1:~# otpme-auth verify --socket alice $RANDOM ap01
 Reject
+
 # Wait 5 seconds, then test the right password. It must still fail.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Reject
+
 # Wait a minute and test the right password. It must work again.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
@@ -736,19 +786,24 @@ dave@host1:~$ otpme-user auto_disable alice +1m
 Change auto disable of user 'alice' to '+1m'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Test the login right away. It still works.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
+
 # Test the login after one minute. It must fail.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Reject
+
 # Remove the time. Do this first: a relative time starts again when the user is enabled.
 dave@host1:~$ otpme-user auto_disable alice 0
 Change auto disable of user 'alice' to '0'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Enable alice again.
 dave@host1:~$ otpme-user -f enable alice
+
 # Test the login. It must work again.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
@@ -768,9 +823,11 @@ or a date like `"31.12.2026 14:00"`. `alice/notebook-wlan` is in the role
 # Let the token of alice leave the role wlan-user in one minute.
 dave@host1:~$ otpme-role add_token --auto-remove +1m wlan-user alice/notebook-wlan
 alice/notebook-wlan is already in role 'wlan-user'. Remove it at 26.11.2026 23:19:02?: y
+
 # Test the login. It still works while the token is in the role.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
+
 # Show who leaves the role and when.
 dave@host1:~$ otpme-role list_auto_remove wlan-user
 tokens	alice/notebook-wlan	26.11.2026 23:19:02
@@ -783,15 +840,18 @@ WLAN logins fail. Put it back for good:
 ```console
 # After at most 6 minutes the token is gone from the role. The list is empty now.
 dave@host1:~$ otpme-role list_tokens wlan-user
+
 # Test the login. It must fail, because alice is no longer in the role.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Reject
+
 # Put the token back for good.
 dave@host1:~$ otpme-role add_token wlan-user alice/notebook-wlan
 Add token 'alice/notebook-wlan' to role 'wlan-user'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
 Adding token alice/notebook-wlan to role wlan-user.
+
 # Test the login. It must work again.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
@@ -818,13 +878,16 @@ Smartcard password: <pin>
 Adding group: management
 Searching free ID for attribute: gidNumber (range s:70000-80000)
 Using gidNumber: 70002
+
 # Make management the primary group of alice.
 dave@host1:~$ otpme-user group alice management
 Change group of user 'alice' to 'management'?: y
 Setting group: management
+
 # Build the list of Linux users and groups on node1 again.
 root@node1:~# otpme-tool sync nsscache
 Command queued: sync_nsscache
+
 # Show that management is the primary group of alice now (gid=).
 root@node1:~# id alice
 uid=70002(alice) gid=70002(management) groups=70002(management),70001(munich),70000(realmusers)
@@ -834,13 +897,16 @@ dave@host1:~$ otpme-group add employees
 Adding group: employees
 Searching free ID for attribute: gidNumber (range s:70000-80000)
 Using gidNumber: 70003
+
 # Put alice into employees through the login token of alice.
 dave@host1:~$ otpme-group add_token employees alice/login
 Add token 'alice/login' to group 'employees'?: y
 Adding token alice/login to group employees.
+
 # Build the list of Linux users and groups again.
 root@node1:~# otpme-tool sync nsscache
 Command queued: sync_nsscache
+
 # Show that alice is in employees now too (groups=).
 root@node1:~# id alice
 uid=70002(alice) gid=70002(management) groups=70002(management),70001(munich),70000(realmusers),70003(employees)
@@ -852,9 +918,11 @@ dave@host1:~$ otpme-group show employees$
  employees  groups  Enabled         alice/login                     auth_on_action  Disabled
 
 Total 1 group(s).
+
 # Show the tokens in the group.
 dave@host1:~$ otpme-group list_tokens employees
 alice/login
+
 # Show the users these tokens belong to.
 dave@host1:~$ otpme-group list_users employees
 alice
@@ -872,9 +940,11 @@ Remove token 'alice/login' from group 'employees'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
 Removing token alice/login from group employees.
+
 # Build the list of Linux users and groups again.
 root@node1:~# otpme-tool sync nsscache
 Command queued: sync_nsscache
+
 # Show that alice is no longer in employees.
 root@node1:~# id alice
 uid=70002(alice) gid=70002(management) groups=70002(management),70001(munich),70000(realmusers)
@@ -882,17 +952,21 @@ uid=70002(alice) gid=70002(management) groups=70002(management),70001(munich),70
 # Add the role management-user.
 dave@host1:~$ otpme-role add management-user
 Adding role: management-user
+
 # Make all members of the role members of employees.
 dave@host1:~$ otpme-group add_role employees management-user
 Add role 'management-user' to group 'employees'?: y
 Adding role to group 'employees'.
+
 # Put the login token of alice into the role.
 dave@host1:~$ otpme-role add_token management-user alice/login
 Add token 'alice/login' to role 'management-user'?: y
 Adding token alice/login to role management-user.
+
 # Build the list again.
 root@node1:~# otpme-tool sync nsscache
 Command queued: sync_nsscache
+
 # Show that alice is in employees again, through the role.
 root@node1:~# id alice
 uid=70002(alice) gid=70002(management) groups=70002(management),70001(munich),70000(realmusers),70003(employees)
@@ -904,9 +978,11 @@ dave@host1:~$ otpme-role show management-user$
  management-user  roles  Enabled         alice/login  ...  employees  auth_on_action
 
 Total 1 role(s).
+
 # Show the tokens in the role.
 dave@host1:~$ otpme-role list_tokens management-user
 alice/login
+
 # Show the users these tokens belong to.
 dave@host1:~$ otpme-role list_users management-user
 alice
@@ -925,9 +1001,11 @@ Remove role 'management-user' from group 'employees'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
 Removing role from group 'employees'.
+
 # Build the list again.
 root@node1:~# otpme-tool sync nsscache
 Command queued: sync_nsscache
+
 # Show that alice is no longer in employees.
 root@node1:~# id alice
 uid=70002(alice) gid=70002(management) groups=70002(management),70001(munich),70000(realmusers)
@@ -935,18 +1013,22 @@ uid=70002(alice) gid=70002(management) groups=70002(management),70001(munich),70
 # Add a role employees for everybody who works here.
 dave@host1:~$ otpme-role add employees
 Adding role: employees
+
 # Make all members of the role employees members of the group employees.
 dave@host1:~$ otpme-group add_role employees employees
 Add role 'employees' to group 'employees'?: y
 Adding role to group 'employees'.
+
 # Put the role management-user into the role employees.
 dave@host1:~$ otpme-role add_role employees management-user
 Add role 'management-user' to role 'employees'?: y
 WARNING: Please make sure role ACLs do not allow any privilege escalation when adding a role to a role!
 Adding role to role 'employees'.
+
 # Build the list again.
 root@node1:~# otpme-tool sync nsscache
 Command queued: sync_nsscache
+
 # Show that alice is in employees again, through both roles.
 root@node1:~# id alice
 uid=70002(alice) gid=70002(management) groups=70002(management),70001(munich),70000(realmusers),70003(employees)
@@ -978,9 +1060,11 @@ dave@host1:~$ otpme-unit add management
 Adding unit: management
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Add a unit for the users in it.
 dave@host1:~$ otpme-unit add management/users
 Adding unit: users
+
 # Add a unit for the groups in it.
 dave@host1:~$ otpme-unit add management/groups
 Adding unit: groups
@@ -990,6 +1074,7 @@ dave@host1:~$ otpme-user move alice management/users
 Move user 'alice' to unit '/otpme.org/munich/management/users'?: y
 Moving user /otpme.org/munich/users/alice > /otpme.org/munich/management/users...
 * NOT applying/removing default ACLs of new/old unit: ACL inheritance disabled
+
 # Move the group management into the unit for groups.
 dave@host1:~$ otpme-group move management management/groups
 Move group 'management' to unit '/otpme.org/munich/management/groups'?: y
@@ -1003,6 +1088,7 @@ dave@host1:~$ otpme-user show alice$
  alice     management/users  management  Enabled  scripts/auth_script.sh (d)  ...
 
 Total 1 user(s).
+
 # Show where the group is now.
 dave@host1:~$ otpme-group show management$
  Groupname   Unit               Status   Roles            ...
@@ -1010,6 +1096,7 @@ dave@host1:~$ otpme-group show management$
  management  management/groups  Enabled  management-user  ...
 
 Total 1 group(s).
+
 # Test that alice still gets into the WLAN after the move.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
@@ -1050,6 +1137,7 @@ Adding token: login
 Token secret: <token_secret>
 Token PIN: <pin>
 Adding token joe/login to role REALM_USER.
+
 # Replace the default token of joe with a password token.
 dave@host1:~$ otpme-token --type password add -r joe/login
 Replace existing token?: y
@@ -1060,6 +1148,7 @@ Trying to preserve token ACLs...
 ACL not kept, the new token does not support it: generate:otp
 ACL not kept, the new token does not support it: generate:qrcode
 Trying to preserve token config parameters...
+
 # Set the fixed test password "password", which the policy would refuse.
 dave@host1:~$ otpme-token -f --type password password --weak-password joe/login password
 ```
@@ -1080,6 +1169,7 @@ dave@host1:~$ otpme-aclgroup show
                                                (10 of 14 total)
 
 Total 5 aclgroup(s).
+
 # Show what the base group USERADMIN allows, with the ACLs it gets from USERMANAGER.
 dave@host1:~$ otpme-aclgroup get_acls -r USERADMIN
 token:assign:policy
@@ -1089,9 +1179,11 @@ user:unblock
 token:view (USERMANAGER)
 ...
 user:view (USERMANAGER)
+
 # Add the role for the people who manage the department.
 dave@host1:~$ otpme-role add management-admin
 Adding role: management-admin
+
 # Add the token of joe to the role.
 dave@host1:~$ otpme-role add_token management-admin joe/login
 Add token 'joe/login' to role 'management-admin'?: y
@@ -1106,12 +1198,15 @@ does not have these ACLs, so add them to your group:
 # Add your own ACL group for this role.
 dave@host1:~$ otpme-aclgroup add management-acls
 Adding aclgroup: management-acls
+
 # Make USERADMIN a member, so your group grants all of its ACLs.
 dave@host1:~$ otpme-aclgroup add_aclgroup management-acls USERADMIN
 Add ACL group 'USERADMIN' to ACL group 'management-acls'?: y
+
 # Add what USERADMIN does not have: set the default group, add tokens to a role and remove them.
 dave@host1:~$ otpme-aclgroup add_entry management-acls group:add:default_group_user,group:remove:default_group_user,role:add:token,role:remove:token
 Add group:add:default_group_user, group:remove:default_group_user, role:add:token, role:remove:token to ACL group 'management-acls'?: y
+
 # Show everything your group grants now.
 dave@host1:~$ otpme-aclgroup get_acls -r management-acls
 group:add:default_group_user
@@ -1132,9 +1227,11 @@ their own user and token:
 # Give the group to the role on the unit and on everything in it.
 dave@host1:~$ otpme-unit add_acl -a -r management/users role management-admin "@management-acls,++@management-acls"
 Add ACL '@management-acls, ++@management-acls' to unit 'users'?: y
+
 # Give it to the role on the group management.
 dave@host1:~$ otpme-group add_acl management role management-admin "@management-acls"
 Add ACL '@management-acls' to group 'management'?: y
+
 # Give it to the role on the role management-user.
 dave@host1:~$ otpme-role add_acl management-user role management-admin "@management-acls"
 Add ACL '@management-acls' to role 'management-user'?: y
@@ -1147,13 +1244,16 @@ joe works on `host1`. Let joe log in there:
 dave@host1:~$ otpme-host add_token host1 joe/login
 Add token 'joe/login' to host 'host1'?: y
 Adding token joe/login to host host1.
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring joe to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe with the password "password". This also creates /home/joe.
 root@host1:~# login joe
 ```
@@ -1180,11 +1280,13 @@ Token secret: <token_secret>
 Token PIN: <pin>
 Adding token user1/login to role management-user.
 Adding token user1/login to role REALM_USER.
+
 # Add one more token to the user. OTPme may ask joe to log in again.
 joe@host1:~$ otpme-token --type password add user1/wlan
 Adding token: wlan
 NOTE: You may want to add a second factor token (e.g. OTP token) to improve security.
 Token password: <password>
+
 # Try to add a user outside the unit. This must fail.
 joe@host1:~$ otpme-user add outsider
 Permission denied: unit users: needs add:user
@@ -1195,6 +1297,7 @@ Go back to the admin:
 ```console
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -1233,21 +1336,26 @@ to what is there already:
 # Add a second role that may do less.
 dave@host1:~$ otpme-role add management-helpdesk
 Adding role: management-helpdesk
+
 # Add the token of alice to this role.
 dave@host1:~$ otpme-role add_token management-helpdesk alice/login
 Add token 'alice/login' to role 'management-helpdesk'?: y
 Adding token alice/login to role management-helpdesk.
+
 # Add an ACL group for this role.
 dave@host1:~$ otpme-aclgroup add management-helpdesk-acls
 Adding aclgroup: management-helpdesk-acls
+
 # Make the smaller base group USERMANAGER a member.
 dave@host1:~$ otpme-aclgroup add_aclgroup management-helpdesk-acls USERMANAGER
 Add ACL group 'USERMANAGER' to ACL group 'management-helpdesk-acls'?: y
+
 # Show what the group grants.
 dave@host1:~$ otpme-aclgroup get_acls -r management-helpdesk-acls
 token:view (USERMANAGER)
 ...
 user:view (USERMANAGER)
+
 # Give the group to the role on the unit and on everything in it.
 dave@host1:~$ otpme-unit add_acl -a -r management/users role management-helpdesk "@management-helpdesk-acls,++@management-helpdesk-acls"
 Add ACL '@management-helpdesk-acls, ++@management-helpdesk-acls' to unit 'users'?: y
@@ -1280,6 +1388,7 @@ users:
 # Take the phone number out of what every user of the realm may see.
 dave@host1:~$ otpme-aclgroup remove_entry REALM_USERS user:view:attribute:telephoneNumber
 Remove user:view:attribute:telephoneNumber from ACL group 'REALM_USERS'?: y
+
 # Show that the group remembers the removed entry.
 dave@host1:~$ otpme-aclgroup show REALM_USERS | grep REMOVED
 REMOVED_ENTRIES="user:view:attribute:telephoneNumber"
@@ -1326,6 +1435,7 @@ Adding token: login
 Token secret: <token_secret>
 Token PIN: <pin>
 Adding token bob/login to role REALM_USER.
+
 # Try the same outside the unit. This must fail.
 dave@host1:~$ otpme-user --impersonate-token alice/login add bob2
 Permission denied: unit users: needs add:user
@@ -1363,6 +1473,7 @@ password up in the dictionaries the realm was created with (`--dicts`).
 dave@host1:~$ otpme-token list_policies alice/notebook-wlan
 auth_on_action
 password_strength
+
 # Show the rules of the policy password_strength.
 dave@host1:~$ otpme-policy show password_strength
 OID="policy|otpme.org/munich/policies/password_strength"
@@ -1391,6 +1502,7 @@ dave@host1:~$ otpme-policy --type password test --password 'SuziMiller2019!' pas
  'min_score': 2,
  'score': 4.0,
  'strong_enough': True}
+
 # Test a weak password, which the policy refuses.
 dave@host1:~$ otpme-policy --type password test --password 'password' password_strength
 Password must contain a number.
@@ -1409,6 +1521,7 @@ You need to re-authenticate for this action.
 Smartcard password: <pin>
 New password: <password>
 Re-type password: <password>
+
 # As admin, set a password the policy would refuse.
 dave@host1:~$ otpme-token --type password password --weak-password user1/wlan
 New password: <password>
@@ -1421,9 +1534,11 @@ To see a stricter rule at work, raise the minimum length, test and set it back:
 # Ask for passwords of at least 12 characters.
 dave@host1:~$ otpme-policy --type password password_min_len password_strength 12
 Change password min length of policy 'password_strength' to '12'?: y
+
 # Test a password of 11 characters, which is refused now.
 dave@host1:~$ otpme-policy --type password test --password 'Suzi2019!Ab' password_strength
 Password must be at least 12 characters long.
+
 # Set the minimum back to the default.
 dave@host1:~$ otpme-policy --type password password_min_len password_strength 8
 Change password min length of policy 'password_strength' to '8'?: y
@@ -1444,9 +1559,11 @@ to users:
 # Restrict the logins through the access group wlan.
 dave@host1:~$ otpme-accessgroup add_policy wlan workhours_login
 Add policy 'workhours_login' to accessgroup 'wlan'?: y
+
 # Test the login. Outside of Mon-Fri 6-18 it must fail.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Reject
+
 # Remove the restriction again.
 dave@host1:~$ otpme-accessgroup remove_policy wlan workhours_login
 Remove policy 'workhours_login' from accessgroup 'wlan'?: y
@@ -1454,9 +1571,11 @@ Remove policy 'workhours_login' from accessgroup 'wlan'?: y
 # Restrict the logins of the user alice instead.
 dave@host1:~$ otpme-user add_policy alice workhours_login
 Add policy 'workhours_login' to user 'alice'?: y
+
 # Test the login again. Outside of Mon-Fri 6-18 it must fail.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Reject
+
 # Remove the restriction again.
 dave@host1:~$ otpme-user remove_policy alice workhours_login
 Remove policy 'workhours_login' from user 'alice'?: y
@@ -1503,6 +1622,7 @@ dave@host1:~$ otpme-policy --type authonaction reauth_expiry auth_on_action 1h
 Change reauth expiry of policy 'auth_on_action' to '1h'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Let a login hold for 5 minutes instead of 30 seconds.
 dave@host1:~$ otpme-policy --type authonaction reauth_timeout auth_on_action 5m
 Change reauth timeout of policy 'auth_on_action' to '5m'?: y
@@ -1517,12 +1637,15 @@ role counts, however deep the roles are nested:
 # Do not ask the token of joe.
 dave@host1:~$ otpme-policy --type authonaction whitelist_token auth_on_action joe/login
 The token is then exempt from the reauth. Whitelist token 'joe/login' in policy 'auth_on_action'?: y
+
 # Ask the token of joe again.
 dave@host1:~$ otpme-policy --type authonaction unwhitelist_token auth_on_action joe/login
 Remove token 'joe/login' from whitelist of policy 'auth_on_action'?: y
+
 # Do not ask the tokens in the role management-admin.
 dave@host1:~$ otpme-policy --type authonaction whitelist_role auth_on_action management-admin
 The role is then exempt from the reauth. Whitelist role 'management-admin' in policy 'auth_on_action'?: y
+
 # Ask the tokens of the role again.
 dave@host1:~$ otpme-policy --type authonaction unwhitelist_role auth_on_action management-admin
 Remove role 'management-admin' from whitelist of policy 'auth_on_action'?: y
@@ -1536,6 +1659,7 @@ removed by hand stays removed, also when an OTPme update brings new hooks
 # Do not ask when a token is added to a user.
 dave@host1:~$ otpme-policy --type authonaction remove_hook auth_on_action user pre_add_token
 Remove hook 'pre_add_token' for user from policy 'auth_on_action'?: y
+
 # Ask again when a token is added to a user.
 dave@host1:~$ otpme-policy --type authonaction add_hook auth_on_action user pre_add_token
 Add hook 'pre_add_token' for user to policy 'auth_on_action'?: y
@@ -1566,12 +1690,15 @@ group. A unit takes one policy of each type, so the standard policy has to go:
 # Add a policy for the default group of new users.
 dave@host1:~$ otpme-policy --type defaultgroups add management/policies/management-groups
 Adding policy: management-groups
+
 # Make management the default group of new users.
 dave@host1:~$ otpme-policy --type defaultgroups default_group management-groups management
 Change default group of policy 'management-groups' to 'management'?: y
+
 # Remove the standard policy from the unit.
 dave@host1:~$ otpme-unit remove_policy management/users default_groups
 Remove policy 'default_groups' from unit 'users'?: y
+
 # Add the new policy to the unit.
 dave@host1:~$ otpme-unit add_policy management/users management-groups
 Add policy 'management-groups' to unit 'users'?: y
@@ -1587,15 +1714,19 @@ to give that role too. Without it the users cannot log in:
 # Add a policy for the default roles of new users.
 dave@host1:~$ otpme-policy --type defaultroles add management/policies/management-roles
 Adding policy: management-roles
+
 # Add new users to the role management-user.
 dave@host1:~$ otpme-policy --type defaultroles add_default_role management-roles management-user
 Add default role 'management-user' to policy 'management-roles'?: y
+
 # Keep REALM_USER too, which default_roles gave. Without it no login works.
 dave@host1:~$ otpme-policy --type defaultroles add_default_role management-roles REALM_USER
 Add default role 'REALM_USER' to policy 'management-roles'?: y
+
 # Remove the standard policy from the unit.
 dave@host1:~$ otpme-unit remove_policy management/users default_roles
 Remove policy 'default_roles' from unit 'users'?: y
+
 # Add the new policy to the unit.
 dave@host1:~$ otpme-unit add_policy management/users management-roles
 Add policy 'management-roles' to unit 'users'?: y
@@ -1621,12 +1752,15 @@ standard policy has to go:
 # Add a policy that says where new objects of joe go.
 dave@host1:~$ otpme-policy --type defaultunits add management/policies/management-units
 Adding policy: management-units
+
 # New users go to management/users.
 dave@host1:~$ otpme-policy --type defaultunits set_unit management-units user management/users
 Set default unit for user of policy 'management-units' to 'management/users'?: y
+
 # Remove the standard policy from joe.
 dave@host1:~$ otpme-user remove_policy joe default_units
 Remove policy 'default_units' from user 'joe'?: y
+
 # Add the new policy to joe.
 dave@host1:~$ otpme-user add_policy joe management-units
 Add policy 'management-units' to user 'joe'?: y
@@ -1638,8 +1772,10 @@ default group and is in the role `management-user`:
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in as joe.
 root@host1:~# login joe
+
 # Add a user with the name only.
 joe@host1:~$ otpme-user add user4
 You need to re-authenticate for this action.
@@ -1653,6 +1789,7 @@ Token secret: <token_secret>
 Token PIN: <pin>
 Adding token user4/login to role management-user.
 Adding token user4/login to role REALM_USER.
+
 # Show that the user is in the unit management/users.
 joe@host1:~$ otpme-user show user4$
  Username  Unit              Group       Status   ...
@@ -1660,15 +1797,19 @@ joe@host1:~$ otpme-user show user4$
  user4     management/users  management  Enabled  ...
 
 Total 1 user(s).
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
+
 # Show that user4 has the default group management.
 dave@host1:~$ otpme-group list_default_group_users management
 alice
 user1
 user4
+
 # Show that the token of user4 is in the role management-user.
 dave@host1:~$ otpme-role list_tokens management-user
 alice/login
@@ -1704,9 +1845,11 @@ with a `uidNumber` range and assign it to the unit:
 # Add an ID range policy for the department.
 dave@host1:~$ otpme-policy --type idrange add management/policies/management-ids
 Adding policy: management-ids
+
 # Give it its own range for user IDs, handed out in order.
 dave@host1:~$ otpme-policy --type idrange add_id_range management-ids uidNumber:s:80001-89999
 Add ID range 'uidNumber:s:80001-89999' to policy 'management-ids'?: y
+
 # Add the policy to the unit.
 dave@host1:~$ otpme-unit add_policy management/users management-ids
 Add policy 'management-ids' to unit 'users'?: y
@@ -1728,6 +1871,7 @@ Setting group: management
 Searching free ID for attribute: uidNumber (range s:80001-89999)
 Using uidNumber: 80001
 ...
+
 # Show that the user has a number from the new range.
 dave@host1:~$ otpme-user show_ldif user2 -a uidNumber
 uidNumber: 80001
@@ -1767,6 +1911,7 @@ USER_ACLS="view_all,gen_keys,encrypt,decrypt,sign"
 TOKEN_ACLS="view,edit:pin,edit:password,delete"
 TOKEN_CREATOR_ACLS="view,edit,delete"
 ...
+
 # Show the ACLs of the token joe added.
 dave@host1:~$ otpme-token list_acls user1/wlan
 role:munich/REALM_USER:@REALM_USERS
@@ -1796,11 +1941,13 @@ default token:
 # Let users disable their own new tokens, e.g. when a notebook is lost.
 dave@host1:~$ otpme-policy --type tokenacls add_token_acl token_acls disable
 Add token ACL 'disable' to policy 'token_acls'?: y
+
 # Add a token to test it. The change counts only for new tokens.
 dave@host1:~$ otpme-token --type password add user1/test
 Adding token: test
 NOTE: You may want to add a second factor token (e.g. OTP token) to improve security.
 Token password: <password>
+
 # Show that the new token has the ACL disable.
 dave@host1:~$ otpme-token list_acls user1/test
 ...
@@ -1843,9 +1990,11 @@ a password policy:
 # Add a password policy for the department.
 dave@host1:~$ otpme-policy --type password add management/policies/management-passwords
 Adding policy: management-passwords
+
 # Ask for at least 12 characters.
 dave@host1:~$ otpme-policy --type password password_min_len management-passwords 12
 Change password min length of policy 'management-passwords' to '12'?: y
+
 # Make generated passwords long enough for this policy. They have 10 characters by default.
 dave@host1:~$ otpme-unit config management/users default_static_pass_len 16
 ```
@@ -1861,21 +2010,29 @@ the one of its user when it has none.
 # Add a list of policies for new objects in the unit.
 dave@host1:~$ otpme-policy --type defaultpolicies add management/policies/management-defaults
 Adding policy: management-defaults
+
 # New users are asked to log in again before important actions.
 dave@host1:~$ otpme-policy --type defaultpolicies add_default_policy management-defaults user auth_on_action
 Add default policy 'auth_on_action' for user to policy 'management-defaults'?: y
+
 # New users get the stricter password policy.
 dave@host1:~$ otpme-policy --type defaultpolicies add_default_policy management-defaults user management-passwords
+
 # New users get the standard default units.
 dave@host1:~$ otpme-policy --type defaultpolicies add_default_policy management-defaults user default_units
+
 # New users get the standard token ACLs.
 dave@host1:~$ otpme-policy --type defaultpolicies add_default_policy management-defaults user token_acls
+
 # New tokens also ask for the login again.
 dave@host1:~$ otpme-policy --type defaultpolicies add_default_policy management-defaults token auth_on_action
+
 # New tokens get the stricter password policy too.
 dave@host1:~$ otpme-policy --type defaultpolicies add_default_policy management-defaults token management-passwords
+
 # Remove the standard list from the unit, because a unit takes one policy of each type.
 dave@host1:~$ otpme-unit remove_policy management/users default_policies
+
 # Add the new list to the unit.
 dave@host1:~$ otpme-unit add_policy management/users management-defaults
 ```
@@ -1895,12 +2052,14 @@ Setting group: management
 Searching free ID for attribute: uidNumber (range s:80001-89999)
 Using uidNumber: 80002
 ...
+
 # Show that the user has management-passwords.
 dave@host1:~$ otpme-user list_policies user3
 management-passwords
 auth_on_action
 default_units
 token_acls
+
 # Show that the token of the user has it too.
 dave@host1:~$ otpme-token list_policies user3/login
 management-passwords
@@ -1928,6 +2087,7 @@ dave@host1:~$ otpme-user changelog user1
 0: 2026-11-26 23:27:43: joe/login: add
 1: 2026-11-26 23:27:46: joe/login: add token wlan
 2: 2026-11-26 23:34:23: dave/login: add token test
+
 # Show the changes to the token. dave set its password.
 dave@host1:~$ otpme-token changelog user1/wlan
 0: 2026-11-26 23:29:59: dave/login: change password
@@ -1945,6 +2105,7 @@ dave@host1:~$ otpme-token --changelog "Ticket 4713: new notebook" --type passwor
 Adding token: notebook
 NOTE: You may want to add a second factor token (e.g. OTP token) to improve security.
 Token password: <password>
+
 # The comment is with the entry in the changelog of the user.
 dave@host1:~$ otpme-user changelog user4
 0: 2026-11-26 23:33:04: joe/login: add
@@ -1957,17 +2118,21 @@ You can change or remove the comment later:
 # Change the description of user4 and say why in the changelog.
 dave@host1:~$ otpme-user --changelog "Ticket 4711: joined the helpdesk" description user4 "Helpdesk"
 Change description of user 'user4'?: y
+
 # Show the entry. The number in front is its entry ID.
 dave@host1:~$ otpme-user changelog user4
 0: 2026-11-26 23:33:04: joe/login: add
 1: 2026-11-26 23:35:50: dave/login: add token notebook [Ticket 4713: new notebook]
 2: 2026-11-26 23:35:52: dave/login: change description [Ticket 4711: joined the helpdesk]
+
 # Replace the comment of this entry. This writes an entry of its own.
 dave@host1:~$ otpme-user edit_changelog user4 2 "Ticket 4712: joined the helpdesk"
 Edit changelog entry '2' of user 'user4'?: y
+
 # Remove the comment. The entry itself stays.
 dave@host1:~$ otpme-user del_changelog user4 2
 Delete comment of changelog entry '2' of user 'user4'?: y
+
 # Show that the entry is still there, without the comment.
 dave@host1:~$ otpme-user changelog user4
 0: 2026-11-26 23:33:04: joe/login: add
@@ -1975,8 +2140,10 @@ dave@host1:~$ otpme-user changelog user4
 2: 2026-11-26 23:35:52: dave/login: change description
 3: 2026-11-26 23:36:08: dave/login: edit changelog entry 2
 4: 2026-11-26 23:36:09: dave/login: delete changelog comment 2
+
 # Do not allow anyone to clear the changelogs in this unit.
 dave@host1:~$ otpme-unit config management/users allow_changelog_clearing False
+
 # Try to clear the changelog of user4. This must fail.
 dave@host1:~$ otpme-user clear_changelog user4
 Changelog clearing not allowed.
@@ -2007,15 +2174,19 @@ in that unit, not for the objects in it.
 ```console
 # Ask dave only before deleting something.
 dave@host1:~$ otpme-token config dave/login confirmation_policy normal
+
 # Change a description. OTPme does not ask now.
 dave@host1:~$ otpme-user description user4 "Helpdesk team"
+
 # Try to delete user4. OTPme asks for the name. Press Enter without a name, so nothing is deleted.
 dave@host1:~$ otpme-user del user4
 User has tokens: login, notebook
 Please type 'user4' to delete object:
 Command aborted
+
 # Ask dave before every change again.
 dave@host1:~$ otpme-token config dave/login confirmation_policy paranoid
+
 # Skip the question for this one command with -f.
 dave@host1:~$ otpme-user -f description user4 "Helpdesk"
 ```
@@ -2046,9 +2217,11 @@ same, and so remove the record of what they did:
 dave@host1:~$ otpme-token config dave/login allow_changelog_clearing True
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Clear the changelog of user4. It works: the value of the token wins over the one of the unit.
 dave@host1:~$ otpme-user clear_changelog user4
 Clear complete changelog of user 'user4'?: y
+
 # Show the changelog. Only the clearing itself is left.
 dave@host1:~$ otpme-user changelog user4
 0: 2026-11-27 11:20:01: dave/login: clear changelog
@@ -2060,17 +2233,21 @@ parameter to the list:
 ```console
 # Forbid it on the site.
 root@node1:~# otpme-site config munich allow_changelog_clearing False
+
 # Enforce the value of the site.
 root@node1:~# otpme-site config -a munich force_site_config_parameters allow_changelog_clearing
+
 # Show both on the site.
 root@node1:~# otpme-site show_config munich | grep -E "allow_changelog_clearing|force_site_config_parameters"
  'allow_changelog_clearing': False,
  'force_site_config_parameters': ['allow_changelog_clearing'],
+
 # Change user4, then try to clear its changelog again. It fails now, though the token still says True.
 dave@host1:~$ otpme-user description user4 "Helpdesk team"
 Change description of user 'user4'?: y
 dave@host1:~$ otpme-user clear_changelog user4
 Changelog clearing not allowed.
+
 # Remove the value on the token. It is not used anyway.
 dave@host1:~$ otpme-token config -d dave/login allow_changelog_clearing
 ```
@@ -2117,23 +2294,29 @@ allows joining and leaving there, and adding host objects in the unit `hosts`:
 # Add a role for the people who may join hosts.
 dave@host1:~$ otpme-role add host-joiners
 Adding role: host-joiners
+
 # Add the token of joe to the role.
 dave@host1:~$ otpme-role add_token host-joiners joe/login
 Add token 'joe/login' to role 'host-joiners'?: y
 Adding token joe/login to role host-joiners.
+
 # Let the role log in through the access group JOIN.
 dave@host1:~$ otpme-accessgroup add_role JOIN host-joiners
 Add role 'host-joiners' to accessgroup 'JOIN'?: y
 Adding role to accessgroup 'JOIN'.
+
 # Add an ACL group for joining hosts.
 dave@host1:~$ otpme-aclgroup add host-join-acls
 Adding aclgroup: host-join-acls
+
 # Allow it to join and leave hosts and to add host objects.
 dave@host1:~$ otpme-aclgroup add_entry host-join-acls accessgroup:join:host,accessgroup:leave:host,unit:add:host
 Add accessgroup:join:host, accessgroup:leave:host, unit:add:host to ACL group 'host-join-acls'?: y
+
 # Give the group to the role on the access group JOIN.
 dave@host1:~$ otpme-accessgroup add_acl JOIN role host-joiners "@host-join-acls"
 Add ACL '@host-join-acls' to accessgroup 'JOIN'?: y
+
 # Give it to the role on the unit hosts, where new host objects go.
 dave@host1:~$ otpme-unit add_acl hosts role host-joiners "@host-join-acls"
 Add ACL '@host-join-acls' to unit 'hosts'?: y
@@ -2148,9 +2331,11 @@ root@host2:~# otpme-tool leave
 Stopping OTPme daemons...
 Password/OTP: <otp>
 Host host2 left realm otpme.org.
+
 # Delete the host object, so joe has to add it.
 dave@host1:~$ otpme-host del host2
 Please type 'host2' to delete object: host2
+
 # Join host2 with the login of joe.
 root@host2:~# otpme-tool -u joe join
 Trying to join otpme.org/munich
@@ -2172,6 +2357,7 @@ an admin, joe may not make leave. To allow it for one host:
 # Let the role make host2 leave, also when someone else added it.
 dave@host1:~$ otpme-host add_acl host2 role host-joiners leave
 Add ACL 'leave' to host 'host2'?: y
+
 # Take it away again. del_acl wants the ACL as list_acls shows it.
 dave@host1:~$ otpme-host del_acl host2 role:munich/host-joiners:leave
 Delete ACL 'role:munich/host-joiners:leave' from host 'host2'?: y
@@ -2189,12 +2375,15 @@ the general right to join hosts:
 ```console
 # Take host2 out of the realm.
 root@host2:~# otpme-tool leave
+
 # Delete the host object.
 dave@host1:~$ otpme-host del host2
+
 # Add the host object again. This shows its JOTP.
 dave@host1:~$ otpme-host add host2
 Adding host: host2
 You can use the following JOTP to join the host: <jotp>
+
 # Join with the JOTP. This shows a LOTP, a one-time password for leaving.
 root@host2:~# otpme-tool join --jotp -
 JOTP: 
@@ -2218,6 +2407,7 @@ root@host2:~# otpme-tool leave --lotp -
 LOTP: 
 Stopping OTPme daemons...
 Host host2 left realm otpme.org.
+
 # Show the host. Leaving made a new JOTP.
 dave@host1:~$ otpme-host show host2
 ...
@@ -2227,6 +2417,7 @@ JOTP="<jotp>"
 ALLOW_JOTP_REJOIN="False"
 LOTP=""
 ...
+
 # Join again with the new JOTP.
 root@host2:~# otpme-tool join --jotp -
 JOTP: 
@@ -2241,16 +2432,19 @@ without an admin. When you turn it off, the printed JOTP stops working.
 # Show the new JOTP to whoever leaves, so they can join again without an admin.
 dave@host1:~$ otpme-host enable_jotp_rejoin host2
 Enable JOTP rejoin for host 'host2'?: y
+
 # Leave with the LOTP from the last join. This now prints the new JOTP.
 root@host2:~# otpme-tool leave --lotp -
 LOTP: 
 Stopping OTPme daemons...
 Host host2 left realm otpme.org.
 You can use the following JOTP to re-join the host: <jotp>
+
 # Join again with the printed JOTP.
 root@host2:~# otpme-tool join --jotp -
 JOTP: 
 ...
+
 # Turn it off again. A JOTP that was printed stops working.
 dave@host1:~$ otpme-host disable_jotp_rejoin host2
 Disable JOTP rejoin for host 'host2'?: y
@@ -2271,13 +2465,16 @@ in it, so first remove its realm data, as on a new machine:
 # Lock the old machine out.
 dave@host1:~$ otpme-host disable host2
 Disable host 'host2'?: y
+
 # Make a JOTP for the new machine.
 dave@host1:~$ otpme-host gen_jotp host2
 Generate new JOTP for host 'host2'?: y
 You can use the following JOTP to join the host: <jotp>
+
 # Only for this test: remove the realm data from host2, like on a new machine.
 root@host2:~# otpme-tool leave --offline
 Stopping OTPme daemons...
+
 # Join as the new machine. The old certificate is revoked and the host is enabled again.
 root@host2:~# otpme-tool -f join --jotp -
 JOTP: 
@@ -2298,12 +2495,15 @@ when it leaves, or from `gen_jotp` after you disable it.
 # A join of this host now always needs a login.
 dave@host1:~$ otpme-host disable_jotp host2
 Disable JOTP for host 'host2'?: y
+
 # Leaving the realm now always needs a login.
 dave@host1:~$ otpme-host disable_lotp host2
 Disable LOTP for host 'host2'?: y
+
 # Allow the JOTP again. A host that has joined and is enabled gets a new one when it leaves.
 dave@host1:~$ otpme-host enable_jotp host2
 Enable JOTP for host 'host2'?: y
+
 # Allow the LOTP again. This prints it.
 dave@host1:~$ otpme-host enable_lotp host2
 Enable LOTP for host 'host2'?: y
@@ -2328,22 +2528,27 @@ roles assigned to it may log in. The sync runs in the background, and
 # Let every user of the realm log in on host1. This also brings them to the host.
 dave@host1:~$ otpme-host unlimit_logins host1
 Unlimit logins of host 'host1'?: y
+
 # Get the users.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # alice is on the host now.
 root@host1:~# id alice
 uid=70002(alice) gid=70002(management) groups=70002(management),70000(realmusers),70001(munich),70003(employees)
+
 # Go back: only assigned tokens and roles may log in.
 dave@host1:~$ otpme-host limit_logins host1
 Limit logins of host 'host1'?: y
+
 # Sync again.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # alice is gone from the host. This must fail.
 root@host1:~# id alice
 id: 'alice': no such user
@@ -2361,14 +2566,17 @@ A single user:
 dave@host1:~$ otpme-host add_sync_user host1 alice
 Add sync user 'alice' to host 'host1'?: y
 Adding user user|otpme.org/munich/management/users/alice to host host1.
+
 # Get the user.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # alice is on the host.
 root@host1:~# id alice
 uid=70002(alice) gid=70002(management) groups=70002(management),70000(realmusers),70001(munich),70003(employees)
+
 # Remove alice from the list again.
 dave@host1:~$ otpme-host remove_sync_user host1 alice
 Remove sync user 'alice' from host 'host1'?: y
@@ -2380,14 +2588,17 @@ All users of a role. See also *Pinning the Keys of the Users* in chapter 34:
 # Bring all users of the role management-user to host1.
 dave@host1:~$ otpme-host add_sync_role host1 management-user
 Add sync role 'management-user' to host 'host1'?: y
+
 # Get the users.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # user4 is on the host, but may not log in.
 root@host1:~# id user4
 uid=70006(user4) gid=70002(management) groups=70002(management),70000(realmusers),70001(munich),70003(employees)
+
 # Remove the role from the list again.
 dave@host1:~$ otpme-host remove_sync_role host1 management-user
 Remove sync role 'management-user' from host 'host1'?: y
@@ -2401,27 +2612,34 @@ dave@host1:~$ otpme-group add sync-users
 Adding group: sync-users
 Searching free ID for attribute: gidNumber (range s:70000-80000)
 Using gidNumber: 70004
+
 # Add user2 to the group as sync user.
 dave@host1:~$ otpme-group add_sync_user sync-users user2
 Add sync user 'user2' to group 'sync-users'?: y
 Adding user user|otpme.org/munich/management/users/user2 to group sync-users.
+
 # Name the group on the host.
 dave@host1:~$ otpme-host add_sync_group host1 sync-users
 Add sync group 'sync-users' to host 'host1'?: y
+
 # Start reading the sync groups of the host.
 dave@host1:~$ otpme-host enable_sync_groups host1
 Enable sync groups for host 'host1'?: y
+
 # Get the users.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # user2 is on the host.
 root@host1:~# id user2
 uid=80001(user2) gid=70002(management) groups=70002(management),70000(realmusers),70001(munich),70003(employees)
+
 # Stop reading the sync groups.
 dave@host1:~$ otpme-host disable_sync_groups host1
 Disable sync groups for host 'host1'?: y
+
 # Sync again, so the test users leave the host.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
@@ -2448,16 +2666,21 @@ the login session, and an offline login takes it up again:
 # Allow hosts to keep an encrypted copy of the token of joe.
 dave@host1:~$ otpme-token enable_offline joe/login
 Enable offline usage of token 'joe/login'?: y
+
 # Also keep the login session in this copy, so an offline login takes it up again.
 dave@host1:~$ otpme-token enable_session_keep joe/login
 Enable session keeping for token 'joe/login'?: y
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in as joe while the nodes can be reached. This writes the offline copy.
 root@host1:~# login joe
+
 # Show that the copy is there.
 joe@host1:~$ otpme-tool show_offline_token
 {'login_token': 'joe/login', 'offline_tokens_pinned': False}
+
 # Leave the session of joe.
 joe@host1:~$ exit
 ```
@@ -2470,8 +2693,10 @@ offline copy:
 # Disconnect host1 from the network, for example pull the cable.
 # Log in as joe. No node answers, so the offline copy is used.
 root@host1:~# login joe
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Connect host1 to the network again.
 ```
 
@@ -2484,17 +2709,22 @@ even someone who controls the nodes cannot allow a login with another token:
 ```console
 # Log in as joe.
 root@host1:~# login joe
+
 # Pin the offline copy.
 joe@host1:~$ otpme-tool pin_offline_token
 Offline tokens successfully pinned.
+
 # Show that the copy is pinned.
 joe@host1:~$ otpme-tool show_offline_token
 {'login_token': 'joe/login', 'offline_tokens_pinned': True}
+
 # Unpin it again, so the next chapters are not affected.
 joe@host1:~$ otpme-tool unpin_offline_token
 Offline tokens successfully unpinned.
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -2525,34 +2755,45 @@ work:
 # Give everybody who logs in on host1 the local group plugdev.
 dave@host1:~$ otpme-host add_dynamic_group host1 plugdev
 Add dynamic group 'plugdev' to host 'host1'?: y
+
 # Give whoever logs in with the token of joe the local group audio.
 dave@host1:~$ otpme-token add_dynamic_group joe/login audio
 Add dynamic group 'audio' to token 'joe/login'?: y
+
 # Give the tokens in the role management-admin the local group video.
 dave@host1:~$ otpme-role add_dynamic_group management-admin video
 Add dynamic group 'video' to role 'management-admin'?: y
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1. The login reads them from the host.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe.
 root@host1:~# login joe
+
 # Show the groups of joe. plugdev, audio and video must be there.
 joe@host1:~$ id -nG
 munich audio video plugdev realmusers
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
+
 # Remove the group from the host again.
 dave@host1:~$ otpme-host remove_dynamic_group host1 plugdev
 Remove dynamic group 'plugdev' from host 'host1'?: y
+
 # Remove the group from the token.
 dave@host1:~$ otpme-token remove_dynamic_group joe/login audio
 Remove dynamic group 'audio' from token 'joe/login'?: y
+
 # Remove the group from the role.
 dave@host1:~$ otpme-role remove_dynamic_group management-admin video
 Remove dynamic group 'video' from role 'management-admin'?: y
@@ -2595,6 +2836,7 @@ Starting OTPme daemons...
 Creating DB indexes...
 Node node2 joined realm otpme.org.
 You can use the following LOTP to leave the realm: <lotp>
+
 # Show the state of the cluster. A green node has what the master has.
 root@node1:~# otpme-cluster status
 Reading cluster data from node: node1
@@ -2602,10 +2844,13 @@ Reading cluster data from node: node2
 Cluster status: Online
 node1 (Quorum: 2) (Master: node1) (Objects: <checksum>) (Data: <checksum>) (Sessions: <checksum>)
 node2 (Quorum: 2) (Master: node1) (Objects: <checksum>) (Data: <checksum>) (Sessions: <checksum>)
+
 # If a node is not green, list the objects that differ.
 root@node1:~# otpme-cluster status --diff
+
 # Compare the full objects. This can take long and cause high load.
 root@node1:~# otpme-cluster status --diff --full
+
 # Compare the full index entries. This can also take long and cause high load.
 root@node1:~# otpme-cluster status --diff --full-index
 ```
@@ -2622,11 +2867,13 @@ Setting master failover status on current master node: node1
 Master node ready...
 Trying to switch to new master node: node2
 Master failover request successful.
+
 # Show that node2 is the master now.
 root@node1:~# otpme-cluster status
 ...
 node1 (Quorum: 2) (Master: node2) ...
 node2 (Quorum: 2) (Master: node2) ...
+
 # On the master, hand the role to any other node.
 root@node2:~# otpme-cluster master_failover --random --wait
 Checking for cluster quorum...
@@ -2636,10 +2883,12 @@ Setting master failover status on current master node: node2
 Master node ready...
 Trying to switch to new master node: node1
 Master failover request successful.
+
 # On the master, hand the role to a given node.
 root@node1:~# otpme-cluster master_failover --to node2 --wait
 ...
 Master failover request successful.
+
 # Make node1 the master again, as the next chapters expect.
 root@node1:~# otpme-cluster master_failover --wait
 ...
@@ -2660,11 +2909,13 @@ it runs, it does not take the role back after a failover:
 ```console
 # Let node2 take the role whenever its clusterd starts.
 root@node1:~# otpme-site config munich preferred_master_node node2
+
 # node2 takes the role right away. Show it.
 root@node2:~# otpme-cluster status
 ...
 node1 (Quorum: 2) (Master: node2) ...
 node2 (Quorum: 2) (Master: node2) ...
+
 # Give the role back and remove the parameter again.
 root@node1:~# otpme-cluster master_failover --wait
 root@node1:~# otpme-site config -d munich preferred_master_node
@@ -2689,21 +2940,27 @@ also makes joe a member of the group:
 # Add a role for the people who may use the share.
 dave@host1:~$ otpme-role add testshare-users
 Adding role: testshare-users
+
 # Add the token of joe to the role.
 dave@host1:~$ otpme-role add_token testshare-users joe/login
 Add token 'joe/login' to role 'testshare-users'?: y
 Adding token joe/login to role testshare-users.
+
 # Make the tokens of the role members of the group management.
 dave@host1:~$ otpme-group add_role management testshare-users
 Add role 'testshare-users' to group 'management'?: y
 Adding role to group 'management'.
+
 # Bring the group change to the node, so it knows joe is in the group.
 root@node1:~# otpme-tool sync nsscache
 Command queued: sync_nsscache
+
 # Add the directory of the share on the shared storage.
 root@node1:~# mkdir /otpme-mounts/testshare
+
 # Give it to the group management.
 root@node1:~# chgrp management /otpme-mounts/testshare
+
 # Let only this group in. New files inherit the group.
 root@node1:~# chmod 2770 /otpme-mounts/testshare
 ```
@@ -2715,6 +2972,7 @@ and their modes:
 # Add the share. New files belong to management and get fixed modes.
 dave@host1:~$ otpme-share add --force-group management --force-directory-mode 0o770 --force-create-mode 0o660 testshare
 Adding share: testshare
+
 # Let the role use the share.
 dave@host1:~$ otpme-share add_role testshare testshare-users
 Add role 'testshare-users' to share 'testshare'?: y
@@ -2744,11 +3002,14 @@ still works, only slower on large reads:
 # Check that BIN_DIR is the directory of the OTPme commands.
 root@host1:~# grep BIN_DIR /etc/otpme/otpme.conf
 BIN_DIR="/opt/otpme/bin/"
+
 # Install sudo, if it is not there yet.
 root@host1:~# apt-get install sudo
+
 # Install the sudo rule that lets every user run setreadahead.
 root@host1:~# cp /etc/otpme/deploy/sudoers.d/otpme /etc/sudoers.d/otpme
 root@host1:~# chmod 440 /etc/sudoers.d/otpme
+
 # Check the rule.
 root@host1:~# visudo -c
 /etc/sudoers: parsed OK
@@ -2766,28 +3027,37 @@ Mount the shares of joe:
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe. This mounts the shares of joe.
 root@host1:~# login joe
+
 # Show the mounted shares.
 joe@host1:~$ otpme-mount
 otpme.org/munich/testshare  /otpme/joe/otpme.org/munich/testshare
+
 # Write a file to the share.
 joe@host1:~$ touch /otpme/joe/otpme.org/munich/testshare/file1
+
 # Show that the file has the group management and the mode 660.
 joe@host1:~$ ls -l /otpme/joe/otpme.org/munich/testshare
 total 0
 -rw-rw---- 1 joe management 0 Nov 26 23:59 file1
+
 # Unmount all shares.
 joe@host1:~$ otpme-mount -a -u
+
 # Mount all shares again.
 joe@host1:~$ otpme-mount -a
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -2798,17 +3068,23 @@ A share can be made read-only:
 # Make the share read-only.
 dave@host1:~$ otpme-share enable_ro testshare
 Make share readonly?: y
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in as joe.
 root@host1:~# login joe
+
 # Try to write a file. This must fail.
 joe@host1:~$ touch /otpme/joe/otpme.org/munich/testshare/file2
 touch: cannot touch '/otpme/joe/otpme.org/munich/testshare/file2': Read-only file system
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
+
 # Let the share be written to again.
 dave@host1:~$ otpme-share disable_ro testshare
 Make share read-write?: y
@@ -2824,18 +3100,23 @@ the mounts that are still there work again. To see this, use two terminals on
 ```console
 # In a second terminal on host1, log in as joe.
 root@host1:~# login joe
+
 # Read the share. This works.
 joe@host1:~$ ls /otpme/joe/otpme.org/munich/testshare
 file1
+
 # In the first terminal, disable the share.
 dave@host1:~$ otpme-share disable testshare
 Disable share 'testshare'?: y
+
 # Read the share again. It stays mounted, but this must fail.
 joe@host1:~$ ls /otpme/joe/otpme.org/munich/testshare
 ls: cannot access '/otpme/joe/otpme.org/munich/testshare': Permission denied
+
 # Enable the share again.
 dave@host1:~$ otpme-share enable testshare
 Enable share 'testshare'?: y
+
 # Read the share. This works again.
 joe@host1:~$ ls /otpme/joe/otpme.org/munich/testshare
 file1
@@ -2850,12 +3131,16 @@ a share tells the hosts to unmount it, and enabling it tells them to mount it:
 ```console
 # Tell the hosts at once when a share changes.
 root@node1:~# otpme-site config munich send_share_notifications True
+
 # Disable the share. The hosts now unmount it.
 dave@host1:~$ otpme-share disable testshare
+
 # Show the mounted shares. testshare is gone.
 joe@host1:~$ otpme-mount
+
 # Enable the share. The hosts mount it again.
 dave@host1:~$ otpme-share enable testshare
+
 # Show the mounted shares. testshare is back.
 joe@host1:~$ otpme-mount
 ```
@@ -2869,15 +3154,19 @@ too, set the site parameter `allow_who_from_hosts` to `True`:
 ```console
 # Disable the share without telling the hosts.
 dave@host1:~$ otpme-share disable --no-share-notify testshare
+
 # testshare is still listed, but every access to it is refused.
 joe@host1:~$ otpme-mount
+
 # Enable it. This counts for the running login, an offline login does not mount it again.
 dave@host1:~$ otpme-share enable --no-persist-mount testshare
+
 # Show who is logged in, and where.
 root@node1:~# otpme-tool who
  User  Login Token  Host   Ip           Connect Time         Login Time           Session    Version
 ------------------------------------------------------------------------------------------------------
  joe   joe/login    host1  192.168.1.2  2026-11-27 00:02:28  2026-11-27 00:02:23  <session>  0.3.0a293
+
 # Leave the session of joe in the second terminal.
 joe@host1:~$ exit
 ```
@@ -2893,31 +3182,42 @@ mounted nowhere:
 # Add a role for the hosts that may mount the share.
 dave@host1:~$ otpme-role add testshare-hosts
 Adding role: testshare-hosts
+
 # Put host1 into the role.
 dave@host1:~$ otpme-role add_host testshare-hosts host1
 Add host 'host1' to role 'testshare-hosts'?: y
+
 # Put the role on the share.
 dave@host1:~$ otpme-share add_role testshare testshare-hosts
 Add role 'testshare-hosts' to share 'testshare'?: y
 Adding role to share 'testshare'.
+
 # Allow the share only on the hosts on its list.
 dave@host1:~$ otpme-share limit_hosts testshare
 The share gets unmounted on all other hosts. Limit access to share 'testshare' to the assigned hosts?: y
+
 # In a second terminal on host1, log in as joe.
 root@host1:~# login joe
+
 # Show the mounted shares. testshare is there.
 joe@host1:~$ otpme-mount
+
 # In the first terminal, take host1 out of the role.
 dave@host1:~$ otpme-role remove_host testshare-hosts host1
+
 # Show the mounted shares. testshare is gone.
 joe@host1:~$ otpme-mount
+
 # Put host1 back into the role.
 dave@host1:~$ otpme-role add_host testshare-hosts host1
+
 # Show the mounted shares. testshare is back.
 joe@host1:~$ otpme-mount
+
 # Take the limit away again. The lists stay as they are.
 dave@host1:~$ otpme-share unlimit_hosts testshare
 The share may then be mounted on any host. Unlimit access to share 'testshare'?: y
+
 # Leave the session of joe in the second terminal.
 joe@host1:~$ exit
 ```
@@ -2945,9 +3245,11 @@ serve the share, and any other node refuses to mount it.
 dave@host1:~$ otpme-share add_node testshare node1
 Add node 'node1' to share 'testshare'?: y
 Adding node node1 to share testshare.
+
 # Show the nodes of the share.
 dave@host1:~$ otpme-share list_nodes testshare
 node1
+
 # Take node1 off again. With no node left, all nodes serve the share.
 dave@host1:~$ otpme-share remove_node testshare node1
 Remove node 'node1' from share 'testshare'?: y
@@ -2965,21 +3267,26 @@ serves all of these shares too.
 # Add a pool, a named list of nodes. By default it goes into the unit "pools".
 dave@host1:~$ otpme-pool add storage
 Adding pool: storage
+
 # Put node1 into the pool.
 dave@host1:~$ otpme-pool add_node storage node1
 Add node 'node1' to pool 'storage'?: y
 Adding node node1 to pool storage.
+
 # Put node2 into the pool.
 dave@host1:~$ otpme-pool add_node storage node2
 Add node 'node2' to pool 'storage'?: y
 Adding node node2 to pool storage.
+
 # Let the nodes of the pool serve the share.
 dave@host1:~$ otpme-share add_pool testshare storage
 Add pool 'storage' to share 'testshare'?: y
 Adding pool storage to share testshare.
+
 # Show the pools of the share.
 dave@host1:~$ otpme-share list_pools testshare
 storage
+
 # Show the nodes of the pool. list_nodes of the share does not show them.
 dave@host1:~$ otpme-pool list_nodes storage
 node1
@@ -2997,9 +3304,11 @@ cannot be mounted until the pool is enabled again:
 # Disable the pool. It now gives no nodes to its shares.
 dave@host1:~$ otpme-pool disable storage
 Disable pool 'storage'?: y
+
 # Enable the pool again.
 dave@host1:~$ otpme-pool enable storage
 Enable pool 'storage'?: y
+
 # Take the pool off the share, so all nodes serve it again.
 dave@host1:~$ otpme-share remove_pool testshare storage
 Remove pool 'storage' from share 'testshare'?: y
@@ -3030,13 +3339,16 @@ is made at the first mount of the user, owned by the user and with mode
 ```console
 # Add the directory of the share on the shared storage.
 root@node1:~# mkdir /otpme-mounts/homes
+
 # Add a home share. Each directory is named after its user.
 dave@host1:~$ otpme-share add --home-share-uid homes
 Adding share: homes
+
 # Let all users of the realm use it.
 dave@host1:~$ otpme-share add_role homes REALM_USER
 Add role 'REALM_USER' to share 'homes'?: y
 Adding role to share 'homes'.
+
 # Make new home directories readable for their group.
 dave@host1:~$ otpme-share home_share_permissions homes 0o750
 Set home share permissions of share 'homes' to '0o750'?: y
@@ -3047,23 +3359,29 @@ Test it as joe:
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe. The first mount makes the home directory of joe.
 root@host1:~# login joe
+
 # Write a file to it.
 joe@host1:~$ touch /otpme/joe/otpme.org/munich/homes/myfile
+
 # Show the share. joe sees only their own files.
 joe@host1:~$ ls -la /otpme/joe/otpme.org/munich/homes
 total 4
 drwxr-x--- 2 joe munich    1 Nov 27 00:10 .
 drwx------ 4 joe munich 4096 Nov 27 00:10 ..
 -rw-r----- 1 joe munich    0 Nov 27 00:10 myfile
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3080,23 +3398,30 @@ enter the home dirs that the file modes allow, for example with
 # Let the token of root mount the top of the share.
 dave@host1:~$ otpme-share add_root_mount_token homes root/login
 The token then reaches the home directories of all users. Add root mount token 'root/login' to share 'homes'?: y
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in to OTPme as root.
 root@host1:~# otpme-tool login root
 Starting otpme-agent (root)...
 Password/OTP: <otp>
 Realm login successful: otpme.org/munich (authd): LOGIN_OK_OTP
+
 # Mount the shares of root.
 root@host1:~# otpme-mount -a
+
 # Show the top of the share. The directory of joe is there.
 root@host1:~# ls /otpme/root/otpme.org/munich/homes
 joe
+
 # Unmount the shares of root.
 root@host1:~# otpme-mount -a -u
+
 # Log out of OTPme.
 root@host1:~# otpme-tool logout
 Successfully logged out.
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3128,16 +3453,20 @@ with a key that the client encrypts with the key password (key mode
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in as joe.
 root@host1:~# login joe
+
 # Make the keys of joe. joe chooses the key password. Use this for tests only.
 joe@host1:~$ otpme-user gen_keys joe
 You need to re-authenticate for this action.
 Password/OTP: <password>
 Generating key (algo=rsa, len=3072)...
 Encrypting private key...
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3162,12 +3491,16 @@ optional: it is only the slot `gen_csr` uses when it is not told one.
 ```console
 # Plug in only the YubiKey of joe. This ERASES its PIV keys and replaces the token of joe.
 dave@host1:~$ otpme-token --type yubikey_piv deploy --add-user-key -r joe/login
+
 # Instead of the command above, for a YubiKey that already has its keys: do not touch the card.
 dave@host1:~$ otpme-token --type yubikey_piv deploy --add-user-key -n -r joe/login
+
 # Let the key script use the YubiKey.
 dave@host1:~$ otpme-user key_script joe scripts/key_script.sh -- --yubikey-piv
+
 # Let the agent keep the card open for 5 minutes (default: until the agent ends).
 dave@host1:~$ otpme-user key_cache_time joe 5m
+
 # Add the key of the YubiKey to the SSH agent at login, without asking at each use.
 dave@host1:~$ otpme-user agent_script joe scripts/agent_script.sh -- --yubikey-piv --no-confirm
 ```
@@ -3181,10 +3514,13 @@ share keys are left. An encrypted share takes tokens, no roles:
 ```console
 # Add the directory of the share.
 root@node1:~# mkdir /otpme-mounts/testcrypt
+
 # Give it to the group management.
 root@node1:~# chgrp management /otpme-mounts/testcrypt
+
 # Let only this group in.
 root@node1:~# chmod 2770 /otpme-mounts/testcrypt
+
 # Add the share. Keep its master password in a safe place. dave keeps a key but does not mount it.
 dave@host1:~$ otpme-share add --crypt --no-mount-token --force-group management testcrypt
 Adding share: testcrypt
@@ -3192,6 +3528,7 @@ Generating AES key for encrypted share...
 Password: <password>
 Reenter password: <password>
 Loading encrypt public key: dave
+
 # Let joe use the share. An encrypted share takes tokens, no roles.
 # dave decrypts the key of the share with the YubiKey for this. OTPme asks for the PIN,
 # unless the card is still open from the login.
@@ -3200,22 +3537,29 @@ Sending request to re-encrypt share key for user: joe
 Loading encrypt public key: joe
 Add token 'joe/login' to share 'testcrypt'?: y
 Adding token joe/login to share testcrypt.
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe. This mounts the share.
 root@host1:~# login joe
+
 # Write a file to the share.
 joe@host1:~$ echo secret > /otpme/joe/otpme.org/munich/testcrypt/file1
+
 # Read it. joe sees the plain text.
 joe@host1:~$ cat /otpme/joe/otpme.org/munich/testcrypt/file1
 secret
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Look at the directory on the node. The file name is encrypted.
 root@node1:~# ls -la /otpme-mounts/testcrypt
 total 6
@@ -3225,6 +3569,7 @@ drwxr-xr-x 5 root root          3 Nov 27 00:13 ..
 -rw-r--r-- 1 root management  262 Nov 27 00:14 otpmecryptfs.conf
 -rw-r--r-- 1 root management   16 Nov 27 00:14 otpmecryptfs.diriv
 -rw-r--r-- 1 joe  management   68 Nov 27 00:14 otpmecryptfs.keycheck
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3245,32 +3590,41 @@ token, so add the tokens one by one:
 ```console
 # Add the directory of the share.
 root@node1:~# mkdir /otpme-mounts/homes-crypt
+
 # Add the share. Each home directory gets its own key, so there is no master password.
 dave@host1:~$ otpme-share add --crypt --home-share homes-crypt
 Adding share: homes-crypt
+
 # Let joe use the share.
 dave@host1:~$ otpme-share add_token homes-crypt joe/login
 Add token 'joe/login' to share 'homes-crypt'?: y
 Adding token joe/login to share homes-crypt.
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe. The first mount asks for a new password. Keep it in a safe place.
 root@host1:~# login joe
+
 # Write a file to the home directory.
 joe@host1:~$ touch /otpme/joe/otpme.org/munich/homes-crypt/myfile
+
 # Show it.
 joe@host1:~$ ls -la /otpme/joe/otpme.org/munich/homes-crypt
 total 4
 drwx------ 2 joe munich    4 Nov 27 00:20 .
 drwx------ 6 joe munich 4096 Nov 27 00:20 ..
 -rw-r----- 1 joe munich    0 Nov 27 00:20 myfile
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3322,20 +3676,26 @@ encrypted share.
 ```console
 # Add the directory of the share.
 root@node1:~# mkdir /otpme-mounts/testsign
+
 # Give it to the group management.
 root@node1:~# chgrp management /otpme-mounts/testsign
+
 # Let only this group in.
 root@node1:~# chmod 2770 /otpme-mounts/testsign
+
 # Add the share.
 dave@host1:~$ otpme-share add --force-group management testsign
 Adding share: testsign
+
 # Let joe use the share. A share with SOTP signing takes tokens, no roles.
 dave@host1:~$ otpme-share add_token testsign joe/login
 Add token 'joe/login' to share 'testsign'?: y
 Adding token joe/login to share testsign.
+
 # Let the share ask for a signed SOTP. Every user with a token on it needs a sign key.
 dave@host1:~$ otpme-share enable_sotp_signing testsign
 Clients without a sign key then cannot access the share anymore. Enable SOTP signing for share 'testsign'?: y
+
 # Show which shares ask for it.
 dave@host1:~$ otpme-share show --fields sharename,encrypted,sotp_signing,roles,tokens
  Sharename    Encrypted  Sotp_Signing  Roles            Tokens     
@@ -3348,22 +3708,29 @@ dave@host1:~$ otpme-share show --fields sharename,encrypted,sotp_signing,roles,t
  testsign     False      True                           joe/login  
 
 Total 5 share(s).
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe. This mounts the share.
 root@host1:~# login joe
+
 # Write a file to the share. The host signs the SOTP with the key of joe when it connects to the node.
 joe@host1:~$ echo secret > /otpme/joe/otpme.org/munich/testsign/file1
+
 # Read it.
 joe@host1:~$ cat /otpme/joe/otpme.org/munich/testsign/file1
 secret
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3391,10 +3758,12 @@ dave@host1:~$ otpme-accessgroup enable_sotp_signing MGMT
 Clients of users with a sign key stored in the accessgroup then have to sign. Enable SOTP signing for accessgroup 'MGMT'?: y
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Add the token of dave. This copies the key of dave, and from now on every otpme-* command of dave is signed.
 dave@host1:~$ otpme-accessgroup add_token MGMT dave/login
 Add token 'dave/login' to accessgroup 'MGMT'?: y
 Adding token dave/login to accessgroup MGMT.
+
 # Show it.
 dave@host1:~$ otpme-accessgroup show --fields accessgr.,childs,tokens,sotp_signing
  Accessgr.  Childs  Tokens      Sotp_Signing  
@@ -3408,6 +3777,7 @@ dave@host1:~$ otpme-accessgroup show --fields accessgr.,childs,tokens,sotp_signi
  wlan                           False         
 
 Total 6 accessgroup(s).
+
 # After new keys, e.g. a new YubiKey, take the new key over, or dave stays out.
 dave@host1:~$ otpme-accessgroup update_sign_public_keys MGMT dave
 Sign public keys are up to date.
@@ -3431,17 +3801,23 @@ A token that only gets in through `REALM` is refused. The column
 # Now every user must sign.
 dave@host1:~$ otpme-accessgroup enable_force_sotp_signing MGMT
 Clients without a sign key then cannot authenticate anymore. Force SOTP signing for accessgroup 'MGMT'?: y
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in as joe.
 root@host1:~# login joe
+
 # Try a command. joe has no token in MGMT, so it is refused.
 joe@host1:~$ otpme-user list joe
 Exception: Failed to connect via agent: Daemon requires SOTP signing: mgmtd: SOTP signing required.
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
+
 # joe and alice still need otpme-* commands further down. Do not force it for this guide.
 dave@host1:~$ otpme-accessgroup disable_force_sotp_signing MGMT
 Do no longer force SOTP signing for accessgroup 'MGMT'?: y
@@ -3510,6 +3886,7 @@ Adding ca: SITE_CA
 Adding node: berlin-node1
 You can use the following JOTP to join the node: <jotp>
 Site added successful.
+
 # Show the sites. berlin is disabled (D) until its first node has joined.
 root@node1:~# otpme-site show --fields site,status,address
  Site    Status     Address        
@@ -3541,6 +3918,7 @@ Adding admin user: root
 Starting OTPme daemons...
 Creating DB indexes...
 Node berlin-node1 joined realm otpme.org.
+
 # Show the cluster of berlin.
 root@berlin-node1:~# otpme-cluster status
 Reading cluster data from node: berlin-node1
@@ -3565,6 +3943,7 @@ Adding unit: templates
 Adding node: files-node1
 You can use the following JOTP to join the node: <jotp>
 Site added successful.
+
 # Join the first node of the sub site.
 root@files-node1:~# otpme-tool -s berlin.files join --host-type node --jotp - berlin.otpme.org
 JOTP: 
@@ -3575,11 +3954,13 @@ Processing base objects from joind...
 Generating site certificate (3072 bits).
 ...
 Node files-node1 joined realm otpme.org.
+
 # Show the cluster of the sub site.
 root@files-node1:~# otpme-cluster status
 Reading cluster data from node: files-node1
 Cluster status: Online
 files-node1 (Quorum: 1) (Master: files-node1) (Objects: <checksum>) (Data: <checksum>) (Sessions: <checksum>)
+
 # The master site learns of the sub site with its next sync of the sites.
 root@node1:~# otpme-site show --fields site,status,address
  Site          Status  Address        
@@ -3612,6 +3993,7 @@ root@files-node1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Let all users of munich log in to berlin.files.
 root@files-node1:~# otpme-role add_role REALM_USER munich/REALM_USER
 Add role 'munich/REALM_USER' to role 'REALM_USER'?: y
@@ -3629,20 +4011,26 @@ berlin.files: the token of joe is added and its key copied into the share.
 ```console
 # Add the directory of the share.
 root@files-node1:~# mkdir /otpme-mounts/secure
+
 # Give it to the group management of munich.
 root@files-node1:~# chgrp management /otpme-mounts/secure
+
 # Let only this group in.
 root@files-node1:~# chmod 2770 /otpme-mounts/secure
+
 # Add the share.
 root@files-node1:~# otpme-share add --force-group management secure
 Adding share: secure
+
 # Let joe of munich use the share.
 root@files-node1:~# otpme-share add_token secure joe/login
 Add token 'joe/login' to share 'secure'?: y
 Adding token joe/login to share secure.
+
 # Let the share ask for a signed SOTP.
 root@files-node1:~# otpme-share enable_sotp_signing secure
 Clients without a sign key then cannot access the share anymore. Enable SOTP signing for share 'secure'?: y
+
 # Show the share.
 root@files-node1:~# otpme-share show --fields sharename,encrypted,sotp_signing,roles,tokens
  Sharename  Encrypted  Sotp_Signing  Roles  Tokens     
@@ -3650,26 +4038,33 @@ root@files-node1:~# otpme-share show --fields sharename,encrypted,sotp_signing,r
  secure     False      True                 joe/login  
 
 Total 1 share(s).
+
 # Bring the change to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe. The shares of berlin.files are mounted under the name of the sub site.
 root@host1:~# login joe
+
 # Write a file to the share. The host signs the SOTP with the key of joe.
 joe@host1:~$ echo secret > /otpme/joe/otpme.org/berlin.files/secure/file1
+
 # Read it.
 joe@host1:~$ cat /otpme/joe/otpme.org/berlin.files/secure/file1
 secret
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Look at the directory on the node of the sub site.
 root@files-node1:~# ls -la /otpme-mounts/secure
 total 12
 drwxrws--- 2 root management 4096 Nov 27 13:05 .
 drwxr-xr-x 4 root root       4096 Nov 27 12:57 ..
 -rw-r----- 1 joe  management    7 Nov 27 13:05 file1
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3690,13 +4085,17 @@ decrypts, signs and verifies files:
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in as joe.
 root@host1:~# login joe
+
 # Make a test file.
 joe@host1:~$ echo test > test.txt
+
 # Encrypt the file with the key of joe.
 joe@host1:~$ otpme-tool encrypt test.txt test.txt.enc
 Loading encrypt public key: joe
+
 # Decrypt it and print it. The key password is asked in a dialog.
 joe@host1:~$ otpme-tool decrypt test.txt.enc /dev/stdout
 Loading encrypt private key...
@@ -3713,11 +4112,14 @@ Signing and verifying:
 joe@host1:~$ otpme-tool sign test.txt test.txt.sig
 Loading sign private key...
 Decrypting private key...
+
 # Check the signature. This prints Verified OK.
 joe@host1:~$ otpme-tool verify test.txt.sig test.txt
 Verified OK
+
 # Change the file.
 joe@host1:~$ echo changed >> test.txt
+
 # Check the signature again. This must fail.
 joe@host1:~$ otpme-tool verify test.txt.sig test.txt
 Verification failure
@@ -3733,24 +4135,32 @@ encrypted with their public key, so only they can decrypt it:
 # Encrypt the file for dave.
 joe@host1:~$ otpme-tool encrypt -u dave test.txt /tmp/for-dave.enc
 Loading encrypt public key: dave
+
 # Let dave read the encrypted file.
 joe@host1:~$ chmod 644 /tmp/for-dave.enc
+
 # Try to decrypt it as joe. This must fail.
 joe@host1:~$ otpme-tool decrypt /tmp/for-dave.enc /dev/stdout
 Public Key operation error
 ...:error:02000079:rsa routines:RSA_padding_check_PKCS1_OAEP_mgf1:oaep decoding error:...
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin.
 root@host1:~# login dave
+
 # Decrypt the file with the YubiKey of dave. OTPme asks for the PIN.
 dave@host1:~$ otpme-tool decrypt /tmp/for-dave.enc /dev/stdout
 test
 changed
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Remove the test file.
 root@host1:~# rm /tmp/for-dave.enc
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3772,25 +4182,33 @@ Sign the following data?
  'sign_obj': 'script|otpme.org/munich/scripts/agent_script.sh',
  ...}
 [y/n] y
+
 # Check the signature.
 dave@host1:~$ otpme-script verify_sign scripts/agent_script.sh
 dave: Signature OK ({'sign_data': '<checksum>', ...})
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Let host1 run the agent script only with a valid signature of dave.
 root@host1:~# otpme-tool add_signer --signer-type agent_script "user|otpme.org/dave"
+
 # Show the signers of host1.
 root@host1:~# otpme-tool show_signer
  Uuid (*Pinned)  Status   Type          Verify Opts  Throwaway Key  User/Role                       ...
 -----------------------------------------------------------------------------------------------------
  <uuid>*         Enabled  agent_script  yes          no             user|otpme.org/munich/users/dave ...
+
 # Log in as joe. The login now checks the signature of the script.
 root@host1:~# login joe
+
 # The SSH agent runs.
 joe@host1:~$ echo $SSH_AUTH_SOCK
 /tmp/ssh-<random>/agent.<pid>
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3816,8 +4234,10 @@ the host:
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in as joe.
 root@host1:~# login joe
+
 # Make an SSH key for joe.
 joe@host1:~$ ssh-keygen -t ed25519
 Generating public/private ed25519 key pair.
@@ -3828,28 +4248,36 @@ Enter same passphrase again:
 Your identification has been saved in /home/joe/.ssh/id_ed25519
 Your public key has been saved in /home/joe/.ssh/id_ed25519.pub
 ...
+
 # Show the public key, to copy it for the next step.
 joe@host1:~$ cat ~/.ssh/id_ed25519.pub
 ssh-ed25519 <ssh_public_key> joe@host1
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin.
 root@host1:~# login dave
+
 # Add an SSH token with the public key of joe.
 dave@host1:~$ otpme-token --type ssh add joe/ssh "<ssh_public_key>"
 Adding token: ssh
 NOTE: You may want to add a second factor token (e.g. OTP token) to improve security.
+
 # Allow this token on host1.
 dave@host1:~$ otpme-host add_token host1 joe/ssh
 Add token 'joe/ssh' to host 'host1'?: y
 Adding token joe/ssh to host host1.
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the token to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Show the SSH keys of joe. The new key is there.
 root@host1:~# otpme-get-authorized-keys joe
 environment="OTPME_USER=joe" ssh-ed25519 <ssh_public_key> joe/ssh
@@ -3861,28 +4289,36 @@ accepted. The admin signs the token, and the key comes back:
 ```console
 # Accept SSH keys on host1 only with a valid signature of dave.
 root@host1:~# otpme-tool add_signer --signer-type token "user|otpme.org/dave"
+
 # Build the list of SSH keys again.
 root@host1:~# otpme-tool sync ssh_authorized_keys
 Command queued: sync_ssh_authorized_keys
+
 # Show the SSH keys of joe. The key is gone, because it is not signed.
 root@host1:~# otpme-get-authorized-keys joe
+
 # Log in as the admin.
 root@host1:~# login dave
+
 # Sign the SSH token with the YubiKey of dave.
 dave@host1:~$ otpme-token --type ssh sign joe/ssh
 Sign the following data?
 ...
 [y/n] y
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the signature to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Show the SSH keys of joe. The key is back.
 root@host1:~# otpme-get-authorized-keys joe
 environment="OTPME_USER=joe" ssh-ed25519 <ssh_public_key> joe/ssh
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -3913,6 +4349,7 @@ Whoever changes the object signs:
 # Add a role for SSH users.
 dave@host1:~$ otpme-role add ssh-users
 Adding role: ssh-users
+
 # Sign every token that is added to this role.
 dave@host1:~$ otpme-role config ssh-users auto_sign True
 ```
@@ -3931,10 +4368,12 @@ Adding token joe/ssh to role ssh-users.
 Sign the following data?
 ...
 [y/n] y
+
 # Show the signatures, one line each. There is one more now.
 dave@host1:~$ otpme-token --type ssh get_sign joe/ssh
 <user_uuid>:<signature>
 <user_uuid>:<signature>
+
 # Take the token out of the role. Its signature for the role goes too.
 dave@host1:~$ otpme-role remove_token ssh-users joe/ssh
 Remove token 'joe/ssh' from role 'ssh-users'?: y
@@ -3943,13 +4382,16 @@ user|otpme.org/munich/users/dave:
 ...
 [y/n] y
 Removing token joe/ssh from role ssh-users.
+
 # Add it again, but skip the signature for this one command.
 dave@host1:~$ otpme-role add_token --no-auto-sign ssh-users joe/ssh
 Add token 'joe/ssh' to role 'ssh-users'?: y
 Adding token joe/ssh to role ssh-users.
+
 # Show the signatures. There is none for the role.
 dave@host1:~$ otpme-token --type ssh get_sign joe/ssh
 <user_uuid>:<signature>
+
 # Take the token out of the role again.
 dave@host1:~$ otpme-role remove_token ssh-users joe/ssh
 Remove token 'joe/ssh' from role 'ssh-users'?: y
@@ -3963,8 +4405,10 @@ says. A value on the login token comes first, then the one on the user:
 ```console
 # The role no longer asks for signatures.
 dave@host1:~$ otpme-role config ssh-users auto_sign False
+
 # Sign everything dave changes in these places.
 dave@host1:~$ otpme-user config dave sign_changes True
+
 # Add the token to the role. It is signed because of dave.
 dave@host1:~$ otpme-role add_token ssh-users joe/ssh
 Add token 'joe/ssh' to role 'ssh-users'?: y
@@ -3972,10 +4416,12 @@ Adding token joe/ssh to role ssh-users.
 Sign the following data?
 ...
 [y/n] y
+
 # Show the signatures. The one for the role is there.
 dave@host1:~$ otpme-token --type ssh get_sign joe/ssh
 <user_uuid>:<signature>
 <user_uuid>:<signature>
+
 # Take the token out of the role.
 dave@host1:~$ otpme-role remove_token ssh-users joe/ssh
 Remove token 'joe/ssh' from role 'ssh-users'?: y
@@ -3983,19 +4429,24 @@ Remove signature?
 ...
 [y/n] y
 Removing token joe/ssh from role ssh-users.
+
 # A value on the login token counts before the one on the user.
 dave@host1:~$ otpme-token config dave/login sign_changes False
+
 # Add the token again. It is not signed now.
 dave@host1:~$ otpme-role add_token ssh-users joe/ssh
 Add token 'joe/ssh' to role 'ssh-users'?: y
 Adding token joe/ssh to role ssh-users.
+
 # Show the signatures. There is none for the role.
 dave@host1:~$ otpme-token --type ssh get_sign joe/ssh
 <user_uuid>:<signature>
+
 # Take the token out of the role.
 dave@host1:~$ otpme-role remove_token ssh-users joe/ssh
 Remove token 'joe/ssh' from role 'ssh-users'?: y
 Removing token joe/ssh from role ssh-users.
+
 # Turn it off for dave again.
 dave@host1:~$ otpme-user config dave sign_changes False
 ```
@@ -4024,23 +4475,32 @@ user logged in.
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Show where otpme-get-authorized-keys is installed. sshd needs the full path.
 root@host1:~# command -v otpme-get-authorized-keys
 /opt/otpme/bin/otpme-get-authorized-keys
+
 # Create the sshd config for OTPme, with the content above.
 root@host1:~# editor /etc/ssh/sshd_config.d/otpme.conf
+
 # Check the sshd config. This must print nothing.
 root@host1:~# sshd -t
+
 # Load the new config. Open SSH sessions stay.
 root@host1:~# systemctl reload ssh
+
 # Log in as joe.
 root@host1:~# login joe
+
 # Log in by SSH with the key of joe. No password is needed for the key.
 joe@host1:~$ ssh joe@host1
+
 # Leave the SSH session.
 joe@host1:~$ exit
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -4073,25 +4533,32 @@ Adding token: totp
 <QR code>
 Token secret: <token_secret>
 Token PIN: <pin>
+
 # Allow logins to the realm with this token.
 dave@host1:~$ otpme-role add_token REALM_USER joe/totp
 Add token 'joe/totp' to role 'REALM_USER'?: y
 Adding token joe/totp to role REALM_USER.
+
 # Allow logins on host1 with this token.
 dave@host1:~$ otpme-host add_token host1 joe/totp
 Add token 'joe/totp' to host 'host1'?: y
 Adding token joe/totp to host host1.
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe. At the prompt enter the PIN and then the OTP from the app.
 root@host1:~# login joe
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -4120,25 +4587,33 @@ only works if joe has no YubiKey (*Way 1* in chapter 23):
 ```console
 # Show the policy. It allows OTP, push, SSH keys and smartcards, but no plain passwords.
 dave@host1:~$ otpme-policy show force_token_non_static
+
 # Use it on host1. The YubiKey of dave stays allowed.
 dave@host1:~$ otpme-host add_policy host1 force_token_non_static
 Add policy 'force_token_non_static' to host 'host1'?: y
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the change to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe with the password "password". This must fail. Then press Ctrl+C.
 root@host1:~# login joe
 Login incorrect
+
 # Log in as joe with PIN and OTP. This works.
 root@host1:~# login joe
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin with the YubiKey. This works.
 root@host1:~# login dave
+
 # Remove the policy from host1 again.
 dave@host1:~$ otpme-host remove_policy host1 force_token_non_static
 Remove policy 'force_token_non_static' from host 'host1'?: y
@@ -4154,9 +4629,11 @@ TOTP and FIDO2 tokens:
 # Add your own policy.
 dave@host1:~$ otpme-policy --type forcetoken add totp-fido2
 Adding policy: totp-fido2
+
 # Let it allow only TOTP and FIDO2 tokens.
 dave@host1:~$ otpme-policy --type forcetoken force_token_types totp-fido2 totp,fido2
 Change forced token types of policy 'totp-fido2' to 'totp,fido2'?: y
+
 # Show the policy. It is not used anywhere yet.
 dave@host1:~$ otpme-policy show totp-fido2
 OID="policy|otpme.org/munich/policies/totp-fido2"
@@ -4186,45 +4663,58 @@ dave@host1:~$ otpme-token --type password add joe/pass
 Adding token: pass
 NOTE: You may want to add a second factor token (e.g. OTP token) to improve security.
 Token password: <password>
+
 # Make the TOTP token its second factor.
 dave@host1:~$ otpme-token --type password 2f_token joe/pass totp
 Change second factor token of token 'joe/pass' to 'totp'?: y
+
 # Turn the second factor on.
 dave@host1:~$ otpme-token --type password enable_2f joe/pass
 Enable second factor token?: y
+
 # Allow an offline copy of this token.
 dave@host1:~$ otpme-token enable_offline joe/pass
 Enable offline usage of token 'joe/pass'?: y
+
 # Keep the login session in this copy.
 dave@host1:~$ otpme-token enable_session_keep joe/pass
 Enable session keeping for token 'joe/pass'?: y
+
 # Allow logins to the realm with this token.
 dave@host1:~$ otpme-role add_token REALM_USER joe/pass
 Add token 'joe/pass' to role 'REALM_USER'?: y
 Adding token joe/pass to role REALM_USER.
+
 # Allow logins on host1 with this token.
 dave@host1:~$ otpme-host add_token host1 joe/pass
 Add token 'joe/pass' to host 'host1'?: y
 Adding token joe/pass to host host1.
+
 # The TOTP token no longer logs in alone: remove it from the realm role.
 dave@host1:~$ otpme-role remove_token REALM_USER joe/totp
 Remove token 'joe/totp' from role 'REALM_USER'?: y
 Removing token joe/totp from role REALM_USER.
+
 # Remove it from host1 too.
 dave@host1:~$ otpme-host remove_token host1 joe/totp
 Remove token 'joe/totp' from host 'host1'?: y
 Removing token joe/totp from host host1.
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe. At the prompt enter the password, the PIN and the OTP, in this order.
 root@host1:~# login joe
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -4246,16 +4736,20 @@ address of the switch is used:
 # Add the access group that decides who gets into the LAN.
 dave@host1:~$ otpme-accessgroup add lan
 Adding accessgroup: lan
+
 # Add the switch as a RADIUS client. This shows its secret.
 dave@host1:~$ otpme-client add switch1 192.168.1.20
 Adding client: switch1
 Radius secret: <secret>
+
 # Connect the switch to the access group.
 dave@host1:~$ otpme-client access_group switch1 lan
 Change access group of client 'switch1' to 'lan'?: y
+
 # An address belongs to one client only. Take the test address from ap01 first.
 dave@host1:~$ otpme-client del_address ap01 127.0.0.1
 Remove address '127.0.0.1' from client 'ap01'?: y
+
 # Allow test requests from node1 itself.
 dave@host1:~$ otpme-client add_address switch1 127.0.0.1
 Add address '127.0.0.1' to client 'switch1'?: y
@@ -4275,15 +4769,19 @@ put hosts and devices into roles, and the roles into the access group:
 # Set the MAC address of host1.
 dave@host1:~$ otpme-host mac host1 90:1b:0e:46:46:15
 Change MAC address of host 'host1' to '90:1b:0e:46:46:15'?: y
+
 # Let host1 into the LAN.
 dave@host1:~$ otpme-accessgroup add_host lan host1
 Add host 'host1' to accessgroup 'lan'?: y
+
 # Add a device that cannot log in, for example a printer.
 dave@host1:~$ otpme-device add printer1
 Adding device: printer1
+
 # Set its MAC address.
 dave@host1:~$ otpme-device mac printer1 90:1b:0e:46:46:16
 Change MAC address of device 'printer1' to '90:1b:0e:46:46:16'?: y
+
 # Let the printer into the LAN.
 dave@host1:~$ otpme-accessgroup add_device lan printer1
 Add device 'printer1' to accessgroup 'lan'?: y
@@ -4302,16 +4800,20 @@ For 802.1X, add the token of the user to the access group. Only `password` and
 dave@host1:~$ otpme-accessgroup add_token lan alice/notebook-wlan
 Add token 'alice/notebook-wlan' to accessgroup 'lan'?: y
 Adding token alice/notebook-wlan to accessgroup lan.
+
 # Turn on 802.1X for the switch.
 dave@host1:~$ otpme-client enable_dot1x switch1
 Enable dot1x auth for client 'switch1'?: y
+
 # Test the login through FreeRADIUS. It must be accepted.
 root@node1:~# otpme-tool radius test alice <password> switch1 <secret>
 Sending radius request.
 Radius request successful.
+
 # Give the test address back to ap01. The later tests send their requests from it as ap01.
 dave@host1:~$ otpme-client del_address switch1 127.0.0.1
 Remove address '127.0.0.1' from client 'switch1'?: y
+
 # Allow test requests from node1 for ap01 again.
 dave@host1:~$ otpme-client add_address ap01 127.0.0.1
 Add address '127.0.0.1' to client 'ap01'?: y
@@ -4338,18 +4840,23 @@ operator can hand out the guest VLAN but not the server VLAN:
 # Add a VLAN with an ID. The switch gets the ID.
 dave@host1:~$ otpme-vlan add guests 100
 Adding vlan: guests
+
 # Add a VLAN without an ID. The switch gets the name.
 dave@host1:~$ otpme-vlan add printers
 Adding vlan: printers
+
 # Put the role wlan-user into the VLAN guests.
 dave@host1:~$ otpme-vlan add_role guests wlan-user
 Add role 'wlan-user' to vlan 'guests'?: y
 Adding role to vlan 'guests'.
+
 # Put the printer into the VLAN printers.
 dave@host1:~$ otpme-vlan add_device printers printer1
 Add device 'printer1' to vlan 'printers'?: y
+
 # The other way: name the VLAN in a config parameter of the object.
 dave@host1:~$ otpme-host config host1 vlans guests
+
 # Let the role management-admin name this VLAN on objects.
 dave@host1:~$ otpme-vlan add_acl guests role management-admin assign
 Add ACL 'assign' to vlan 'guests'?: y
@@ -4372,6 +4879,7 @@ look like this:
 ```console
 # Let berlin accept VLANs for objects of munich.
 root@berlin-node1:~# otpme-site config berlin vlan_trusts munich
+
 # After the sync, also name a VLAN of berlin on host1.
 dave@host1:~$ otpme-host config -a host1 vlans berlin/guests
 ```
@@ -4404,10 +4912,13 @@ sends a password. All nodes share the site certificate, whose SAN is
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Add the Network Manager connection.
 root@host1:~# nmcli connection add type ethernet con-name "dot1x-lan" ifname enp0s25 802-1x.eap ttls 802-1x.phase2-auth pap 802-1x.ca-cert /etc/otpme/ssl/ca.pem 802-1x.domain-suffix-match munich.otpme.org 802-1x.anonymous-identity "anonymous@otpme.org" 802-1x.identity "user" 802-1x.password "pass"
+
 # Add the 802.1X options to the PAM line. Keep a root shell open.
 root@host1:~# editor /etc/pam.d/otpme-auth
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -4434,19 +4945,24 @@ is refused. One ldapd serves many services, each with its own access group.
 # Add the access group that decides who may use Nextcloud.
 dave@host1:~$ otpme-accessgroup add nextcloud
 Adding accessgroup: nextcloud
+
 # Add Nextcloud as a client. Its name is a dc= part of the bind DN.
 dave@host1:~$ otpme-client add nextcloud
 Adding client: nextcloud
+
 # Connect the client to the access group.
 dave@host1:~$ otpme-client access_group nextcloud nextcloud
 Change access group of client 'nextcloud' to 'nextcloud'?: y
+
 # Add a role for everyone who may use Nextcloud.
 dave@host1:~$ otpme-role add nextcloud-users
 Adding role: nextcloud-users
+
 # Add a password token of alice to the role.
 dave@host1:~$ otpme-role add_token nextcloud-users alice/notebook-wlan
 Add token 'alice/notebook-wlan' to role 'nextcloud-users'?: y
 Adding token alice/notebook-wlan to role nextcloud-users.
+
 # Let the role log in through the access group.
 dave@host1:~$ otpme-accessgroup add_role nextcloud nextcloud-users
 Add role 'nextcloud-users' to accessgroup 'nextcloud'?: y
@@ -4476,6 +4992,7 @@ Adding token: login
 Token secret: <token_secret>
 Token PIN: <pin>
 Adding token nextcloud-svc/login to role REALM_USER.
+
 # Replace its default token with a password token.
 dave@host1:~$ otpme-token --type password add -r nextcloud-svc/login
 Replace existing token?: y
@@ -4486,16 +5003,20 @@ Trying to preserve token ACLs...
 ACL not kept, the new token does not support it: generate:otp
 ACL not kept, the new token does not support it: generate:qrcode
 Trying to preserve token config parameters...
+
 # Set its password. Nextcloud needs it in its LDAP settings.
 dave@host1:~$ otpme-token --type password password nextcloud-svc/login
 New password:
 Re-type password:
+
 # Let the service account use the access group through the role.
 dave@host1:~$ otpme-role add_token nextcloud-users nextcloud-svc/login
 Add token 'nextcloud-svc/login' to role 'nextcloud-users'?: y
 Adding token nextcloud-svc/login to role nextcloud-users.
+
 # Skip the ACL check for this token.
 dave@host1:~$ otpme-token config nextcloud-svc/login ldap_verify_acls False
+
 # Say what Nextcloud may read: users with their photo, and groups with their members.
 dave@host1:~$ otpme-token config nextcloud-svc/login ldif_whitelist_attributes "dn,objectClass,uid,cn,displayName,entryUUID,mail,givenName,sn,jpegPhoto,ou,uidNumber,gidNumber,memberUid"
 ```
@@ -4521,6 +5042,7 @@ login:
 ```console
 # Install the LDAP tools on host1.
 root@host1:~# apt-get install ldap-utils
+
 # Log in by LDAP as alice and search for alice. -W asks for the password.
 dave@host1:~$ LDAPTLS_CACERT=/etc/otpme/ssl/ca.pem ldapsearch -H ldaps://mgmt.munich.otpme.org -D "uid=alice,ou=users,ou=management,ou=munich,dc=nextcloud,dc=otpme,dc=org" -W -b "dc=nextcloud,dc=otpme,dc=org" "(uid=alice)"
 Enter LDAP Password:
@@ -4557,6 +5079,7 @@ result: 0 Success
 
 # numResponses: 2
 # numEntries: 1
+
 # Try the same without the client in the DN. This must fail.
 dave@host1:~$ LDAPTLS_CACERT=/etc/otpme/ssl/ca.pem ldapsearch -H ldaps://mgmt.munich.otpme.org -D "uid=alice,ou=users,ou=management,ou=munich,dc=otpme,dc=org" -W -b "dc=otpme,dc=org" "(uid=alice)"
 Enter LDAP Password:
@@ -4625,6 +5148,7 @@ default), and only for the same user, client and password:
 # Answer repeated logins of this service from a cache.
 dave@host1:~$ otpme-client enable_auth_cache nextcloud
 Enable auth cache for client 'nextcloud'?: y
+
 # Keep a cached answer for 300 seconds.
 dave@host1:~$ otpme-client auth_cache_timeout nextcloud 300
 Change auth cache timeout of client 'nextcloud' to '300'?: y
@@ -4679,23 +5203,28 @@ roles and access groups.
 ```console
 # Ask users to accept the terms of use before a token is set up.
 root@node1:~# otpme-site config munich sso_confirm_terms True
+
 # Add the SSO token of alice. This prints a password for the first login.
 dave@host1:~$ otpme-token --type password add alice/sso-otpme.org-munich
 Adding token: sso-otpme.org-munich
 NOTE: You may want to add a second factor token (e.g. OTP token) to improve security.
 Token password: <password>
+
 # At the first login, alice replaces this password token with a FIDO2 key.
 dave@host1:~$ otpme-token --type password enable_sso_deploy alice/sso-otpme.org-munich fido2
 Enable SSO deploy of a 'fido2' token for token 'alice/sso-otpme.org-munich'?: y
+
 # Let the token sign in to the portal. Answer yes if OTPme offers to add the portal tokens.
 dave@host1:~$ otpme-role add_token SSO_USER alice/sso-otpme.org-munich
 Add token 'alice/sso-otpme.org-munich' to role 'SSO_USER'?: y
 Adding token alice/sso-otpme.org-munich to role SSO_USER.
+
 # The portal shows a certificate of the site CA, which no browser knows. To test without an official
 # certificate, open http://sso.munich.otpme.org/certs (plain HTTP), download site_ca.pem and let the
 # browser trust it. Compare its fingerprint with the one of the site CA first.
 root@node1:~# otpme-ca dump_cert SITE_CA | openssl x509 -noout -fingerprint -sha256
 sha256 Fingerprint=<fingerprint>
+
 # In a browser, open https://sso.munich.otpme.org and sign in as alice with the printed password.
 # Accept the terms and register the FIDO2 key.
 # Show which version of the terms alice accepted.
@@ -4743,11 +5272,14 @@ so the user can sign in with it:
 ```console
 # Show the link "Can't sign in?" on the login page.
 root@node1:~# otpme-site config munich sso_show_recover_link True
+
 # Allow the account recovery.
 root@node1:~# otpme-site config munich allow_sso_account_recovery True
+
 # Let users choose a FIDO2 key or an authenticator app.
 root@node1:~# otpme-site config munich allow_sso_token_recovery fido2,totp
 Warning, parameter already set. Override?: y
+
 # Add new tokens from a recovery to the role SSO_USER.
 root@node1:~# otpme-site config munich sso_token_deploy_roles SSO_USER
 ```
@@ -4758,6 +5290,7 @@ site. Without a sender no mail is sent:
 ```console
 # Set the sender of the recovery mail.
 root@node1:~# otpme-site config munich sso_recovery_mail_from noreply@example.org
+
 # Set the mail server that sends it.
 root@node1:~# otpme-site config munich smtp_relay_server mail.example.org
 ```
@@ -4809,6 +5342,7 @@ current text in your editor:
 ```console
 # Change the English text in your editor.
 dave@host1:~$ otpme-accessgroup info --language en SSO
+
 # Add a German text.
 dave@host1:~$ otpme-accessgroup info --language de SSO
 Change info of accessgroup 'SSO'?: y
@@ -4831,6 +5365,7 @@ themselves on the settings page of the portal, or you set it:
 # Set the address the recovery mail goes to.
 dave@host1:~$ otpme-user add_attribute alice otpmeRecoveryMail=alice@example.org
 Add attribute 'otpmeRecoveryMail' to user 'alice'?: y
+
 # To test it, click "Can't sign in?" in the browser and enter alice. The link in the mail
 # sets up a new SSO token and replaces the old one.
 ```
@@ -4881,6 +5416,7 @@ text in your editor:
 ```console
 # Change the English text in your editor.
 root@node1:~# otpme-site info --language en munich
+
 # Add a German text.
 root@node1:~# otpme-site info --language de munich
 Change info of site 'munich'?: y
@@ -4899,6 +5435,7 @@ users have to accept a change:
 # Show what alice accepted, per site of the portal.
 dave@host1:~$ otpme-user show_sso_terms alice
 munich	1	2026-11-26 15:39:12	en
+
 # Forget that alice accepted, so the portal asks at the next token setup.
 dave@host1:~$ otpme-user reset_sso_terms alice
 Reset all terms of use of user 'alice'?: y
@@ -4933,9 +5470,11 @@ dave@host1:~$ otpme-accessgroup add_child_group SSO nextcloud
 Add child group 'nextcloud' to accessgroup 'SSO'? The tokens of this group gain access to the child group.: y
 You need to re-authenticate for this action.
 Smartcard password:
+
 # Add the access group of SOGo.
 dave@host1:~$ otpme-accessgroup add sogo
 Adding accessgroup: sogo
+
 # Make it a child of SSO too.
 dave@host1:~$ otpme-accessgroup add_child_group SSO sogo
 Add child group 'sogo' to accessgroup 'SSO'? The tokens of this group gain access to the child group.: y
@@ -4960,27 +5499,33 @@ Nextcloud and SOGo, marketing users get Nextcloud only:
 # Add a role for the management users of the portal.
 dave@host1:~$ otpme-role add management-sso-user
 Adding role: management-sso-user
+
 # Add a role for the marketing users of the portal.
 dave@host1:~$ otpme-role add marketing-sso-user
 Adding role: marketing-sso-user
+
 # Put the management role into SSO_USER, so its tokens may sign in.
 dave@host1:~$ otpme-role add_role SSO_USER management-sso-user
 Add role 'management-sso-user' to role 'SSO_USER'?: y
 WARNING: Please make sure role ACLs do not allow any privilege escalation when adding a role to a role!
 Adding role to role 'SSO_USER'.
+
 # Do the same for the marketing role.
 dave@host1:~$ otpme-role add_role SSO_USER marketing-sso-user
 Add role 'marketing-sso-user' to role 'SSO_USER'?: y
 WARNING: Please make sure role ACLs do not allow any privilege escalation when adding a role to a role!
 Adding role to role 'SSO_USER'.
+
 # Management gets Nextcloud.
 dave@host1:~$ otpme-accessgroup add_role nextcloud management-sso-user
 Add role 'management-sso-user' to accessgroup 'nextcloud'?: y
 Adding role to accessgroup 'nextcloud'.
+
 # Management also gets SOGo.
 dave@host1:~$ otpme-accessgroup add_role sogo management-sso-user
 Add role 'management-sso-user' to accessgroup 'sogo'?: y
 Adding role to accessgroup 'sogo'.
+
 # Marketing gets Nextcloud only.
 dave@host1:~$ otpme-accessgroup add_role nextcloud marketing-sso-user
 Add role 'marketing-sso-user' to accessgroup 'nextcloud'?: y
@@ -5003,6 +5548,7 @@ use a passkey for Nextcloud:
 dave@host1:~$ otpme-role add_token management-sso-user alice/sso-otpme.org-munich
 Add token 'alice/sso-otpme.org-munich' to role 'management-sso-user'?: y
 Adding token alice/sso-otpme.org-munich to role management-sso-user.
+
 # Take it out of SSO_USER. It still gets in through the nested role.
 dave@host1:~$ otpme-role remove_token SSO_USER alice/sso-otpme.org-munich
 Remove token 'alice/sso-otpme.org-munich' from role 'SSO_USER'?: y
@@ -5050,14 +5596,17 @@ client ID is the name of the client. A new client gets the default scopes with
 # Make the client an OIDC client.
 dave@host1:~$ otpme-client enable_oidc nextcloud
 Enable OIDC auth for client 'nextcloud'?: y
+
 # Let Nextcloud receive the scope openid.
 dave@host1:~$ otpme-scope add_client openid nextcloud
 Add client 'nextcloud' to scope 'openid'?: y
 Adding client to scope: openid
+
 # Let it receive the name of the user.
 dave@host1:~$ otpme-scope add_client profile nextcloud
 Add client 'nextcloud' to scope 'profile'?: y
 Adding client to scope: profile
+
 # Let it receive the mail address.
 dave@host1:~$ otpme-scope add_client email nextcloud
 Add client 'nextcloud' to scope 'email'?: y
@@ -5073,9 +5622,11 @@ give the provider in Nextcloud:
 # Set where Nextcloud gets the user back after the login.
 dave@host1:~$ otpme-client add_oidc_redirect_uri nextcloud https://cloud.example.org/index.php/apps/user_oidc/code
 Add OIDC redirect URI 'https://cloud.example.org/index.php/apps/user_oidc/code' to client 'nextcloud'?: y
+
 # Set where the user goes after the logout.
 dave@host1:~$ otpme-client add_oidc_logout_redirect_uri nextcloud https://cloud.example.org/
 Add OIDC logout redirect URI 'https://cloud.example.org/' to client 'nextcloud'?: y
+
 # Set where OTPme tells Nextcloud that the user signed out of the portal.
 dave@host1:~$ otpme-client oidc_backchannel_logout_uri nextcloud https://cloud.example.org/index.php/apps/user_oidc/backchannel-logout/otpme
 Change OIDC backchannel logout URI of client 'nextcloud' to 'https://cloud.example.org/index.php/apps/user_oidc/backchannel-logout/otpme'?: y
@@ -5132,9 +5683,11 @@ should read and a logo:
 # Set the name on the tile.
 dave@host1:~$ otpme-client sso_name nextcloud "Nextcloud"
 Change SSO name of client 'nextcloud' to 'Nextcloud'?: y
+
 # Set the logo on the tile.
 dave@host1:~$ otpme-client sso_logo nextcloud /path/to/nextcloud.png
 Set SSO logo of client 'nextcloud'?: y
+
 # In a browser, sign in to the portal as alice and click the tile. Nextcloud opens, signed in.
 ```
 
@@ -5207,14 +5760,19 @@ Then add the client:
 ```console
 # Add SOGo as a client.
 dave@host1:~$ otpme-client add sogo
+
 # Let its logins go through the access group sogo, the child of SSO from above.
 dave@host1:~$ otpme-client access_group sogo sogo
+
 # Set the login page of SOGo.
 dave@host1:~$ otpme-client login_url sogo https://mail.example.org/SOGo/
+
 # Set the helper. It must have the same origin as the login page.
 dave@host1:~$ otpme-client helper_url sogo https://mail.example.org/otpme-sso.php
+
 # Let the portal log in through the helper.
 dave@host1:~$ otpme-client enable_sso sogo
+
 # Set the name on the tile.
 dave@host1:~$ otpme-client sso_name sogo "SOGo"
 ```
@@ -5262,6 +5820,7 @@ node (and every SSO host, see below):
 ```console
 # Let the portal on node1 load it.
 root@node1:~# otpme-controld reload httpd
+
 # Let the portal on node2 load it too.
 root@node2:~# otpme-controld reload httpd
 ```
@@ -5316,15 +5875,19 @@ portal in use:
 # Make host2 an SSO host, so it gets what the portal needs.
 root@node1:~# otpme-site add_sso_host munich host2
 Add SSO host 'host2' to site 'munich'?: y
+
 # Bring the certificate, key and secrets to host2.
 root@host2:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Set SSO_SERVER="True" in this file.
 root@host2:~# editor /etc/otpme/otpme.conf
+
 # Read the config. The portal starts within a few seconds.
 root@host2:~# otpme-controld reload
+
 # Show that the portal runs on host2.
 root@host2:~# pgrep -af otpme-httpd
 736929 otpme-httpd
@@ -5334,10 +5897,13 @@ root@host2:~# pgrep -af otpme-httpd
 ...
 737033 gunicorn: worker [otpme-httpd-https]
 ...
+
 # Only for this test: set SSO_SERVER back to "False" in the file.
 root@host2:~# editor /etc/otpme/otpme.conf
+
 # Read the config. The portal stops.
 root@host2:~# otpme-controld reload
+
 # Take host2 off the list of SSO hosts.
 root@node1:~# otpme-site remove_sso_host munich host2
 Remove SSO host 'host2' from site 'munich'?: y
@@ -5419,6 +5985,7 @@ administrators and is never shown:
 # Set the English text the portal shows for the role.
 dave@host1:~$ otpme-role info --language en wlan-user "A password for each device that uses the company WLAN."
 Change info of role 'wlan-user'?: y
+
 # Set the German text.
 dave@host1:~$ otpme-role info --language de wlan-user "Ein Passwort pro Gerät für das Firmen-WLAN."
 Change info of role 'wlan-user'?: y
@@ -5443,17 +6010,21 @@ working:
 dave@host1:~$ otpme-role list_tokens wlan-user
 alice/device-otpme.org-munich-iphone-wlan
 alice/notebook-wlan
+
 # Test the WLAN login with the password of the device.
 root@node1:~# otpme-auth verify --socket alice <device_password> ap01
 Accept
+
 # Test the same as WLAN with PEAP/MSCHAP.
 root@node1:~# otpme-tool radius test --mschap alice <device_password> ap01 <secret>
 Sending MSCHAP radius request.
 Radius request successful.
+
 # In the portal, delete the device token, as after losing the device.
 # Test the login again. This must fail.
 root@node1:~# otpme-auth verify --socket alice <device_password> ap01
 Reject
+
 # The WLAN token of alice on the other device still works.
 root@node1:~# otpme-auth verify --socket alice <password> ap01
 Accept
@@ -5502,14 +6073,19 @@ Each type has three config parameters, on the site, a unit or a user:
 ```console
 # Let users manage their own FIDO2 keys.
 root@node1:~# otpme-site config munich sso_allow_fido2_mgmt True
+
 # Let users manage their own passkeys.
 root@node1:~# otpme-site config munich sso_allow_passkey_mgmt True
+
 # Let users manage their own authenticator apps.
 root@node1:~# otpme-site config munich sso_allow_totp_mgmt True
+
 # Let users manage their own tiqr phones.
 root@node1:~# otpme-site config munich sso_allow_tiqr_mgmt True
+
 # Allow at most three FIDO2 keys per user.
 root@node1:~# otpme-site config munich sso_max_fido2_token 3
+
 # In the portal, sign in as alice and add an authenticator app in the settings.
 # Show the tokens of alice. The new one is there.
 dave@host1:~$ otpme-token show "alice/*"
@@ -5518,12 +6094,14 @@ dave@host1:~$ otpme-token show "alice/*"
  alice/totp-otpme.org-munich-pixel8  totp      Enabled  ...  management-sso-user  (SSO)         ...
                                                               (SSO_USER)           (nextcloud)
                                                                                    (sogo)
+
 # In the portal, delete the authenticator app again.
 # Show the trash. The token is there.
 dave@host1:~$ otpme-trash show
  Trash_Id                     Object                                                   Deleted_By                        Deletion_Date
  ...
  <trash_id>                   token|otpme.org/munich/alice/totp-otpme.org-munich-pixel8  token:alice/sso-otpme.org-munich  26.11.2026 16:39:20
+
 # Restore it. The app on the phone works again.
 dave@host1:~$ otpme-trash restore <trash_id>
 Restoring: token|otpme.org/munich/alice/totp-otpme.org-munich-pixel8
@@ -5683,6 +6261,7 @@ above). It needs `curl` on every node:
 ```console
 # Set the sender of the mail. Without it no mail is sent.
 root@node1:~# otpme-site config munich push_token_mail_from noreply@example.org
+
 # The script that sends the mail needs curl, on every node.
 root@node1:~# apt install curl
 ```
@@ -5693,37 +6272,47 @@ root@node1:~# apt install curl
 # Set the mail address of joe.
 dave@host1:~$ otpme-user add_attribute joe mail=joe@example.org
 Add attribute 'mail' to user 'joe'?: y
+
 # Add the push token.
 dave@host1:~$ otpme-token --type otp_push add joe/push
 Adding token: push
 Push password: <password>
+
 # Test it: enter the push password, and joe gets a mail. No login takes this OTP.
 dave@host1:~$ otpme-token test joe/push
 Password: 
 Calling push script to send OTP to user...
 Token verified successful.
+
 # Allow logins to the realm with this token.
 dave@host1:~$ otpme-role add_token REALM_USER joe/push
 Add token 'joe/push' to role 'REALM_USER'?: y
 Adding token joe/push to role REALM_USER.
+
 # Allow logins on host1 with this token.
 dave@host1:~$ otpme-host add_token host1 joe/push
 Add token 'joe/push' to host 'host1'?: y
 Adding token joe/push to host host1.
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe with the push password. This fails, and joe gets a mail. Then press Ctrl+C.
 root@host1:~# login joe
 Login incorrect
+
 # Log in again with the push password and the OTP behind it, as one word.
 root@host1:~# login joe
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -5744,6 +6333,7 @@ the user:
 # Send it to another address.
 dave@host1:~$ otpme-token --type otp_push push_target joe/push mail custom joe@example.com
 Change push target of token 'joe/push'?: y
+
 # Send it to the mail address of joe again.
 dave@host1:~$ otpme-token --type otp_push push_target joe/push mail mail
 Change push target of token 'joe/push'?: y
@@ -5767,19 +6357,25 @@ Signing in to the portal with a push token is allowed by default
 ```console
 # Let users choose a push token for their SSO token.
 root@node1:~# otpme-site config munich sso_allow_otp_push_deploy True
+
 # Offer it in the account recovery too.
 root@node1:~# otpme-site config munich allow_sso_token_recovery fido2,totp,tiqr,otp_push
 Warning, parameter already set. Override?: y
+
 # Let users manage their own push tokens.
 root@node1:~# otpme-site config munich sso_allow_otp_push_mgmt True
+
 # Let users enter an address of their own.
 root@node1:~# otpme-site config munich push_token_custom_address True
+
 # Set the mail address of alice.
 dave@host1:~$ otpme-user add_attribute alice mail=alice@example.org
 Add attribute 'mail' to user 'alice'?: y
+
 # In the portal, sign in as alice and add a push token in the settings.
 # Show the tokens of alice. The new one is there.
 dave@host1:~$ otpme-token show "alice/*"
+
 # Sign in to the portal with the new token: first its push password, then the portal asks for the OTP.
 ```
 
@@ -5808,8 +6404,10 @@ example:
 ```console
 # Let users see their own sessions and end them.
 root@node1:~# otpme-site config munich sso_allow_session_mgmt True
+
 # Let users change their phone numbers on the profile page.
 root@node1:~# otpme-site config munich sso_allow_profile_edit telephoneNumber,mobile
+
 # In the portal, sign in as alice and set a mobile number on the profile page.
 # The portal asks alice to authenticate again first.
 # Show that the number is on the user.
@@ -5843,6 +6441,7 @@ Adding role: it-support
 dave@host1:~$ otpme-role add_token it-support joe/login
 Add token 'joe/login' to role 'it-support'?: y
 Adding token joe/login to role it-support.
+
 # Let this role set temporary passwords for the users who allow it.
 root@node1:~# otpme-site config munich admin_access_role it-support
 ```
@@ -5869,21 +6468,27 @@ one up, `--duration` says how long it works:
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in as joe.
 root@host1:~# login joe
+
 # Give the token of alice a temporary password for 8 hours.
 joe@host1:~$ otpme-token temp_password --generate --duration 8h alice/login
 Set temporary password of token 'alice/login'?: y
 New password: <password>
 Token temp password set: alice/login (Duration: 8h, Auth token: joe/login)
+
 # joe can now log in as alice with this password, e.g. on the new notebook.
 # Take the temporary password away when the work is done.
 joe@host1:~$ otpme-token temp_password --remove alice/login
 Remove temporary password of token 'alice/login'?: y
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
+
 # Switch the admin access for alice off again.
 dave@host1:~$ otpme-user disable_admin_access alice
 This also removes any active temporary password. Disable admin access for user 'alice'?: y
@@ -5964,6 +6569,7 @@ role `wlan-user`, and new SSO tokens in the role `SSO_USER`:
 ```console
 # On munich, let users of berlin get device tokens in the role wlan-user.
 root@node1:~# otpme-site config munich device_token_roles_trusts berlin,berlin:wlan-user
+
 # Let new SSO tokens of users of berlin go into the role SSO_USER of munich.
 root@node1:~# otpme-site config munich sso_token_deploy_trusts berlin,berlin:role/SSO_USER
 ```
@@ -5988,6 +6594,7 @@ sites:
 ```console
 # On the portal site, allow authenticator apps of users of berlin.
 root@node1:~# otpme-site config munich sso_allow_totp_trusts berlin
+
 # On their home site, allow the same for the portal of munich.
 root@berlin-node1:~# otpme-site config berlin sso_allow_totp_trusts munich
 ```
@@ -6024,27 +6631,32 @@ Adding token: login
 Token secret: <token_secret>
 Token PIN: <pin>
 Adding token testuser/login to role REALM_USER.
+
 # Delete the user. The user and its token go to the trash.
 dave@host1:~$ otpme-user del testuser
 User has tokens: login
 Please type 'testuser' to delete object: testuser
 Removing token testuser/login from role REALM_USER.
+
 # Show the trash, with the trash ID and the OID of each object.
 dave@host1:~$ otpme-trash show
  Trash_Id     Object                                   Deleted_By        Deletion_Date
  ...
  <trash_id>   token|otpme.org/munich/testuser/login    token:dave/login  27.11.2026 00:42:59
               user|otpme.org/munich/users/testuser     token:dave/login  27.11.2026 00:42:59
+
 # Show the data of the user before you restore it. Use the OID from the list.
 dave@host1:~$ otpme-trash dump <trash_id> "<object_oid>"
 {'ACLS': ['role:<uuid>:+@<uuid>',
 ...
+
 # Restore the user and its token. The entry leaves the trash.
 dave@host1:~$ otpme-trash restore <trash_id>
 Restoring: user|otpme.org/munich/users/testuser
 Restoring: token|otpme.org/munich/testuser/login
 Adding token testuser/login to role REALM_USER.
 Restored 2 objects.
+
 # Show that the user is back.
 dave@host1:~$ otpme-user show testuser$
  Username  Unit   Group   Status   Authscript                  Admin_Access  Policies           Inherit   Description
@@ -6054,14 +6666,18 @@ dave@host1:~$ otpme-user show testuser$
                                                                              password_strength
                                                                              token_acls
 Total 1 user(s).
+
 # Delete the user again. This makes a new entry.
 dave@host1:~$ otpme-user del testuser
+
 # Show the trash, to get the new trash ID.
 dave@host1:~$ otpme-trash show
+
 # Remove this one entry for good.
 dave@host1:~$ otpme-trash del <trash_id>
 The entry holds: token|otpme.org/munich/testuser/login, user|otpme.org/munich/users/testuser. It cannot be restored afterwards. Remove trash entry '<trash_id>' for good?: y
 Removed trash entry: <trash_id>
+
 # Show that the entry is gone.
 dave@host1:~$ otpme-trash show
 ```
@@ -6101,6 +6717,7 @@ can also be switched off for one unit or one user only:
 ```console
 # Do not let users who are no admin empty the trash.
 root@node1:~# otpme-site config munich allow_non_admin_trash_empty False
+
 # Let the users of the unit management/users empty their own entries all the same.
 dave@host1:~$ otpme-unit config management/users allow_non_admin_trash_empty True
 ```
@@ -6125,13 +6742,16 @@ Backing up: aclgroup|otpme.org/munich/aclgroups/management-acls
 Backing up: aclgroup|otpme.org/munich/aclgroups/management-helpdesk-acls
 Backing up: data_revision|otpme.org/munich
 Backed up 281 object(s), 0 failed.
+
 # Save /etc/otpme too. It holds the master key, without which a backup cannot be read.
 # umask 077 makes the archive readable by root alone.
 root@node1:~# (umask 077; tar czf /root/otpme-etc.tar.gz /etc/otpme)
 tar: Removing leading `/' from member names
+
 # Show the backups. Each directory is one snapshot.
 root@node1:~# ls /var/backups/otpme
 2026-11-27_00:43:27
+
 # Find the backup file of user4.
 root@node1:~# ls /var/backups/otpme/<snapshot>/user | grep user4
 otpme.org+user4.json
@@ -6154,11 +6774,13 @@ To restore a single object, give its backup file:
 # Change user4.
 dave@host1:~$ otpme-user description user4 "Changed by mistake"
 Change description of user 'user4'?: y
+
 # Restore the user from its backup file. OTPme asks before it writes over the object.
 # This runs on the master node, from a backup of that node: each node has its own master key.
 root@node1:~# otpme-tool restore -f /var/backups/otpme/<snapshot>/user/<file>.json
 Restoring: user|otpme.org/munich/management/users/user4
 Object exists. Overwrite?: y
+
 # Show that the old description is back.
 dave@host1:~$ otpme-user show user4$
  Username  Unit              Group       Status   Authscript                  Admin_Access  Policies           Inherit   Description
@@ -6220,8 +6842,10 @@ ALLOW_NEW_BACKUP_REPOS="node1.munich.otpme.org,node2.munich.otpme.org"
 ```console
 # Let host2 accept backups, with the settings above.
 root@host2:~# editor /etc/otpme/otpme.conf
+
 # Let controld read the file. It starts backupd.
 root@host2:~# otpme-controld reload
+
 # Show that backupd runs and listens on port 2028.
 root@host2:~# pgrep -af otpme-backupd
 12345 otpme-backupd
@@ -6270,14 +6894,19 @@ They can be set on sites, units, nodes, and shares (unless noted otherwise):
 ```console
 # Keep the backups on host2.
 root@node1:~# otpme-site config munich backup_server host2
+
 # Set the password of the backup repositories.
 root@node1:~# otpme-site config munich backup_repo_password "<password>"
+
 # Let OTPme make the key the backups are encrypted with.
 root@node1:~# otpme-site config munich backup_key
+
 # Let backups start only at night.
 root@node1:~# otpme-site config munich backup_time "22:00-05:00"
+
 # Back up once a day.
 root@node1:~# otpme-site config munich backup_interval 1D
+
 # Turn on backups for all nodes and shares.
 root@node1:~# otpme-site config munich backup_enabled True
 ```
@@ -6308,9 +6937,11 @@ the realm knows. Compare it with the one on `host2` itself before you set it:
 # Show the fingerprint of the certificate of host2.
 root@node1:~# otpme-backup get_server_fp share:testshare
 740cd2177e32bf380939845c4544e610a282e9aac5f9cc319581e9c7f8d3c51b
+
 # Compare it with the certificate on host2 itself.
 root@host2:~# openssl x509 -in /etc/otpme/ssl/cert.pem -noout -fingerprint -sha256
 sha256 Fingerprint=74:0C:D2:17:7E:32:BF:38:09:39:84:5C:45:44:E6:10:A2:82:E9:AA:C5:F9:CC:31:95:81:E9:C7:F8:D3:C5:1B
+
 # Let only host2 with that certificate take the backups.
 root@node1:~# otpme-site config munich backup_host_fp <fingerprint>
 ```
@@ -6332,8 +6963,10 @@ You can test a backup in dry-run mode before running it for real:
 root@node1:~# otpme-backup start --dry-run share:testshare
 dir	.
 file	file1
+
 # Back up the share now.
 root@node1:~# otpme-backup start share:testshare
+
 # List the snapshots.
 root@node1:~# otpme-backup list share:testshare
 NAME                 FILES  INODES  DATA  STORED  START                END                  DURATION  STATUS
@@ -6343,19 +6976,25 @@ NAME                 FILES  INODES  DATA  STORED  START                END      
 TOTAL                    1       2   0 B     0 B
 
 1 snapshot(s)
+
 # Show what a snapshot holds.
 root@node1:~# otpme-backup ls share:testshare <snapshot>
 drwxrws---     0:70002          0 2026-11-26 23:59  .
 -rw-rw---- 70003:70002          0 2026-11-26 23:59  file1
+
 # Make a directory for the restore.
 root@node1:~# mkdir -p /tmp/restore
+
 # Restore file1 from the snapshot.
 root@node1:~# otpme-backup restore --snapshot <snapshot> --path file1 --destination /tmp/restore share:testshare
+
 # Show the restored file.
 root@node1:~# ls -l /tmp/restore
 -rw-rw---- 1 joe management 0 26. Nov 23:59 file1
+
 # Remove the test directory.
 root@node1:~# rm -r /tmp/restore
+
 # Show what a backup of the whole node would hold.
 root@node1:~# otpme-backup start --dry-run node:node1
 ```
@@ -6377,36 +7016,47 @@ for encrypted shares:
 # Add a restore share for the backups of testshare.
 dave@host1:~$ otpme-share add --restore testshare testshare-restore
 Adding share: testshare-restore
+
 # Let the users of testshare mount it.
 dave@host1:~$ otpme-share add_role testshare-restore testshare-users
 Add role 'testshare-users' to share 'testshare-restore'?: y
 Adding role to share 'testshare-restore'.
+
 # Back up the encrypted share testcrypt as well.
 root@node1:~# otpme-backup start share:testcrypt
+
 # Its restore share needs a token of testcrypt: the share key of that token opens the snapshots.
 dave@host1:~$ otpme-share add --restore testcrypt --restore-token joe/login testcrypt-restore
 Adding share: testcrypt-restore
 Adding token joe/login to share testcrypt-restore.
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe. This mounts the restore shares, which can take a few seconds.
 root@host1:~# login joe
+
 # Show the backups in the restore share. Each snapshot is a directory.
 joe@host1:~$ ls /otpme/joe/otpme.org/munich/testshare-restore
 2026-11-27T00-46-02
+
 # Show the file in a snapshot.
 joe@host1:~$ ls -l /otpme/joe/otpme.org/munich/testshare-restore/<snapshot>/
 -rw-rw---- 1 joe  management    0 26. Nov 23:59 file1
+
 # Show the file in a snapshot of testcrypt. It is decrypted with the share key of joe.
 joe@host1:~$ ls -l /otpme/joe/otpme.org/munich/testcrypt-restore/<snapshot>/
 -rw-r----- 1 joe  management    7 27. Nov 00:14 file1
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -6438,10 +7088,12 @@ role to send jobs to the hosts of the unit `hosts`:
 # Add a role for the admins who send jobs.
 dave@host1:~$ otpme-role add host-admins
 Adding role: host-admins
+
 # Put the token of dave into the role.
 dave@host1:~$ otpme-role add_token host-admins dave/login
 Add token 'dave/login' to role 'host-admins'?: y
 Adding token dave/login to role host-admins.
+
 # Let the role send jobs to the hosts of the unit hosts.
 dave@host1:~$ otpme-unit config hosts allow_confd_jobs 'role|otpme.org/munich/host-admins'
 ```
@@ -6453,13 +7105,16 @@ signers can then be added with a job:
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the role to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Let host1 trust the role for jobs that change signers.
 root@host1:~# otpme-tool add_signer --signer-type signer_mgmt 'role|otpme.org/munich/host-admins'
+
 # Show the signers of host1.
 root@host1:~# otpme-tool show_signer
  Uuid (*Pinned)  Status   Type          Verify Opts  Throwaway Key  User/Role                                 Signers                         Tags
@@ -6480,6 +7135,7 @@ signer first, or it refuses the job:
 ```console
 # Log in as the admin again.
 root@host1:~# login dave
+
 # Send a job: host1 should also trust the role for package jobs.
 dave@host1:~$ otpme-deploy add --on-demand --host host1 --arg type=sw_mgmt --arg 'signer=role|otpme.org/munich/host-admins' signer_mgmt add_signer
 Sign the following data?
@@ -6498,9 +7154,11 @@ Sign the following data?
 [y/n] y
 Added job <job_uuid> (signer_mgmt add_signer) for: host1
 Told all 1 host(s) to look now.
+
 # List the jobs, to get the job UUID.
 dave@host1:~$ otpme-deploy list
 <job_uuid> 2026-11-27 00:49 signer_mgmt add_signer signer=role|otpme.org/munich/host-admins type=sw_mgmt 1 host(s) dave/login (0 ok, 0 failed, 1 pending)
+
 # Watch the result come in.
 dave@host1:~$ otpme-deploy results --watch <job_uuid>
 ### host|otpme.org/host1 signer_mgmt add_signer signer=role|otpme.org/munich/host-admins type=sw_mgmt ok (exit 0) 2026-11-27 00:49 job <job_uuid>
@@ -6525,10 +7183,12 @@ Sign the following data?
 [y/n] y
 Added job <job_uuid> (sw_mgmt install) for: host1
 Told all 1 host(s) to look now.
+
 # List the jobs, to get the job UUID.
 dave@host1:~$ otpme-deploy list
 ...
 <job_uuid> 2026-11-27 00:49 sw_mgmt install packages=htop 1 host(s) dave/login (0 ok, 0 failed, 1 pending)
+
 # Watch the result come in.
 dave@host1:~$ otpme-deploy results --watch <job_uuid>
 ### host|otpme.org/host1 sw_mgmt install packages=htop ok (exit 0) 2026-11-27 00:49 job <job_uuid>
@@ -6539,6 +7199,7 @@ The following NEW packages will be installed:
 ...
 Setting up htop (3.2.2-2) ...
 1 ok, 0 failed, 0 refused, 0 pending
+
 # Show that htop is installed.
 dave@host1:~$ command -v htop
 /usr/bin/htop
@@ -6554,19 +7215,24 @@ back, cancel it. Hosts that did not run it yet will not run it:
 ```console
 # Send a job that must fail: this package does not exist.
 dave@host1:~$ otpme-deploy add --on-demand --host host1 --arg packages=no-such-package sw_mgmt install
+
 # The result says why.
 dave@host1:~$ otpme-deploy results --watch <job_uuid>
 ...
 E: Unable to locate package no-such-package
 0 ok, 1 failed, 0 refused, 0 pending
+
 # List the jobs that failed. A failed job is kept until you say you have seen it, also after conf_job_max_age.
 dave@host1:~$ otpme-deploy list --failed
 <job_uuid> 2026-11-27 00:50 sw_mgmt install packages=no-such-package 1 host(s) dave/login (0 ok, 1 failed, 0 pending)
+
 # Say that you have seen it.
 dave@host1:~$ otpme-deploy ack <job_uuid>
 Job acknowledged: <job_uuid>
+
 # Send a job to host2. It has no signer for packages, so it refuses the job.
 dave@host1:~$ otpme-deploy add --on-demand --host host2 --arg packages=htop sw_mgmt install
+
 # Show the job, once host2 has answered. The state of host2 is refused.
 dave@host1:~$ otpme-deploy show <job_uuid>
 uuid: <job_uuid>
@@ -6581,9 +7247,11 @@ ok: -
 failed: -
 refused: host|otpme.org/host2
 pending: -
+
 # Take the job back. A refused job would otherwise run as soon as the signer is there.
 dave@host1:~$ otpme-deploy cancel <job_uuid>
 Job cancelled: <job_uuid>
+
 # Show that the job is cancelled.
 dave@host1:~$ otpme-deploy list
 ...
@@ -6613,6 +7281,7 @@ For example, to restart a service:
 ```console
 # Let host1 trust the role for service jobs.
 dave@host1:~$ otpme-deploy add --on-demand --host host1 --arg type=service_mgmt --arg 'signer=role|otpme.org/munich/host-admins' signer_mgmt add_signer
+
 # Restart the cron service on host1.
 dave@host1:~$ otpme-deploy add --on-demand --host host1 --arg unit=cron.service service_mgmt restart
 Sign the following data?
@@ -6620,10 +7289,12 @@ Sign the following data?
 [y/n] y
 Added job <job_uuid> (service_mgmt restart) for: host1
 Told all 1 host(s) to look now.
+
 # List the jobs, to get the job UUID.
 dave@host1:~$ otpme-deploy list
 ...
 <job_uuid> 2026-11-27 00:51 service_mgmt restart unit=cron.service 1 host(s) dave/login (0 ok, 0 failed, 1 pending)
+
 # Watch the result come in.
 dave@host1:~$ otpme-deploy results --watch <job_uuid>
 ### host|otpme.org/host1 service_mgmt restart unit=cron.service ok (exit 0) 2026-11-27 00:51 job <job_uuid>
@@ -6667,19 +7338,24 @@ unit:
 # Add a role for the users of the passwords.
 dave@host1:~$ otpme-role add pass-users
 Adding role: pass-users
+
 # Add the token of joe to the role.
 dave@host1:~$ otpme-role add_token pass-users joe/login
 Add token 'joe/login' to role 'pass-users'?: y
 Adding token joe/login to role pass-users.
+
 # Add your own ACL group for the role.
 dave@host1:~$ otpme-aclgroup add pass-acls
 Adding aclgroup: pass-acls
+
 # Make the base group PASSUSER a member.
 dave@host1:~$ otpme-aclgroup add_aclgroup pass-acls PASSUSER
 Add ACL group 'PASSUSER' to ACL group 'pass-acls'?: y
+
 # Give the group to the role on the unit passwords and on the passwords in it.
 dave@host1:~$ otpme-unit add_acl passwords role pass-users "@pass-acls,+@pass-acls"
 Add ACL '@pass-acls, +@pass-acls' to unit 'passwords'?: y
+
 # The members of the role get the keys of the passwords in this unit.
 dave@host1:~$ otpme-unit config passwords password_store_members 'role|otpme.org/munich/pass-users'
 ```
@@ -6718,6 +7394,7 @@ of another site use `<site>/<role>`:
 # Bring the users of the role to host1, without letting them log in.
 dave@host1:~$ otpme-host add_sync_role host1 pass-users
 Add sync role 'pass-users' to host 'host1'?: y
+
 # Show the sync roles of host1.
 dave@host1:~$ otpme-host list_sync_roles host1
 pass-users
@@ -6728,11 +7405,13 @@ On each host, as root, trust the signatures of the admin:
 ```console
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the changes to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Let host1 trust the signature of dave for password members.
 root@host1:~# otpme-tool add_signer --signer-type password 'user|otpme.org/dave'
 ```
@@ -6753,13 +7432,16 @@ PIN_USER_KEYS="True"
 ```console
 # Set PIN_USER_KEYS="True" in this file.
 root@host1:~# editor /etc/otpme/otpme.conf
+
 # Read the config.
 root@host1:~# otpme-controld reload
+
 # Sync. The host now writes down the key of each user.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Show users whose key changed. Now there are none.
 root@host1:~# otpme-tool update_user_keys --list
 No user key changed.
@@ -6778,6 +7460,7 @@ A second `add` with another entry name adds to the same object:
 ```console
 # Log in as joe with the token joe/login, the one in the role.
 root@host1:~# login joe
+
 # Add the password server1 with the entry idrac.
 joe@host1:~$ otpme-pass add --username root --url https://server1-idrac.example.org server1 idrac
 You need to re-authenticate for this action.
@@ -6785,12 +7468,14 @@ Password/OTP:
 Adding pass: server1
 Password:
 Repeat password:
+
 # Add a second entry to the same password.
 joe@host1:~$ otpme-pass add --username root server1 root
 Loading encrypt private key...
 Decrypting private key...
 Password:
 Repeat password:
+
 # Show the entries, without the passwords.
 joe@host1:~$ otpme-pass list_entries server1
 server1/idrac
@@ -6801,6 +7486,7 @@ server1/root
     username: root
     url:
     notes:
+
 # Show one entry with its password.
 joe@host1:~$ otpme-pass show_password server1 idrac
 server1/idrac
@@ -6808,10 +7494,12 @@ server1/idrac
     password: <password>
     url: https://server1-idrac.example.org
     notes:
+
 # Set a new password for the entry.
 joe@host1:~$ otpme-pass change_entry --password server1 idrac
 Password:
 Repeat password:
+
 # Delete the second entry.
 joe@host1:~$ otpme-pass del_entry server1 root
 The password of the entry is gone afterwards. Delete entry 'root' of password 'server1'?: y
@@ -6834,6 +7522,7 @@ Adding pass: node1
 Adding node node1 to pass node1.
 Password:
 Repeat password:
+
 # Show the passwords of node1.
 joe@host1:~$ otpme-node show_password node1
 node1/idrac
@@ -6841,6 +7530,7 @@ node1/idrac
     password: <password>
     url:
     notes:
+
 # Leave the session of joe.
 joe@host1:~$ exit
 ```
@@ -6855,10 +7545,12 @@ What they read before, they may still know, so change those passwords.
 ```console
 # Log in as the admin.
 root@host1:~# login dave
+
 # Add dave to the role.
 dave@host1:~$ otpme-role add_token pass-users dave/login
 Add token 'dave/login' to role 'pass-users'?: y
 Adding token dave/login to role pass-users.
+
 # Sign the members again. Only dave is new.
 dave@host1:~$ otpme-unit sign_password_members passwords
 Sign password_store_members of unit passwords?
@@ -6867,15 +7559,19 @@ Sign password_store_members of unit passwords?
 Sign the following data?
 ...
 [y/n] y
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Bring the change to host1.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Log in as joe, who already has the keys.
 root@host1:~# login joe
+
 # Give the new member the keys of all passwords in the unit.
 joe@host1:~$ otpme-pass update_keys --all --unit passwords
 Updating keys: passwords/node1
@@ -6883,10 +7579,13 @@ Loading encrypt private key...
 Decrypting private key...
 Updating keys: passwords/server1
 Keys updated: 2, failed: 0
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as dave.
 root@host1:~# login dave
+
 # Read the password. dave has a key now.
 dave@host1:~$ otpme-pass show_password server1 idrac
 server1/idrac
@@ -6905,10 +7604,13 @@ without asking a node. At the end go back to the admin:
 ```console
 # Let host1 keep the passwords of this unit.
 dave@host1:~$ otpme-unit config passwords password_offline_cache 'host|otpme.org/host1'
+
 # Leave the session of dave.
 dave@host1:~$ exit
+
 # Log in as joe. The agent fetches the passwords.
 root@host1:~# login joe
+
 # Read a password without asking a node.
 joe@host1:~$ otpme-pass show_password --offline server1
 Passwords kept on this host, as of 2026-11-27 00:56:45.
@@ -6919,8 +7621,10 @@ server1/idrac
     password: <password>
     url: https://server1-idrac.example.org
     notes:
+
 # Leave the session of joe.
 joe@host1:~$ exit
+
 # Log in as the admin again.
 root@host1:~# login dave
 ```
@@ -6958,13 +7662,16 @@ opens the shell, and `host2` trusts the role `host-admins` for shells:
 dave@host1:~$ otpme-host add_token host2 dave/login
 Add token 'dave/login' to host 'host2'?: y
 Adding token dave/login to host host2.
+
 # Bring the token and the role to host2.
 root@host2:~# otpme-tool sync
 Command queued: sync_objects
 Command queued: sync_token_data
 Command queued: sync_ssh_authorized_keys
+
 # Let host2 trust the role host-admins for shells.
 root@host2:~# otpme-tool add_signer --signer-type remote_access 'role|otpme.org/munich/host-admins'
+
 # Show who may ask for a shell on host2.
 root@host2:~# otpme-tool show_signer --signer-type remote_access
  Uuid (*Pinned)  Status   Type           Verify Opts  Throwaway Key  User/Role                                 Signers                           Tags
@@ -6980,6 +7687,7 @@ and how the session ended:
 dave@host1:~$ ssh-add -l
 2048 SHA256:<fingerprint> PIV AUTH pubkey (RSA)
 2048 SHA256:<fingerprint> KEY MAN pubkey (RSA)
+
 # Get a shell on host2 as dave.
 dave@host1:~$ otpme-shell --user dave host2
 Sign the following data?
@@ -6995,13 +7703,16 @@ Sign the following data?
           'targets:1'],
  'uuid': '<uuid>'}
 [y/n] y
+
 # Show that you are on host2.
 dave@host2:~$ hostname
 host2
+
 # Leave the shell.
 dave@host2:~$ exit
 logout
 Connection to host2 closed.
+
 # Run one command instead of a shell.
 dave@host1:~$ otpme-shell --user dave --command 'uptime' host2
 Sign the following data?
@@ -7009,11 +7720,13 @@ Sign the following data?
 [y/n] y
  00:59:03 up 9 days, 12:28,  2 users,  load average: 0.19, 0.24, 0.25
 Connection to host2 closed.
+
 # List the jobs, to get the job UUID.
 dave@host1:~$ otpme-deploy list
 ...
 <job_uuid> 2026-11-27 00:58 remote_access shell user=dave 1 host(s) dave/login (1 ok, 0 failed, 0 pending)
 <job_uuid> 2026-11-27 00:59 remote_access shell command=uptime user=dave 1 host(s) dave/login (1 ok, 0 failed, 0 pending)
+
 # Show who got in and how the session ended.
 dave@host1:~$ otpme-deploy results <job_uuid>
 ### host|otpme.org/host2 remote_access shell user=dave ok (exit 0) 2026-11-27 00:58 job <job_uuid>
@@ -7043,6 +7756,7 @@ to users you would also give root.
 ```console
 # Let dave bring a new key for one session on host2.
 root@host2:~# otpme-tool add_signer --signer-type remote_access --allow-throwaway-key 'user|otpme.org/dave'
+
 # Get a root shell with a key made for this session.
 dave@host1:~$ otpme-shell --throwaway-key --expiry 30s host2
 Sign the following data?
@@ -7054,16 +7768,19 @@ Sign the following data?
           'targets:1'],
  ...}
 [y/n] y
+
 # Leave the shell.
 root@host2:~# exit
 logout
 Connection to host2 closed.
+
 # Show the signers, to get the UUID of the one you just added.
 root@host2:~# otpme-tool show_signer --signer-type remote_access
  Uuid (*Pinned)  Status   Type           Verify Opts  Throwaway Key  User/Role                                 Signers                           Tags
 ----------------------------------------------------------------------------------------------------------------------------------------------------------
  <uuid>*         Enabled  remote_access  yes          no             role|otpme.org/munich/roles/host-admins   user|otpme.org/munich/users/dave
  <signer_uuid>*  Enabled  remote_access  yes          yes            user|otpme.org/munich/users/dave          user|otpme.org/munich/users/dave
+
 # Remove this signer again, so this weaker way is closed.
 root@host2:~# otpme-tool del_signer <signer_uuid>
 ```
@@ -7112,6 +7829,7 @@ vendor: FUJITSU
 model: ESPRIMO P910
 serial: <serial>
 last_update: 2026-11-27 00:49
+
 # Show its hardware.
 dave@host1:~$ otpme-inventory hardware host1
 bios_date: 07/17/2013
@@ -7129,6 +7847,7 @@ controller: 0000:00:1f.2 Intel Corporation 7 Series/C210 Series Chipset Family 6
 nic: enp0s25 <mac> Intel Corporation 82579LM Gigabit Network Connection (Lewisville) vendor_id=8086 device_id=1502 subsystem_id=1734:11d9 driver=e1000e
 disk: sda 223.6G ATA OCZ-VERTEX3 MI serial=<serial> controller=0000:00:1f.2
 ...
+
 # List its Python packages.
 dave@host1:~$ otpme-inventory packages --filter 'python3-*' host1
 python3-alabaster 0.7.12-1
@@ -7153,6 +7872,7 @@ package, with or without a version:
 dave@host1:~$ otpme-inventory search openssl
 host1 openssl=3.0.22-1~deb12u2
 host2 openssl=3.0.22-1~deb12u2
+
 # Find the hosts with a version 3 of openssl.
 dave@host1:~$ otpme-inventory search 'openssl=3.*'
 host1 openssl=3.0.22-1~deb12u2
@@ -7167,10 +7887,12 @@ running:
 dave@host1:~$ otpme-inventory search --os-version 'debian-*'
 host1 debian-12
 host2 debian-12
+
 # Show which kernels are running.
 dave@host1:~$ otpme-inventory search --kernel '*'
 host1 6.1.0-54-amd64
 host2 6.1.0-56-amd64
+
 # Show which OTPme versions are running.
 dave@host1:~$ otpme-inventory search --otpme-version '*'
 host1 0.3.0a293
@@ -7193,9 +7915,11 @@ and `>` itself. If you give more than one, all of them must match:
 # Find the hosts with less than 7 GB of memory.
 dave@host1:~$ otpme-inventory search --hardware 'memory<7G'
 No hosts found.
+
 # Find the hosts with a disk of at least 500 GB.
 dave@host1:~$ otpme-inventory search --hardware 'disk_size>=500G'
 No hosts found.
+
 # Combine them: physical Debian hosts with openssl.
 dave@host1:~$ otpme-inventory search --os-version 'debian-*' --hardware virtual=no openssl
 host1 openssl=3.0.22-1~deb12u2
@@ -7214,9 +7938,11 @@ from chapter 33, on all hosts that have it:
 ```console
 # Put the names of the hosts that have htop into a variable.
 dave@host1:~$ hosts=$(otpme-inventory search htop | cut -d' ' -f1 | sort -u | paste -sd,)
+
 # Check the list before you send a job.
 dave@host1:~$ echo "$hosts"
 host1
+
 # Upgrade htop on these hosts.
 dave@host1:~$ otpme-deploy add --on-demand --host "$hosts" --arg packages=htop sw_mgmt upgrade
 Sign the following data?
@@ -7230,10 +7956,12 @@ Sign the following data?
 [y/n] y
 Added job <job_uuid> (sw_mgmt upgrade) for: host1
 Told all 1 host(s) to look now.
+
 # List the jobs, to get the job UUID.
 dave@host1:~$ otpme-deploy list
 ...
 <job_uuid> 2026-11-27 01:01 sw_mgmt upgrade packages=htop 1 host(s) dave/login (0 ok, 0 failed, 1 pending)
+
 # Watch the result come in.
 dave@host1:~$ otpme-deploy results --watch <job_uuid>
 ### host|otpme.org/host1 sw_mgmt upgrade packages=htop ok (exit 0) 2026-11-27 01:01 job <job_uuid>
@@ -7261,15 +7989,19 @@ The list is as new as the last apt update on that host.
 ```console
 # Let host1 report which packages its system offers.
 root@node1:~# otpme-site config munich reference_hosts host1
+
 # Show the systems and their reference hosts.
 dave@host1:~$ otpme-inventory systems
 debian-12 amd64 hosts=2 reference_host=host1 packages=64717 last_report=2026-11-27 01:02
+
 # Show which openssl host1 could install, and which it has.
 dave@host1:~$ otpme-inventory available --host host1 openssl
 openssl=3.0.22-1~deb12u2 installed=3.0.22-1~deb12u2
+
 # Find the hosts with an older openssl than their system offers.
 dave@host1:~$ otpme-inventory search --upgradable openssl
 No hosts found.
+
 # Show everything that can be updated on host1.
 dave@host1:~$ otpme-inventory search --upgradable --host host1
 No hosts found.
@@ -7289,8 +8021,10 @@ read them:
 ```console
 # Let berlin report its inventory to munich.
 root@berlin-node1:~# otpme-site config berlin inventory_site munich
+
 # Let munich keep the inventories of berlin.
 root@node1:~# otpme-site config munich inventory_trusts berlin
+
 # Set who may read them on munich.
 root@node1:~# otpme-site config munich allow_foreign_inventory 'role|otpme.org/munich/host-admins'
 ```
@@ -7321,21 +8055,26 @@ added only for its OS:
 # Add a bundle for everybody.
 dave@host1:~$ otpme-swbundle add base
 Adding swbundle: base
+
 # Add a package for every system.
 dave@host1:~$ otpme-swbundle add_package base thunderbird
 Add package 'thunderbird' to software bundle 'base'?: y
+
 # Add Firefox under the name of each OS.
 dave@host1:~$ otpme-swbundle add_package --os debian base firefox-esr
 Add package 'firefox-esr@debian' to software bundle 'base'?: y
 dave@host1:~$ otpme-swbundle add_package --os ubuntu base firefox
 Add package 'firefox@ubuntu' to software bundle 'base'?: y
 No package lists for ubuntu (see reference_hosts), cannot check package: firefox
+
 # Add a bundle for marketing.
 dave@host1:~$ otpme-swbundle add marketing
 Adding swbundle: marketing
+
 # Add a package for every system.
 dave@host1:~$ otpme-swbundle add_package marketing gimp
 Add package 'gimp' to software bundle 'marketing'?: y
+
 # Add a package only for Debian 12, in exactly this version.
 dave@host1:~$ otpme-swbundle add_package --os-version debian-12 marketing inkscape=1.2.2-2+deb12u1
 Add package 'inkscape=1.2.2-2+deb12u1@debian-12' to software bundle 'marketing'?: y
@@ -7359,6 +8098,7 @@ job gets, with the system of each package after the `@`:
 # Let marketing take in the packages of base.
 dave@host1:~$ otpme-swbundle add_bundle marketing base
 Add software bundle 'base' to software bundle 'marketing'?: y
+
 # Show the packages of marketing, with those it takes in.
 dave@host1:~$ otpme-swbundle list_packages -r marketing
 firefox-esr@debian
@@ -7374,9 +8114,11 @@ thunderbird
 # joe needs the software of marketing.
 dave@host1:~$ otpme-swbundle add_user marketing joe
 Add user 'joe' to software bundle 'marketing'?: y
+
 # host1 needs the software of base.
 dave@host1:~$ otpme-swbundle add_host base host1
 Add host 'host1' to software bundle 'base'?: y
+
 # Show the bundles.
 dave@host1:~$ otpme-swbundle show
  Swbundlename  Unit       Status   Packages                            Bundles  Users  Hosts  Policies        Inherit   Description
@@ -7387,11 +8129,13 @@ dave@host1:~$ otpme-swbundle show
  marketing     swbundles  Enabled  gimp                                base     joe           auth_on_action  Disabled
                                    inkscape=1.2.2-2+deb12u1@debian-12
 Total 2 swbundle(s).
+
 # The bundles of joe are in the line sw-bundles.
 dave@host1:~$ otpme-user show joe
 ...
 	sw-bundles:		marketing
 ...
+
 # The bundles of host1 are in the line SW_BUNDLES.
 dave@host1:~$ otpme-host show host1
 ...
@@ -7429,10 +8173,12 @@ Sign the following data?
 [y/n] y
 Added job <job_uuid> (sw_mgmt install) for: host1
 Told all 1 host(s) to look now.
+
 # List the jobs, to get the job UUID.
 dave@host1:~$ otpme-deploy list
 ...
 <job_uuid> 2026-11-27 01:02 sw_mgmt install packages=<85B> 1 host(s) dave/login (0 ok, 0 failed, 1 pending)
+
 # Watch the result come in.
 dave@host1:~$ otpme-deploy results --watch <job_uuid>
 ### host|otpme.org/host1 sw_mgmt install packages=<85B> ok (exit 0) 2026-11-27 01:03 job <job_uuid>
@@ -7447,6 +8193,7 @@ The following NEW packages will be installed:
 ...
 Setting up inkscape (1.2.2-2+deb12u1) ...
 1 ok, 0 failed, 0 refused, 0 pending
+
 # Install the software of host1 itself.
 dave@host1:~$ otpme-deploy add --on-demand --host host1 --arg host_bundles=yes sw_mgmt install
 Packages to install: thunderbird, firefox-esr@debian, firefox@ubuntu
@@ -7476,6 +8223,7 @@ bundle named. A user or host that is deleted is taken out of its bundles:
 dave@host1:~$ otpme-unit config users user_sw_bundles base
 You need to re-authenticate for this action.
 Smartcard password: <pin>
+
 # Put every new host of the unit hosts into base.
 dave@host1:~$ otpme-unit config hosts host_sw_bundles base
 ```
@@ -7531,10 +8279,13 @@ of node1 restart. Install the same variant as before, see README:
 root@node2:~# otpme-cluster master_failover --wait
 ...
 Master failover request successful.
+
 # Update OTPme on node1 in its venv.
 root@node1:~# /opt/otpme/bin/pip3 install --upgrade 'otpme[node]'
+
 # Restart the daemons of node1, so they run the new code.
 root@node1:~# otpme-controld restart
+
 # Wait until node1 is online again.
 root@node1:~# otpme-cluster status
 ...
@@ -7555,10 +8306,13 @@ the other, and only when the one before is online again:
 root@node1:~# otpme-cluster master_failover --wait
 ...
 Master failover request successful.
+
 # Update OTPme on node2.
 root@node2:~# /opt/otpme/bin/pip3 install --upgrade 'otpme[node]'
+
 # Restart the daemons of node2.
 root@node2:~# otpme-controld restart
+
 # Wait until node2 is online again.
 root@node1:~# otpme-cluster status
 ...
@@ -7579,11 +8333,13 @@ Site 'munich' is in maintenance:
 Switched on by hand.
 Site is at OTPme <old_version>, this node runs <new_version>.
 ...
+
 # Bring the site up to the new version.
 root@node1:~# otpme-site upgrade munich
 ...
 Site 'munich' stays in maintenance:
 Switched on by hand.
+
 # Switch maintenance off again.
 root@node1:~# otpme-site maintenance munich off
 Switch maintenance of site 'munich' off?: y
