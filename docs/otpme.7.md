@@ -912,6 +912,54 @@ confd also reports which system and which kernel the host runs, whether
 it has to be rebooted, and which packages are installed. You can see and
 search this with **otpme-inventory**(1).
 
+# INFO TEXTS
+
+Every object has info texts, set with **info**, read with **dump_info**
+and listed with **show_info**, e.g. **otpme-role info**. A text is for a
+purpose and a language: **--purpose** and **--language**.
+
+The purpose **default** is the text about the object itself. It is the
+one without **--purpose**. In it, the text without **--language** is the
+note of the administrator. The SSO portal never shows it and no mail
+sends it; it is read with **dump_info**, which needs the ACL
+**view:info**. Every other purpose needs **--language**.
+
+These are the purposes:
+
+**default**  
+Every object. The text of a role in **device_token_roles** is shown in
+the Settings page of the SSO portal, so that the user reads what the
+role is for. Nothing else shows this text to a user today.
+
+**sso_terms**  
+The site: the terms of use of its SSO portal, see **sso_confirm_terms**.
+The first line is **Version:** *version*.
+
+**recovery_mail**  
+The **SSO** access group of a site: the recovery mail, see
+**sso_recovery_mail_from**. The placeholders are **{user_name}**,
+**{minutes}** and **{reset_url}**.
+
+**push_token_change**  
+The **SSO** access group of a site: the notice to the old address of a
+push token, see **sso_allow_otp_push_mgmt**. The placeholders are
+**{user_name}**, **{token}** and **{address}**. **{address}** is the old
+address, a phone number masked.
+
+A mail text has the subject in the first line, then an empty line, then
+the body. A text that is sent by SMS is the body alone. A placeholder
+OTPme does not know is refused when the text is set.
+
+A text in the language of the user is taken first, then the English one,
+then one in any other language. Without a text OTPme sends the one it
+ships with, in the language of the user. For the terms of use only
+English is a fallback, see **sso_confirm_terms**.
+
+The purposes an object has a text for are in the index, as **info**. So
+you can find the objects with a text:
+
+> **otpme-tool search attribute=info value=push_token_change**
+
 # CONFIG PARAMETERS
 
 Config parameters are set on an object with the **config** command.
@@ -954,9 +1002,10 @@ be set empty: **admin_access_role**, **allow_confd_jobs**,
 **device_token_roles**, **devices_accessgroup**, **devices_role**,
 **host_sw_bundles**, **hosts_accessgroup**, **hosts_role**,
 **ldap_on_request_attributes**, **oidc_default_scopes**,
-**push_token_phone_prefixes**, **sso_allow_profile_edit**,
-**sso_profile_attributes**, **sso_token_deploy_accessgroups**,
-**sso_token_deploy_roles**, **user_sw_bundles** and **vlans**.
+**push_token_phone_blocked_prefixes**, **push_token_phone_prefixes**,
+**sso_allow_profile_edit**, **sso_profile_attributes**,
+**sso_token_deploy_accessgroups**, **sso_token_deploy_roles**,
+**user_sw_bundles** and **vlans**.
 
 When a site is created, OTPme writes the default of every parameter into
 that site. The site keeps these values. Two things follow from that.
@@ -1312,6 +1361,13 @@ already contains realm and site, so two sites never get the same name by
 accident.  
 This parameter does not create the token. An admin adds it and puts it
 into the roles of that site.  
+Until the last step of a deploy or a token recovery, the new token waits
+under its own name, **sso-deploy-***realm***-***site*. A password and a
+passkey do not wait, they are made in the last step. The waiting token
+deletes itself after 30 minutes, see **auto_delete** in
+**otpme-token**(1), so a deploy the user gave up on does not leave it
+behind. It goes to the trash, see **auto_delete_objects_to_trash**. The
+last step removes the time, before the token takes the name above.  
 Object types: site
 
 **user_key_len (int, default: 3072)**  
@@ -1373,6 +1429,9 @@ How long a recovery link from the mail works, in seconds. Time units are
 allowed, for example **15m** or **2h**. It must be between one minute
 and 24 hours: a typo like **1** (one second) fails at once, and nobody
 opens a recovery window of days by accident.  
+While a link works, a new request sends no mail. So nobody who knows the
+user name can fill the mailbox, or make the link of the mail invalid. If
+a mail got lost, the user asks again after this time.  
 The value is looked up at the user, then at the unit, then at the site,
 on the home site of the user.  
 Object types: site, unit, user
@@ -1383,9 +1442,9 @@ The sender of the recovery mail, used as envelope sender and as
 **smtp_relay\_\*** parameters. There is no default: without a sender no
 mail is sent, and recovery does not work.  
 The text of the mail is the info text of the **SSO** access group of
-that site, one text per language (**otpme-accessgroup info --language**,
-see **otpme-accessgroup**(1)). A text written without a language is the
-note of the admin and is never sent.  
+that site of purpose **recovery_mail**, one text per language
+(**otpme-accessgroup info --purpose recovery_mail --language**, see
+**INFO TEXTS**).  
 The first line of the text is the subject, then comes an empty line,
 then the body. **{user_name}**, **{minutes}** and **{reset_url}** are
 filled in.  
@@ -1769,8 +1828,9 @@ another site. The value is looked up on the user, then on the user's
 unit and the units above it, then on the site. The first one found
 wins.  
 The role's info text is shown in the portal settings, in the language of
-whoever is looking (**otpme-role info --language**). The text written
-without a language is the administrator's own note and is never shown.  
+whoever is looking (**otpme-role info --language**, see **INFO TEXTS**).
+The text written without a language is the administrator's own note and
+is never shown.  
 One list serves every portal the user signs in at. A portal only offers
 roles of its own site, so each one shows its own part of the list. A
 role of another site is therefore not a mistake. It is what the user
@@ -1863,13 +1923,14 @@ Settings page, and at an account recovery that creates the SSO token of
 a user who has none. A recovery that only replaces the SSO token of a
 user who has one does not show the terms: that user accepted them when
 the token was first set up.  
-The terms are the info text of the site of the portal, one per language,
-see **info** in **otpme-site**(1). The first line of a text has to be
-**Version:** *version*. A text without that line, and an empty one, is
-ignored as if there was none. The user gets the text in their language,
-else the English one, else the one OTPme brings, in their language. A
-new site gets the one OTPme brings in English, with **Version: 1**; the
-other languages fall back to it.  
+The terms are the info text of the site of the portal of purpose
+**sso_terms**, one per language, see **info** in **otpme-site**(1) and
+**INFO TEXTS**. The first line of a text has to be **Version:**
+*version*. A text without that line, and an empty one, is ignored as if
+there was none. The user gets the text in their language, else the
+English one, else the one OTPme brings, in their language. A new site
+gets the one OTPme brings in English, with **Version: 1**; the other
+languages fall back to it.  
 The portal keeps the version the user accepted on the user, with the
 time and the language, see **show_sso_terms** in **otpme-user**(1). It
 asks again when the text has another version. So a typo can be fixed
@@ -1908,6 +1969,16 @@ The change is made on the user's home site, so the value is looked up
 there: first on the user, then on the user's unit and the units above
 it, then on the site. The first one found wins. Whether a change needs a
 fresh authentication is **sso_profile_edit_reauth**.  
+When the OTPs of a push token go to the attribute, the old address gets
+a notice, as on the Settings page (see **sso_allow_otp_push_mgmt**). A
+new phone number there has to be one number, and start with one of
+**push_token_phone_prefixes**. Without prefixes every number is allowed:
+here you chose to let the user change it. It must not start with one of
+**push_token_phone_blocked_prefixes**, also without prefixes. A number
+without a country code needs **push_token_phone_country_code**.  
+When **otpmeRecoveryMail** changes, the old address gets a notice that
+it is no longer the recovery address. The sender is
+**sso_recovery_mail_from**, or else **push_token_mail_from**.  
 One change may carry up to 16 values of 1024 characters each. A photo
 must be a JPEG of at most 8 MiB, and of at most 512 KiB once it has been
 resized to **user_photo_dimensions**. A photo of another size is only
@@ -2059,12 +2130,23 @@ of the SSO portal: adding, enabling and disabling, deleting, making one
 the default token, and setting a new push password or a new address on
 one. **sso_allow_otp_push** has to allow such tokens, too.  
 A new token and a new address only count when the user types in the OTP
-that was sent there. Until then a token keeps its old address. These
-OTPs are counted per user, see **otp_push_max_per_hour**.  
-When the address changes, OTPme sends a notice to the old one. That
-needs **push_token_mail_from** and the **smtp_relay\_\*** parameters. An
-old phone number gets no notice, and neither does a change of the
-attribute in the profile.  
+that was sent there. Until then a token keeps its old address. A new
+token waits as **sso-push-***realm***-***site* and deletes itself after
+30 minutes, see **auto_delete** in **otpme-token**(1). The OTP removes
+the time, before the token gets its name. These OTPs are counted per
+user, see **otp_push_max_per_hour**.  
+When the address changes, OTPme sends a notice to the old one. An old
+mail address gets a mail. That needs **push_token_mail_from** and the
+**smtp_relay\_\*** parameters. An old phone number gets the notice from
+the push script of the token, in **NOTICE** (see **OTP Push Token** in
+**otpme-token**(1)). A script that only knows OTPs fails there, so the
+mail address and the recovery mail address of the user get the notice as
+well.  
+The text of the notice is the info text of the **SSO** access group of
+purpose **push_token_change**, in the language of the user, see **INFO
+TEXTS**. Without one OTPme sends the text it ships with.  
+The same happens when the user changes the attribute the OTPs go to on
+the Profile page, or the recovery mail address.  
 A new push password needs no current one. The proof is the fresh
 authentication of **deploy_otp_push_token_reauth**.  
 Making one the default token also needs the current default token to be
@@ -2584,7 +2666,7 @@ a password reset or a second factor is sent to.
 An attribute the OTP of an OTP push token of the user goes to always
 needs it, whatever the parameter says. For a user of another site with
 such a token that is every attribute, as the site of the portal does not
-know where the OTP goes.  
+know where the OTP goes. **otpmeRecoveryMail** always needs it, too.  
 Object types: site, unit, user
 
 **sso_reauth_timeout (int, default: 120)**  
@@ -2693,6 +2775,12 @@ and the other clients stay signed in.
 
 **rp** is for a client that wants its own, shorter session, independent
 of the SSO session.  
+A call without **id_token_hint** is always **sso**: **rp** needs the
+hint to find the session of the client. Any site can send a browser to
+*/end_session*, so without the hint the portal asks the user first and
+only then signs them out (OIDC RP-Initiated Logout 1.0 §2). The clients
+then get no backchannel logout, as nobody can tell which client called;
+they notice it when their tokens stop working.  
 Valid values: **sso**, **rp**.  
 Object types: site, unit, client
 
@@ -3202,6 +3290,18 @@ a value anywhere the built-in 256M is used.
 It takes human sizes, e.g. **256M** or **1G**.  
 Object types: site, unit, node, host
 
+## Auto Delete
+
+**auto_delete_objects_to_trash (bool, default: true)**  
+Whether an object goes to the trash when it is deleted because its
+**auto_delete** time is over, see e.g. **otpme-user**(1). It can be
+restored from there with **otpme-trash**(1). Set it to false to delete
+such objects right away. A restored object comes back without its
+**auto_delete** time, as that time is over.  
+The value is looked up on the unit of the object and the units above it,
+then on the site. Without a value anywhere it is true.  
+Object types: site, unit
+
 ## Description and Info Length Limits
 
 **max_description_len (int, default: 1024)**  
@@ -3214,20 +3314,10 @@ value anywhere the built-in default is used.
 Object types: site, unit
 
 **max_info_len (int, default: 16384)**  
-How long the info text of an object may be, in characters, per language.
-It is checked when the text is changed, never when an object is
-loaded.  
-An info text is written per language (**otpme-role info --language**),
-and a few paragraphs fit in one. Two things read it today:
-
--   The info of a role named by **device_token_roles** is shown in the
-    Settings page of the SSO portal, so that the user reads what the
-    role is for.
-
--   The info of the SSO access group of the site is the text of the
-    recovery mail, one per language. Without one OTPme sends the text it
-    ships with, in the language of the user.
-
+How long an info text of an object may be, in characters. It counts for
+each purpose and language, see **INFO TEXTS**. It is checked when the
+text is changed, never when an object is loaded.  
+A few paragraphs fit in one.  
 The value is looked up on the object, then on its unit and the units
 above it, then on the site. The first one found wins, and without a
 value anywhere the built-in default is used.  
@@ -3658,8 +3748,36 @@ token, see **push_target** in **otpme-token**(1).
 Object types: site, unit, user
 
 **push_token_phone_prefixes (list)**  
-What such a phone number has to start with, e.g. **+49**. Without a
-prefix no number is allowed: somebody could set one that costs a lot.  
+What such a phone number has to start with, e.g. **+4915,+4916,+4917**
+for German mobile numbers. Without a prefix no number is allowed:
+somebody could set one that costs a lot.  
+The number is compared as **+**, country code and number, e.g.
+**+491701234567**, see **push_token_phone_country_code**. It only has to
+start with the prefix. So **+49** also allows the numbers that cost a
+lot in Germany, e.g. **+49900**. Block those with
+**push_token_phone_blocked_prefixes**.  
+Both also count for the number in the attribute of the user, e.g.
+**mobile**, whoever set it. There no prefix means every number, as the
+admin set it or let the user change it. An SMS to a number they do not
+allow is not sent.  
+Object types: site, unit, user
+
+**push_token_phone_blocked_prefixes (list)**  
+What such a phone number must not start with, e.g.
+**+49900,+49137,+49138**. For the numbers that cost a lot in a country
+that **push_token_phone_prefixes** allows. It is no list of all costly
+numbers: a number also has to start with one of
+**push_token_phone_prefixes**.  
+Object types: site, unit, user
+
+**push_token_phone_country_code (str)**  
+The country code of a phone number given without one, e.g. **+49**. With
+it a user may give **0170 1234567**, and OTPme makes it
+**+491701234567**. **0049** is always **+49**.  
+There is no default: OTPme does not know which country you are in.
+Without it a number like **0170 1234567** is refused.  
+OTPme changes the number only to check it and to give it to the push
+script. In the profile the user's attribute keeps what the user typed.  
 Object types: site, unit, user
 
 **push_token_mail_from (str)**  
@@ -3686,7 +3804,9 @@ new tokens only. **otpme-token push_script** changes it for one token.
 What the script gets is in **otpme-token**(1).  
 Only an admin can change it: this script gets the access data below. Who
 may edit the script can read them.  
-Object types: site, unit
+Set on a user, it is for the tokens of this user only. This is how a
+test user gets a script of its own, with the access data.  
+Object types: site, unit, user
 
 **push_token_api_url**, **push_token_api_username**, **push_token_api_key**, **push_token_api_password** (str)  
 The access data of the SMS or mail gateway, for the script of
@@ -3696,7 +3816,9 @@ encrypted with the key of the site, and **show_config** does not show
 them.  
 Make a system user for the script, see **PUSH_SCRIPT_USER** in
 **otpme.conf**(5).  
-Object types: site, unit
+Set on a user, they are for the tokens of this user only, e.g. a test
+gateway.  
+Object types: site, unit, user
 
 ## YubiKey HMAC Tokens
 

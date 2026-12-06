@@ -219,6 +219,25 @@ class OTPmeServer1(object):
         self.client_user = None
         self.client_cn = None
 
+        # Per connection. A worker serves one after the other, and what a
+        # login over our socket set (handle_socket_auth()) or a JWT
+        # brought (AuthHandler) went into every JWT the worker signed
+        # later, and switched off the auth on action policy for them.
+        config.socket_auth = False
+        # The same for who logged in: an ACL check of a connection that
+        # did not log in would pass as the last user who did (see
+        # otpme_acl.check_access()).
+        #
+        # Not in API mode: there is no connection, the client builds us
+        # in its own process (OTPmeClient), and who it is came from
+        # --auth-token before (init_otpme()). It went with it, and
+        # "otpme-script --api --auth-token root/login sign" was "Not
+        # logged in.".
+        if not config.use_api:
+            config.auth_token = None
+            config.auth_user = None
+            config.auth_session = None
+
         # Client infos.
         self._peer = None
         self.client = client
@@ -365,6 +384,26 @@ class OTPmeServer1(object):
         if peer is None:
             return False
         return peer.type == "node"
+
+    @property
+    def from_sso_frontend(self):
+        """ Did the SSO web layer send this request?
+
+        It runs on an SSO host of our site (otpme-site add_sso_host) and
+        comes with its host certificate, or on a node and comes over our
+        local socket as root or the OTPme user. Who uses the socket is
+        the kernel's word (SO_PEERCRED), the socket being
+        world-writable. Nobody else: the limits of the web layer (e.g.
+        the rate limit of /tiqr/auth) hold only for what passes it. """
+        if self.client.startswith("socket://"):
+            return self.client_user in ("root", config.user)
+        peer = self.peer
+        if peer is None:
+            return False
+        if peer.type != "host":
+            return False
+        from otpme.lib.classes.otpme_object import peer_is_sso_host
+        return peer_is_sso_host(peer)
 
     @property
     def site_key(self):
@@ -1453,28 +1492,36 @@ class OTPmeServer1(object):
         if jwt_auth:
             check_redirect = False
 
-        if check_redirect:
-            preauth_done = False
-            # For host/node preauth we are done here.
-            if self.require_auth == "host":
-                preauth_done = True
-            # If we do not require any authentication we are also done.
-            if not self.require_auth:
-                preauth_done = True
+        preauth_done = False
+        # For host/node preauth we are done here.
+        if self.require_auth == "host":
+            preauth_done = True
+        # If we do not require any authentication we are also done.
+        if not self.require_auth:
+            preauth_done = True
 
+        # Without a user there is nobody to redirect, so this does not
+        # depend on whether the peer follows redirects. The SSO portal on
+        # a host connects to authd without a user and with
+        # follow_redirect=False (fido2_auth_*, tiqr_auth_*): asked only
+        # under check_redirect, that went on to the user checks below
+        # with self.user None.
+        if preauth_done and not username and not jwt_auth:
+            self.preauth_status = True
+            preauth_response = {
+                    'realm'                 : config.realm,
+                    'site'                  : config.site,
+                    'time'                  : time.time(),
+                    'status'                : self.preauth_status,
+                    'status_message'        : "Host preauth",
+                    'preauth_response'      : preauth_response,
+                    'ecdh_server_pub'       : ecdh_server_pub_pem,
+                    }
+            return preauth_response
+
+        if check_redirect:
             if preauth_done:
                 self.preauth_status = True
-                if not username:
-                    preauth_response = {
-                            'realm'                 : config.realm,
-                            'site'                  : config.site,
-                            'time'                  : time.time(),
-                            'status'                : self.preauth_status,
-                            'status_message'        : "Host preauth",
-                            'preauth_response'      : preauth_response,
-                            'ecdh_server_pub'       : ecdh_server_pub_pem,
-                            }
-                    return preauth_response
 
             if self.user and self.redirect_user:
                 # If user is from an other site we have to do redirected authentication.
@@ -2065,6 +2112,39 @@ class OTPmeServer1(object):
 
         return response
 
+    def get_offline_tokens_config(self, tokens, peer_config_versions,
+        login_host):
+        """ The offline configs of <tokens>, (token, second factor usage)
+        each, in the versions the code of the login host reads.
+
+        get_offline_config() gives the config as this node has it in
+        memory, in the versions of its code. A host with older code
+        stored it and could not load it again: its hostd failed with
+        "Object config is newer than this code". So it is taken down as
+        the sync does (see OTPmeObject.downgrade_sync_config()). An
+        empty list when one of them cannot be: the login goes on
+        without offline tokens, rather than with one the host cannot
+        load.
+        """
+        offline_tokens = []
+        for token, second_factor_usage in tokens:
+            if second_factor_usage:
+                object_config = token.get_offline_config(second_factor_usage=True)
+            else:
+                object_config = token.get_offline_config()
+            try:
+                token.downgrade_sync_config(object_config,
+                                            peer_config_versions)
+            except ConfigDowngradeFailed as e:
+                log_msg = _("Not sending offline tokens, the code of the login host is too old for them: {host}: {oid}: {error}", log=True)[1]
+                log_msg = log_msg.format(host=login_host, oid=token.oid,
+                                        error=e)
+                self.logger.warning(log_msg)
+                return []
+            object_config['OID'] = token.oid.full_oid
+            offline_tokens.append(object_config)
+        return offline_tokens
+
     def authenticate_user(self, command, command_args):
         """ Authenticate user. """
         # Indicates if authentication was successful.
@@ -2212,6 +2292,14 @@ class OTPmeServer1(object):
             rsp_ecdh_client_pub = command_args.pop('rsp_ecdh_client_pub')
         except KeyError:
             rsp_ecdh_client_pub = None
+
+        # The config versions the code of the login host reads, for the
+        # offline tokens (see get_offline_tokens_config()). A host from
+        # before it sent them gets version 1 of everything.
+        try:
+            peer_config_versions = command_args.pop('config_versions') or {}
+        except KeyError:
+            peer_config_versions = {}
 
         try:
             redirect_response = command_args.pop('redirect_response')
@@ -2587,10 +2675,7 @@ class OTPmeServer1(object):
             if auth_token.allow_offline \
             and verify_token.allow_offline \
             and not temp_pass_auth:
-                # Add auth token to offline_tokens.
-                object_config = auth_token.get_offline_config()
-                object_config['OID'] = auth_token.oid.full_oid
-                offline_tokens.append(object_config)
+                tokens = [(auth_token, False)]
                 # Check if a second factor token is enabled.
                 second_factor_token = None
                 if verify_token.second_factor_token_enabled:
@@ -2601,10 +2686,10 @@ class OTPmeServer1(object):
                         log_msg = log_msg.format(token_path=verify_token.rel_path, error=e)
                         self.logger.critical(log_msg)
                 if second_factor_token:
-                    # Add second factor token to response.
-                    object_config = second_factor_token.get_offline_config(second_factor_usage=True)
-                    object_config['OID'] = second_factor_token.oid.full_oid
-                    offline_tokens.append(object_config)
+                    tokens.append((second_factor_token, True))
+                offline_tokens = self.get_offline_tokens_config(tokens,
+                                                    peer_config_versions,
+                                                    login_host)
 
             # Sealed for the host the login comes from, see offline_seal.
             # The process that logged in may be the user's (a screen

@@ -588,6 +588,7 @@ class PasswordToken(Token):
             return callback.error(msg)
         return sftoken.resync(callback=callback, **kwargs)
 
+    @check_acls(['test'])
     def test(
         self,
         password: Union[str,None]=None,
@@ -626,7 +627,8 @@ class PasswordToken(Token):
         verify_status = False
         verify_password = True
         if self.second_factor_token_enabled and sftoken.pass_type == "smartcard":
-            if not sftoken.test(callback=callback):
+            # Part of testing this token, whose ACL was asked above.
+            if not sftoken.test(verify_acls=False, callback=callback):
                 verify_password = False
 
         # Verify password only if U2F token was verified successful.

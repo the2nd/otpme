@@ -138,6 +138,16 @@ before does nothing. Use **-u** to disable the host once it was unused
 for the given time. That takes a relative time; a host that was never
 used counts from when this was set.
 
+**auto_delete** \[**-u**\] *host* *time*  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the host, as **del**
+does. It looks every 5 minutes. The host goes to the trash, see
+**auto_delete_objects_to_trash** in **otpme**(7). It is refused for an
+object the realm or a site comes with, e.g. the admin user. Use **-u**
+to delete the host once it was unused for the given time. That takes a
+relative time; a host that was never used counts from when this was set.
+
 **mac *host* *mac_address***  
 Set the host's MAC address. It is what the realm recognises the machine
 by when a switch port is opened without anybody logging in, see **Port
@@ -818,15 +828,15 @@ its site have been looked at. So this answers what applies, where
 Set the description. Without one OTPme asks and offers the current text
 for editing.
 
-**info** \[**--language** *LANG*\] *host* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *host* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current info text is
 opened in the editor named by the **EDITOR** environment variable.  
 Without **--language** the text is the administrator's own note, which
-no user is ever shown. A text can be written for a language as well, for
-the places that show such a text to a user; nothing shows the info of a
-host, so for a host it stays a note either way.
+the SSO portal never shows. A text can be written for a language as
+well, for the places that show such a text to a user; nothing shows the
+info of a host, so for a host it stays a note either way.
 
-**dump_info** \[**--language** *LANG*\] *host*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *host*  
 Write one of those texts to stdout, for reading it with something other
 than the editor.  
 **--language** picks which one; without it you get the note of the
@@ -834,9 +844,10 @@ administrator. A language the host has no text for gives nothing and is
 not an error.
 
 **show_info** *host*  
-List the languages the host has a text for, one per line, with the first
-line of the text. The note of the administrator comes first, as **-**.
-An empty text is not listed.  
+List the texts of the host, one per line: the purpose, the language and
+the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Export and Cleanup

@@ -397,6 +397,9 @@ msgstr ""
 msgid "Too many values."
 msgstr ""
 
+msgid "This phone number is not allowed."
+msgstr ""
+
 #: templates/profile.html:29 views.py:1520 views.py:1610
 msgid "The photo must be a JPEG image."
 msgstr ""
@@ -508,6 +511,10 @@ msgstr ""
 
 #: views.py:1876
 msgid "Re-deploying your login token is not allowed."
+msgstr ""
+
+#, python-format
+msgid "Please sign in with your '%(name)s' token to deploy."
 msgstr ""
 
 #: templates/deploy.html:40 views.py:1882 views.py:1912
@@ -755,6 +762,40 @@ msgstr ""
 
 #: templates/base.html:39
 msgid "Logout"
+msgstr ""
+
+msgid "Do you want to log out of the portal?"
+msgstr ""
+
+#, python-format
+msgid "Security keys only work on the portal address %(fqdn)s."
+msgstr ""
+
+msgid "Your account is blocked after too many failed attempts. Please try again later or ask your administrator."
+msgstr ""
+
+msgid "Your administrator manages this token. You can only delete it here."
+msgstr ""
+
+msgid "Please give one valid phone number, e.g. +491701234567."
+msgstr ""
+
+msgid "Please set up your token first."
+msgstr ""
+
+msgid "Stay Signed In"
+msgstr ""
+
+msgid "Logged Out"
+msgstr ""
+
+msgid "You have been logged out."
+msgstr ""
+
+msgid "Sign In Again"
+msgstr ""
+
+msgid "The requested post_logout_redirect_uri is not registered for this client and was ignored."
 msgstr ""
 
 #: templates/deploy.html:12 templates/recover_complete.html:15

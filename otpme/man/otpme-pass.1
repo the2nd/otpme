@@ -607,7 +607,7 @@ It is not encrypted: \fBshow\fR lists it, and a host keeps it for \fB\-\-offline
 .br
 Needs the ACL \fBedit:description\fR.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIpassword\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIpassword\fR \fR[\fIinfo\fR]
 Set free-form info text.
 It is not encrypted.
 If \fIinfo\fR is omitted, the current info text is opened in the editor named by the \fBEDITOR\fR environment variable (default: vim).
@@ -619,15 +619,15 @@ Without
 the text is the administrator's own note.
 Nothing shows the info of a password to a user, so a text for a language stays a note as well.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIpassword\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIpassword\fR
 Write one of those texts to stdout.
 \fB\-\-language\fR picks which one; without it you get the note of the administrator.
 .br
 Needs the ACL \fBview:info\fR.
 .TP
 \fBshow_info\fR \fIpassword\fR
-List the languages the password has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the password, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

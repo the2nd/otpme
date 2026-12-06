@@ -482,7 +482,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_info',
-                    'oargs'             : ['info', 'language'],
+                    'oargs'             : ['info', 'purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -491,7 +491,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'dump_info',
-                    'oargs'             : ['language'],
+                    'oargs'             : ['purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -639,6 +639,10 @@ def get_value_acls(split=False, **kwargs):
         edit_acls = result['edit']
         set_acls = result['set']
         del_acls = result['delete']
+    # A unit holds other objects and never deletes itself, see
+    # Unit.auto_delete_supported.
+    read_acls.remove("auto_delete")
+    edit_acls.remove("auto_delete")
     for x in config_params:
         acl = f"config:{x}"
         read_acls.append(acl)
@@ -767,7 +771,7 @@ def register_backend():
         return backend.rebuild_object_index("unit", objects, after)
     # Register object to config.
     config.register_object_type(object_type="unit",
-                            version=2,
+                            version=3,
                             tree_object=True,
                             uniq_name=False,
                             add_after=["site"],
@@ -796,6 +800,9 @@ def register_ldap_object():
 class Unit(OTPmeObject):
     """ Creates unit object. """
     commands = commands
+    # It holds other objects.
+    auto_delete_supported = False
+
     def __init__(
         self,
         object_id: Union[oid.OTPmeOid,None]=None,
@@ -912,6 +919,14 @@ class Unit(OTPmeObject):
     def downgrade_to_1(self, object_config):
         """ Off is a value version 1 knows, and there it does nothing. """
         pass
+
+    def upgrade_to_3(self, object_config):
+        """ Version 3: the info has purposes, see upgrade_info_config(). """
+        self.upgrade_info_config(object_config)
+
+    def downgrade_to_2(self, object_config):
+        """ A peer of version 2 knows no purposes of the info. """
+        self.downgrade_info_config(object_config)
 
     def set_variables(self):
         """ Set instance variables. """
@@ -1476,10 +1491,12 @@ class Unit(OTPmeObject):
             _new_unit.policies = self.policies
             _new_unit.policy_options = self.policy_options
             _new_unit.description = self.description
-            # One text per language, put in one by one the way
-            # change_info() does: the field may be an incremental dict.
-            for language, text in self.info.items():
-                _new_unit.info[language] = text
+            # One text per purpose and language, put in one by one the
+            # way change_info() does: the field may be an incremental
+            # dict.
+            for info_key, text in self.info.items():
+                _new_unit.info[info_key] = text
+            _new_unit.update_info_index()
             self.take_over_to(_new_unit, callback=callback)
             _new_unit._write(callback=callback)
 

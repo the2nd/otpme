@@ -70,6 +70,10 @@ write_acls =  [
             # upgrade_pass_hash() asks for it and it was in no list, so
             # only an admin could upgrade the hash of a token.
             "upgrade_pass_hash",
+            # test() verifies a password or OTP without counting a
+            # failure. The token itself and the default token of its user
+            # get it from the token_acls policy, others only when given.
+            "test",
         ]
 
 read_acls = []
@@ -95,6 +99,7 @@ read_value_acls = {
                         "auth_script",
                         "dynamic_groups",
                         "token_data",
+                        "portal_mgmt",
                         ],
                 # The other direction: not what this token holds, but
                 # who holds this token.
@@ -124,6 +129,12 @@ write_value_acls = {
                                 "password",
                                 "device_name",
                                 "token_data",
+                            ],
+                    "enable"  : [
+                                "portal_mgmt",
+                            ],
+                    "disable"  : [
+                                "portal_mgmt",
                             ],
                 }
 
@@ -335,6 +346,16 @@ commands = {
                     },
                 },
             },
+    'auto_delete'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_auto_delete',
+                    'args'              : ['auto_delete'],
+                    'oargs'             : ['unused'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
     'rename'   : {
             'default'    : {
                 'exists'    : {
@@ -441,6 +462,22 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'disable_offline',
+                    'job_type'          : 'process',
+                    },
+                },
+            },
+    'enable_portal_mgmt'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'enable_portal_mgmt',
+                    'job_type'          : 'process',
+                    },
+                },
+            },
+    'disable_portal_mgmt'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'disable_portal_mgmt',
                     'job_type'          : 'process',
                     },
                 },
@@ -625,7 +662,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_info',
-                    'oargs'             : ['info', 'language'],
+                    'oargs'             : ['info', 'purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -634,7 +671,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'dump_info',
-                    'oargs'             : ['language'],
+                    'oargs'             : ['purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -844,6 +881,8 @@ def register_hooks():
     config.register_auth_on_action_hook("token", "set_temp_password")
     config.register_auth_on_action_hook("token", "enable_sso_deploy")
     config.register_auth_on_action_hook("token", "disable_sso_deploy")
+    config.register_auth_on_action_hook("token", "enable_portal_mgmt")
+    config.register_auth_on_action_hook("token", "disable_portal_mgmt")
     config.register_auth_on_action_hook("token", "change_validity_time")
     config.register_auth_on_action_hook("token", "change_timedrift_tolerance")
     config.register_auth_on_action_hook("token", "change_key_type")
@@ -1084,7 +1123,7 @@ def register_backend():
         return backend.rebuild_object_index("token", objects, after)
     # Register object to config.
     config.register_object_type(object_type="token",
-                            version=1,
+                            version=2,
                             tree_object=True,
                             uniq_name=False,
                             add_after=["user"],
@@ -1272,6 +1311,9 @@ class Token(OTPmeObject):
 
         self.mode = None
         self.sso_deploy = None
+        # Whether the user may manage the token in the SSO portal. Off,
+        # the portal may only delete it. See enable_portal_mgmt().
+        self.portal_mgmt = True
 
         # Needed for set_path in parent class init.
         self.rel_path = None
@@ -1440,6 +1482,14 @@ class Token(OTPmeObject):
         self.path = f"/{self.realm}/{self.site}/{self.owner}/{self.name}"
         self.rel_path = f"{self.owner}/{self.name}"
 
+    def upgrade_to_2(self, object_config):
+        """ Version 2: the info has purposes, see upgrade_info_config(). """
+        self.upgrade_info_config(object_config)
+
+    def downgrade_to_1(self, object_config):
+        """ A peer of version 1 knows no purposes of the info. """
+        self.downgrade_info_config(object_config)
+
     def _get_object_config(self, token_config: Union[dict,None]=None):
         """ Get object config dict. """
         token_base_config = {
@@ -1558,6 +1608,14 @@ class Token(OTPmeObject):
                                                         'var_name'      : 'sso_deploy',
                                                         'type'          : [str,bool],
                                                         'required'      : False,
+                                                    },
+
+                        'PORTAL_MGMT'               : {
+                                                        'var_name'      : 'portal_mgmt',
+                                                        'type'          : bool,
+                                                        'required'      : False,
+                                                        # Tokens from before it.
+                                                        'default'       : True,
                                                     },
                         }
 
@@ -2672,6 +2730,15 @@ class Token(OTPmeObject):
                 msg = _("SSO deploy is already enabled for this token.")
             return callback.error(msg)
 
+        # The portal deploys the SSO token only. Not refused: the name is
+        # the one of the portal site, and the user may use another one.
+        # Asked of the site of the token, which is the usual one.
+        sso_token_name = self.get_config_parameter("default_sso_token_name")
+        if sso_token_name and self.name != sso_token_name:
+            msg = _("WARNING: The SSO portal of this site deploys only the token named '{sso_token_name}' (default_sso_token_name). A login with this token cannot deploy.")
+            msg = msg.format(sso_token_name=sso_token_name)
+            callback.send(msg)
+
         if isinstance(deploy_token_type, str):
             msg = _("Enable SSO deploy of a '{token_type}' token for token '{token_path}'?: ")
             msg = msg.format(token_type=deploy_token_type,
@@ -2735,6 +2802,80 @@ class Token(OTPmeObject):
                 return callback.error()
 
         self.sso_deploy = False
+
+        return self._cache(callback=callback)
+
+    @check_acls(['enable:portal_mgmt'])
+    @object_lock()
+    @backend.transaction
+    @audit_log()
+    @object_changelog("enable portal management")
+    def enable_portal_mgmt(
+        self,
+        force: bool=False,
+        run_policies: bool=True,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ Let the user manage the token in the SSO portal. """
+        if self.portal_mgmt:
+            return callback.error(_("Portal management is already enabled for this token."))
+        msg = _("Enable portal management for token '{token_path}'?: ")
+        msg = msg.format(token_path=self.rel_path)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+        return self._set_portal_mgmt(True, run_policies=run_policies,
+                                    callback=callback,
+                                    _caller=_caller)
+
+    @check_acls(['disable:portal_mgmt'])
+    @object_lock()
+    @backend.transaction
+    @audit_log()
+    @object_changelog("disable portal management")
+    def disable_portal_mgmt(
+        self,
+        force: bool=False,
+        run_policies: bool=True,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ The SSO portal may only delete the token, nothing else: not
+        enable it again after an admin disabled it, not change its PIN,
+        password or target, not deploy it again. """
+        if not self.portal_mgmt:
+            return callback.error(_("Portal management is already disabled for this token."))
+        msg = _("Disable portal management for token '{token_path}'?: ")
+        msg = msg.format(token_path=self.rel_path)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+        return self._set_portal_mgmt(False, run_policies=run_policies,
+                                    callback=callback,
+                                    _caller=_caller)
+
+    def _set_portal_mgmt(self, portal_mgmt, run_policies=True,
+        callback=default_callback, _caller="API"):
+        """ The shared part of enable/disable_portal_mgmt(), after the
+        question. """
+        if portal_mgmt:
+            policy_hook = "enable_portal_mgmt"
+        else:
+            policy_hook = "disable_portal_mgmt"
+
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies(policy_hook,
+                                callback=callback,
+                                _caller=_caller)
+            except Exception:
+                return callback.error()
+
+        self.portal_mgmt = portal_mgmt
 
         return self._cache(callback=callback)
 
@@ -5099,6 +5240,13 @@ class Token(OTPmeObject):
                 lines.append(f'SSO_DEPLOY="{self.sso_deploy}"')
             else:
                 lines.append('SSO_DEPLOY=""')
+
+        if self.verify_acl("view:portal_mgmt") \
+            or self.verify_acl("enable:portal_mgmt") \
+            or self.verify_acl("disable:portal_mgmt"):
+            lines.append(f'PORTAL_MGMT="{self.portal_mgmt}"')
+        else:
+            lines.append('PORTAL_MGMT=""')
 
         # Append lines from child class.
         lines += config_lines

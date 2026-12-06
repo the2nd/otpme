@@ -270,19 +270,21 @@ cmd_help = {
                 },
 
     'info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-ca info [--language <language>] {ca} [info]'),
-                    'cmd'   :   '--language :"language": <|object|> ["info"]',
+                    '_cmd_usage_help' : _('Usage: otpme-ca info [--purpose <purpose>] [--language <language>] {ca} [info]'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|> ["info"]',
                     '_help' :   {
                                     'cmd'                   : _('Set CA info'),
+                                    '--purpose <purpose>'   : _('Change info for purpose.'),
                                     '--language <lang>'     : _('Change info for language.'),
                                 },
                 },
 
     'dump_info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-ca dump_info [--language <language>] {ca}'),
-                    'cmd'   :   '--language :"language": <|object|>',
+                    '_cmd_usage_help' : _('Usage: otpme-ca dump_info [--purpose <purpose>] [--language <language>] {ca}'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|>',
                     '_help' :   {
                                     'cmd'                   : _('Dump CA info'),
+                                    '--purpose <purpose>'   : _('Dump info for purpose.'),
                                     '--language <lang>'     : _('Dump info for language.'),
                                 },
                 },

@@ -26,7 +26,6 @@ from otpme.lib.typing import match_class_typing
 from otpme.lib.protocols.utils import register_commands
 from otpme.lib.classes.otpme_object import OTPmeObject
 from otpme.lib.classes.otpme_object import name_len_setter
-from otpme.lib.classes.otpme_object import DEFAULT_INFO_LANGUAGE
 from otpme.lib.classes.otpme_object import run_pre_post_add_policies
 
 from otpme.lib.classes.otpme_object import \
@@ -220,6 +219,15 @@ commands = {
                 'exists'    : {
                     'method'            : 'change_auto_disable',
                     'args'              : ['auto_disable'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
+    'auto_delete'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_auto_delete',
+                    'args'              : ['auto_delete'],
                     'job_type'          : 'process',
                     },
                 },
@@ -760,7 +768,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_info',
-                    'oargs'             : ['info', 'language'],
+                    'oargs'             : ['info', 'purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -769,7 +777,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'dump_info',
-                    'oargs'             : ['language'],
+                    'oargs'             : ['purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -1041,7 +1049,7 @@ def register_backend():
         return backend.rebuild_object_index("accessgroup", objects, after)
     # Register object to config.
     config.register_object_type(object_type="accessgroup",
-                            version=1,
+                            version=2,
                             tree_object=True,
                             uniq_name=True,
                             add_after=["role"],
@@ -1782,29 +1790,15 @@ class AccessGroup(OTPmeObject):
 
         return self._cache(callback=callback)
 
-    def change_info(self, info: Union[str,None]=None,
-        language: str=DEFAULT_INFO_LANGUAGE,
-        callback=default_callback, **kwargs):
-        """ Change object info.
+    def upgrade_to_2(self, object_config):
+        """ Version 2: the info has purposes, see upgrade_info_config().
+        The texts of the SSO accessgroup were its recovery mail. """
+        self.upgrade_info_config(object_config)
 
-        The info of the SSO accessgroup in a language is the recovery
-        mail of that language (see mail_templates). A placeholder we
-        cannot fill in would only show when somebody needs that mail, so
-        it is refused here. The text without a language is the
-        administrator's own note and goes in as it is. """
-        if info is not None \
-        and language != DEFAULT_INFO_LANGUAGE \
-        and self.name == config.sso_access_group:
-            from otpme.lib import mail_templates
-            try:
-                mail_templates.check_placeholders(info,
-                            mail_templates.RECOVERY_MAIL_PLACEHOLDERS)
-            except OTPmeException as e:
-                return callback.error(str(e))
-        return super().change_info(info=info,
-                                language=language,
-                                callback=callback,
-                                **kwargs)
+    def downgrade_to_1(self, object_config):
+        """ A peer of version 1 reads the recovery mail from the
+        languages. """
+        self.downgrade_info_config(object_config)
 
     @check_acls(['edit:max_sessions'])
     @object_lock()

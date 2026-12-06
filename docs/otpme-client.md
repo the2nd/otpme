@@ -175,6 +175,18 @@ unused for the given time. That takes a relative time; a client that was
 never used counts from when this was set.  
 Needs the ACL **edit:auto_disable**.
 
+**auto_delete** \[**-u**\] *client* *time*  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the client, as **del**
+does. It looks every 5 minutes. The client goes to the trash, see
+**auto_delete_objects_to_trash** in **otpme**(7). It is refused for an
+object the realm or a site comes with, e.g. the admin user. Use **-u**
+to delete the client once it was unused for the given time. That takes a
+relative time; a client that was never used counts from when this was
+set.  
+Needs the ACL **edit:auto_delete**.
+
 ## The Access Group
 
 **access_group *client* \[*accessgroup*\]**  
@@ -387,7 +399,11 @@ The secret in the form body.
 **none**  
 No secret at all, for an application that cannot keep one — a
 single-page application, a mobile app. What protects it then is PKCE,
-which OTPme requires anyway.
+which OTPme requires anyway.  
+Such a client may not use */introspect*: without a secret anybody could
+ask with its client ID. It reads the ID token or asks */userinfo*. A
+server that checks tokens, e.g. a mail server, needs a client with a
+secret.
 
 Needs the ACL **edit:oidc_auth_method**.
 
@@ -531,10 +547,11 @@ an application that cannot do OIDC and has to be filled into a form.
 OTPme comes with a helper, **otpme/web/sso.php**. It fills the login
 form of the application from JavaScript, and a browser lets a page do
 that only on its own origin: same scheme, host and port. So the helper
-has to come from the origin of the login URL. Either put **sso.php** on
-the web server of the application, which then needs PHP, or let a
-reverse proxy in front of the application serve it under a path of its
-own. The helper URL is then for example
+has to come from the origin of the login URL. The one of OTPme opens no
+other: for a login URL of another origin it shows an error. Either put
+**sso.php** on the web server of the application, which then needs PHP,
+or let a reverse proxy in front of the application serve it under a path
+of its own. The helper URL is then for example
 *https://cloud.example.org/otpme-sso.php* for the login URL
 *https://cloud.example.org/login*.
 
@@ -776,24 +793,25 @@ Set the description. Without one OTPme asks and offers the current text
 for editing.  
 Needs the ACL **edit:description**.
 
-**info** \[**--language** *LANG*\] *client* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *client* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current text is
 opened in the editor named by the **EDITOR** environment variable.  
 Without **--language** the text is the administrator's own note about
-the object, which no user is ever shown. A text can be written for a
-language as well, for the places that show such a text to a user;
+the object, which the SSO portal never shows. A text can be written for
+a language as well, for the places that show such a text to a user;
 nothing shows the info of a client, so for a client it stays a note
 either way.  
 Needs the ACL **edit:info**.
 
-**dump_info** \[**--language** *LANG*\] *client*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *client*  
 Print the info text, of that language or the administrator's own.  
 Needs the ACL **view:info**.
 
 **show_info** *client*  
-List the languages the client has a text for, one per line, with the
-first line of the text. The note of the administrator comes first, as
-**-**. An empty text is not listed.  
+List the texts of the client, one per line: the purpose, the language
+and the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Export and Cleanup

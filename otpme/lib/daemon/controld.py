@@ -298,6 +298,8 @@ def register():
     multiprocessing.register_shared_dict("sync_status", clear=True)
     # Auto disable times for hostd.
     multiprocessing.register_shared_dict("auto_disable_times")
+    # Auto delete times for hostd.
+    multiprocessing.register_shared_dict("auto_delete_times")
 
 def controld_running():
     """ Whether otpme-controld runs, asked without changing anything.

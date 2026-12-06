@@ -21,7 +21,6 @@ from otpme.lib import stuff
 from otpme.lib import config
 from otpme.lib.otpme_acl import denied_msg
 from otpme.lib import backend
-from otpme.lib import locking
 from otpme.lib import otpme_acl
 from otpme.lib import multiprocessing
 from otpme.lib.encryption import fernet
@@ -29,6 +28,7 @@ from otpme.lib.audit import audit_log
 from otpme.lib.changelog import object_changelog
 from otpme.lib.classes.token import Token
 from otpme.lib.locking import object_lock
+from otpme.lib.cluster_lock import ClusterLock
 from otpme.lib.otpme_acl import check_acls
 from otpme.lib.job.callback import JobCallback
 from otpme.lib.daemon.scriptd import run_script
@@ -56,7 +56,10 @@ logger = config.logger
 
 default_callback = config.get_callback()
 
-LOCK_TYPE = "otp_push"
+# How long a login may hold the lock of the token, in seconds: at most
+# two state syncs of STATE_SYNC_TIMEOUT. Also how long a token waits
+# after a node died holding it.
+LOCK_TTL = 15
 # The shared dict of the OTPs sent, see clusterd.SUPPORTED_STATE_DICTS.
 STATE_DICT = "otp_push_states"
 STATE_SYNC_TIMEOUT = 5
@@ -119,6 +122,33 @@ SMTP_AUTH_ENVIRONMENT = {
                 'smtp_relay_password'       : 'SMTP_PASSWORD',
                 }
 DEFAULT_SCRIPT_OPTIONS = ('%USERNAME', '%PHONE_NUMBER', '%MAIL', '[OTP]')
+# What the options of the script of default_otp_push_script may be. It
+# gets the access data of the gateway, so it sends to the addresses
+# OTPme gives it and to no other.
+DEFAULT_SCRIPT_PLACEHOLDERS = ('%USERNAME', '%PHONE_NUMBER', '%MAIL',
+                            '[USERNAME]', '[PHONE_NUMBER]', '[MAIL]',
+                            '[OTP]')
+
+def check_script_options(options, default_script=False):
+    """ Why the push script must not be called with <options>, or None.
+
+    %OTP never: an argument can be seen by every user of the node.
+    script.run() takes the names in any case. For the script of
+    default_otp_push_script (<default_script>) only the placeholders: a
+    word of its own would be an address of its own, see
+    DEFAULT_SCRIPT_PLACEHOLDERS. """
+    for option in options or []:
+        if option.upper() == "%OTP":
+            return _("The OTP must not be an argument, every user of the node can see those. Use [OTP].")
+    if not default_script:
+        return None
+    for option in options or []:
+        if option.upper() not in DEFAULT_SCRIPT_PLACEHOLDERS:
+            msg = _("The script of default_otp_push_script takes only these options: {placeholders}: {option}")
+            msg = msg.format(placeholders=" ".join(DEFAULT_SCRIPT_PLACEHOLDERS),
+                            option=option)
+            return msg
+    return None
 
 read_acls =  []
 write_acls =  []
@@ -240,7 +270,6 @@ REGISTER_AFTER = ["otpme.lib.classes.script"]
 
 def register():
     """ Register object. """
-    locking.register_lock_type(LOCK_TYPE, module=__file__)
     register_hooks()
     register_token_type()
     register_config_params()
@@ -281,7 +310,7 @@ def get_push_state(push_id):
         state = multiprocessing.otp_push_states.get(f"{STATE_DICT}:{state_hash}")
     except KeyError:
         return None
-    # The state of the limit has none.
+    # The state of the limit has none, nor has a spent one.
     push_ids = state.get('push_ids')
     if not push_ids or time.time() >= state['otp_expires']:
         return None
@@ -357,9 +386,23 @@ def phone_prefixes_setter(prefixes, **kwargs):
             raise ValueError(msg)
     return prefixes
 
-def check_push_address(push_type, address):
+def country_code_setter(country_code, **kwargs):
+    digits = country_code[1:]
+    if country_code[:1] != "+" or not (digits.isascii() and digits.isdigit()) \
+    or digits[:1] == "0" or not 1 <= len(digits) <= 3:
+        msg = _("Invalid country code, needs to be like +49: {country_code}")
+        msg = msg.format(country_code=country_code)
+        raise ValueError(msg)
+    return country_code
+
+def check_push_address(push_type, address, country_code=None):
     """ A mail address or phone number somebody gave us, as it is stored.
-    ValueError if it is none. """
+    ValueError if it is none.
+
+    A phone number as +<country code><number>, the one form the prefixes
+    can be compared with. 0049... is +49..., and 0163... is a number of
+    <country_code> (push_token_phone_country_code). Without one there
+    is no telling which country 0163... is in. """
     address = address.strip()
     if push_type == PUSH_MAIL:
         # One address: a list would have the OTP sent to all of them.
@@ -370,12 +413,41 @@ def check_push_address(push_type, address):
         raise ValueError(msg)
     for x in " -/()":
         address = address.replace(x, "")
+    if address.startswith("00"):
+        address = f"+{address[2:]}"
+    elif address.startswith("0"):
+        if not country_code:
+            msg = _("Please give the phone number with the country code, like +491701234567.")
+            raise ValueError(msg)
+        address = f"{country_code}{address[1:]}"
     digits = address[1:]
     if address[:1] == "+" and digits.isascii() and digits.isdigit() \
     and digits[0] != "0" and 7 <= len(digits) <= 15:
         return address
     msg = _("Invalid phone number, needs to be like +491701234567.")
     raise ValueError(msg)
+
+def check_phone_allowed(number, config_object, need_prefixes=True):
+    """ ValueError if the SMS must not go to <number>, as
+    check_push_address() gives it, for a user who chose it.
+
+    push_token_phone_prefixes is what it has to start with, and
+    push_token_phone_blocked_prefixes what it must not start with: the
+    costly numbers of a country that is allowed. A list of the numbers
+    that cost would never be complete, a list of the ones allowed is.
+    Without prefixes no number is allowed, unless not <need_prefixes>:
+    the administrator let the user edit the attribute. <config_object>
+    is the token or the user the parameters are of. """
+    blocked = config_object.get_config_parameter("push_token_phone_blocked_prefixes")
+    if number.startswith(tuple(blocked or ())):
+        msg = _("Phone number not allowed (push_token_phone_blocked_prefixes).")
+        raise ValueError(msg)
+    prefixes = config_object.get_config_parameter("push_token_phone_prefixes")
+    if not prefixes and not need_prefixes:
+        return
+    if not number.startswith(tuple(prefixes or ())):
+        msg = _("Phone number not allowed (push_token_phone_prefixes).")
+        raise ValueError(msg)
 
 def mask_address(address):
     """ An address as the portal shows it: enough to know it again. """
@@ -457,11 +529,28 @@ def register_config_params():
                                     default_value=[],
                                     allow_empty=True,
                                     object_types=object_types)
+    # The costly numbers among those, see check_phone_allowed().
+    config.register_config_parameter(name="push_token_phone_blocked_prefixes",
+                                    ctype=list,
+                                    setter=phone_prefixes_setter,
+                                    default_value=[],
+                                    allow_empty=True,
+                                    object_types=object_types)
+    # What a number without one is in, 0163... No default: OTPme does
+    # not know which country it is in.
+    config.register_config_parameter(name="push_token_phone_country_code",
+                                    ctype=str,
+                                    setter=country_code_setter,
+                                    object_types=object_types)
     # Default push script to add to new users.
     object_types = [
                     'site',
                     'unit',
                 ]
+    # The script that gets the access data, and the access data. On a
+    # user too: a test user may get a script and a gateway of its own,
+    # without a unit of its own. admin_only all the same.
+    api_object_types = object_types + ['user']
     def script_setter(script_path, **kwargs):
         result = backend.search(object_type="script",
                                 attribute="rel_path",
@@ -498,7 +587,7 @@ def register_config_params():
                                     orphans=uuid_orphans,
                                     # It gets the access data below.
                                     admin_only=True,
-                                    object_types=object_types)
+                                    object_types=api_object_types)
     # How the default push script gets into the SMS or mail gateway, see
     # OtppushToken.get_api_env(). admin_only, the URL too: who can change
     # it could have the key sent to them.
@@ -506,7 +595,7 @@ def register_config_params():
         config.register_config_parameter(name=name,
                                         ctype=str,
                                         admin_only=True,
-                                        object_types=object_types)
+                                        object_types=api_object_types)
     for name in SECRET_API_PARAMETERS:
         config.register_config_parameter(name=name,
                                         ctype=str,
@@ -514,7 +603,7 @@ def register_config_params():
                                         getter=api_secret_getter,
                                         sensitive=True,
                                         admin_only=True,
-                                        object_types=object_types)
+                                        object_types=api_object_types)
     # The sender of the mail with the OTP. No default, as for
     # sso_recovery_mail_from: without it no mail is sent.
     config.register_config_parameter(name="push_token_mail_from",
@@ -637,6 +726,7 @@ class OtppushToken(Token):
         # read from config.
         Token.set_variables(self)
 
+    @check_acls(['test'])
     def test(
         self,
         password: Union[str,None]=None,
@@ -662,6 +752,18 @@ class OtppushToken(Token):
         verify_status = self.verify_static(password=str(password), **kwargs)
         if not verify_status:
             return callback.error(error_message)
+
+        # It counts like the OTP of a login: otherwise a loop of tests
+        # sends as many as it likes.
+        _lock = self._push_lock()
+        try:
+            self._count_push_sent(self._push_limit_id("test"),
+                                self._get_max_per_hour(),
+                                time.time())
+        except LimitReached as e:
+            return callback.error(str(e))
+        finally:
+            _lock.release()
 
         # Send an OTP, so the script is tested too. Nothing is kept of it,
         # no login takes it.
@@ -695,10 +797,14 @@ class OtppushToken(Token):
         return f"{STATE_DICT}:{state_hash}"
 
     def _get_push_state(self, state_id: str):
+        """ The state, None if there is none or it is spent. """
         try:
-            return multiprocessing.otp_push_states.get(state_id)
+            state = multiprocessing.otp_push_states.get(state_id)
         except KeyError:
             return None
+        if state.get('spent'):
+            return None
+        return state
 
     def _set_push_state(self, state_id: str, state: dict, expires: float):
         """ Store a state on all nodes: the next login may reach any. """
@@ -708,6 +814,16 @@ class OtppushToken(Token):
                         state_data=state,
                         expiry=expiry,
                         timeout=STATE_SYNC_TIMEOUT)
+
+    def _spend_push_state(self, state_id: str, state: dict):
+        """ Mark the state of an OTP spent, on all nodes.
+
+        Not deleted: the delete is not waited for, and the next login
+        that gets the lock on another node may still find the OTP
+        there. Written, the other nodes have it before the lock is given
+        back. Nothing of the OTP is left in it, and it runs out with the
+        OTP. """
+        self._set_push_state(state_id, {'spent': True}, state['otp_expires'])
 
     def _del_push_state(self, state_id: str):
         try:
@@ -724,9 +840,17 @@ class OtppushToken(Token):
         return super().gen_used_hash(data)
 
     def _push_lock(self):
-        """ Logins with this token one by one. Without it many of them at
-        once would all read the same count of wrong OTPs. """
-        return locking.acquire_lock(lock_type=LOCK_TYPE, lock_id=self.uuid)
+        """ Logins with this token one by one, on all nodes. Without it
+        many of them at once would all read the same count of wrong
+        OTPs or of OTPs sent, and the same OTP could be used twice.
+
+        A login must not stop for a master failover: with no master that
+        gives locks, the lock holds on this node only (fallback). """
+        _lock = ClusterLock(f"otp_push:{self.uuid}",
+                            ttl=LOCK_TTL,
+                            fallback=True)
+        _lock.acquire()
+        return _lock
 
     def _gen_push_otp(self):
         return f"{secrets.randbelow(10 ** OTP_LEN):0{OTP_LEN}d}"
@@ -765,7 +889,7 @@ class OtppushToken(Token):
                     return self._verify_pushed_otp(otp, state, state_id,
                                                 access_group, session_uuid)
         finally:
-            _lock.release_lock()
+            _lock.release()
         if self.verify_static(password=password):
             return PUSH
         return None
@@ -796,7 +920,7 @@ class OtppushToken(Token):
                                         self._push_state_id(access_group),
                                         access_group, session_uuid)
         finally:
-            _lock.release_lock()
+            _lock.release()
 
     def _verify_pushed_otp(
         self,
@@ -816,14 +940,14 @@ class OtppushToken(Token):
                                     max_tries=MAX_TRIES)
             logger.warning(log_msg)
             if state['tries'] >= MAX_TRIES:
-                self._del_push_state(state_id)
+                self._spend_push_state(state_id, state)
             else:
                 self._set_push_state(state_id, state, state['otp_expires'])
             return None
-        # The other nodes are told that the state is spent, but nobody
-        # waits for it. The used OTP is what they see.
+        # Spent on all nodes before the lock is given back. The used OTP
+        # is there for a node the state sync did not reach in time.
         used_id = f"{state['nonce']}:{otp}"
-        self._del_push_state(state_id)
+        self._spend_push_state(state_id, state)
         if self.is_used_otp(used_id):
             log_msg = _("Pushed OTP of token '{token_path}' was used already.", log=True)[1]
             log_msg = log_msg.format(token_path=self.rel_path)
@@ -871,6 +995,21 @@ class OtppushToken(Token):
         # script without its arguments.
         if not script_options:
             script_options = list(DEFAULT_SCRIPT_OPTIONS)
+        # The script that gets the access data, see get_api_env().
+        default_script = self.get_config_parameter("default_otp_push_script",
+                                                apply_getter=False)
+        result = backend.search(object_type="script",
+                                attribute="rel_path",
+                                value=push_script,
+                                return_type="uuid",
+                                realm=self.realm,
+                                site=self.site)
+        is_default_script = bool(result and default_script
+                                and result[0] == default_script)
+        refused = check_script_options(script_options,
+                                    default_script=is_default_script)
+        if refused:
+            return callback.error(refused)
         msg = _("Change push script of token '{token_path}' to '{script}'?: ")
         msg = msg.format(token_path=self.rel_path, script=push_script)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
@@ -977,7 +1116,9 @@ class OtppushToken(Token):
         if not push_address:
             msg = _("Need an address.")
             raise ValueError(msg)
-        push_address = check_push_address(push_type, push_address)
+        country_code = self.get_config_parameter("push_token_phone_country_code")
+        push_address = check_push_address(push_type, push_address,
+                                        country_code=country_code)
         # An admin may, whatever the parameters say.
         if allow_admin:
             if not config.auth_token or config.auth_token.is_admin():
@@ -986,10 +1127,7 @@ class OtppushToken(Token):
             msg = _("No own address allowed (push_token_custom_address).")
             raise ValueError(msg)
         if push_type == PUSH_SMS:
-            prefixes = self.get_config_parameter("push_token_phone_prefixes")
-            if not push_address.startswith(tuple(prefixes or ())):
-                msg = _("Phone number not allowed (push_token_phone_prefixes).")
-                raise ValueError(msg)
+            check_phone_allowed(push_address, self)
         return push_target, push_address
 
     def set_push_target(
@@ -1081,7 +1219,53 @@ class OtppushToken(Token):
             msg = _("User '{user}' has no address to send the OTP to: {attribute}")
             msg = msg.format(user=owner.name, attribute=attribute)
             raise OTPmeException(msg)
-        return push_type, address[0]
+        address = address[0]
+        if push_type != PUSH_SMS:
+            return push_type, address
+        # One number, as +<country code><number>. Whatever is in the
+        # attribute: "0163 1234567", or two numbers that a profile edit
+        # took before it checked them.
+        #
+        # And one the prefixes allow, as a profile edit asks for. That
+        # one asks only with an SMS token at the attribute: a number set
+        # before there was one, or before the token sent SMS, was not
+        # asked about. Nor one an admin or an import set.
+        country_code = self.get_config_parameter("push_token_phone_country_code")
+        try:
+            address = check_push_address(push_type, address,
+                                        country_code=country_code)
+            check_phone_allowed(address, self, need_prefixes=False)
+        except ValueError as e:
+            msg = _("No OTP to the phone number of user '{user}' in {attribute}: {error}")
+            msg = msg.format(user=owner.name, attribute=attribute, error=e)
+            raise OTPmeException(msg) from None
+        return push_type, address
+
+    def _get_max_per_hour(self):
+        """ otp_push_max_per_hour. A site from before the parameter does
+        not have it until it is upgraded. No value must not mean no
+        limit. """
+        max_per_hour = self.get_config_parameter("otp_push_max_per_hour")
+        if max_per_hour is None:
+            max_per_hour = DEFAULT_MAX_PER_HOUR
+        return max_per_hour
+
+    def _count_push_sent(self, limit_id: str, max_per_hour: int, now: float):
+        """ Count an OTP that is about to be sent, or raise LimitReached
+        if <limit_id> has sent <max_per_hour> within the last hour. Call
+        it under _push_lock(). """
+        sent_times = []
+        limit_state = self._get_push_state(limit_id)
+        if limit_state:
+            sent_times = [x for x in limit_state['sent_times']
+                        if now - x < 3600]
+        if max_per_hour and len(sent_times) >= max_per_hour:
+            msg = _("Token '{token_path}' has sent {max_otps} OTPs within an hour (otp_push_max_per_hour).")
+            msg = msg.format(token_path=self.rel_path,
+                            max_otps=max_per_hour)
+            raise LimitReached(msg)
+        sent_times.append(now)
+        self._set_push_state(limit_id, {'sent_times':sent_times}, now + 3600)
 
     def send_otp(self, access_group: str, target: Union[List,None]=None):
         """ Make an OTP for a login to <access_group> and send it.
@@ -1098,11 +1282,7 @@ class OtppushToken(Token):
         now = time.time()
         state_id = self._push_state_id(access_group)
         limit_id = self._push_limit_id(access_group)
-        # A site from before the parameter does not have it until it is
-        # upgraded. No value must not mean no limit.
-        max_per_hour = self.get_config_parameter("otp_push_max_per_hour")
-        if max_per_hour is None:
-            max_per_hour = DEFAULT_MAX_PER_HOUR
+        max_per_hour = self._get_max_per_hour()
         _lock = self._push_lock()
         try:
             state = self._get_push_state(state_id)
@@ -1124,18 +1304,7 @@ class OtppushToken(Token):
                 state.setdefault('access_group', access_group)
                 self._set_push_state(state_id, state, state['otp_expires'])
                 return push_id
-            sent_times = []
-            limit_state = self._get_push_state(limit_id)
-            if limit_state:
-                sent_times = [x for x in limit_state['sent_times']
-                            if now - x < 3600]
-            if max_per_hour and len(sent_times) >= max_per_hour:
-                msg = _("Token '{token_path}' has sent {max_otps} OTPs within an hour (otp_push_max_per_hour).")
-                msg = msg.format(token_path=self.rel_path,
-                                max_otps=max_per_hour)
-                raise LimitReached(msg)
-            sent_times.append(now)
-            self._set_push_state(limit_id, {'sent_times':sent_times}, now + 3600)
+            self._count_push_sent(limit_id, max_per_hour, now)
             # Before the script is run: a slow one may deliver the OTP
             # after we gave up waiting for it.
             otp = self._gen_push_otp()
@@ -1154,7 +1323,7 @@ class OtppushToken(Token):
                     }
             self._set_push_state(state_id, state, state['otp_expires'])
         finally:
-            _lock.release_lock()
+            _lock.release()
         try:
             self._run_push_script(otp, target)
         except TimeoutReached:
@@ -1177,6 +1346,15 @@ class OtppushToken(Token):
         default_script = self.get_config_parameter("default_otp_push_script",
                                                 apply_getter=False)
         if not default_script or script_uuid != default_script:
+            return {}
+        # Options from before change_push_script() checked them, or set
+        # for another script that is the default one by now.
+        refused = check_script_options(self.push_script_options,
+                                    default_script=True)
+        if refused:
+            log_msg = _("Push script gets no access data: {token_path}: {refused}", log=True)[1]
+            log_msg = log_msg.format(token_path=self.rel_path, refused=refused)
+            logger.warning(log_msg)
             return {}
         api_env = {}
         for parameter, variable in API_ENVIRONMENT.items():
@@ -1203,8 +1381,22 @@ class OtppushToken(Token):
             smtp_env[variable] = str(value)
         return smtp_env
 
-    def _run_push_script(self, otp: str, target: Union[List,None]=None):
-        """ Send the OTP via push script. """
+    def send_push_notice(self, notice: str, address: List):
+        """ Send <notice>, a text and no OTP, to <address> (type,
+        address) with the push script. The script finds it in $NOTICE,
+        $OTP is empty. A script that does not know it fails on the
+        missing OTP: OTPmeException, as for any other failure. """
+        self._run_push_script(None, notice=notice, address=address)
+
+    def _run_push_script(
+        self,
+        otp: Union[str,None],
+        target: Union[List,None]=None,
+        notice: Union[str,None]=None,
+        address: Union[List,None]=None,
+        ):
+        """ Send the OTP via push script. Or a <notice> to <address>
+        (type, address), see send_push_notice(). """
         owner = backend.get_object(object_type="user",
                                 uuid=self.owner_uuid)
         if not owner:
@@ -1216,15 +1408,27 @@ class OtppushToken(Token):
             msg = msg.format(token_path=self.rel_path)
             raise OTPmeException(msg)
 
-        # The script gets this one address and no other.
-        push_type, address = self._get_push_address(owner, target)
+        if address:
+            push_type, address = address
+        else:
+            # The script gets this one address and no other.
+            push_type, address = self._get_push_address(owner, target)
+
+        script_options = list(self.push_script_options
+                                or DEFAULT_SCRIPT_OPTIONS)
+        # Options from before change_push_script() checked them.
+        refused = check_script_options(script_options)
+        if refused:
+            msg = _("Push script not run: {token_path}: {refused}")
+            msg = msg.format(token_path=self.rel_path, refused=refused)
+            raise OTPmeException(msg)
 
         # Set push script parameters.
         push_script_parms = {
                 'otp'           : otp,
+                'notice'        : notice,
                 'username'      : owner.name,
-                'options'       : list(self.push_script_options
-                                        or DEFAULT_SCRIPT_OPTIONS),
+                'options'       : script_options,
                 'push_type'     : push_type,
                 'phone_number'  : address if push_type == PUSH_SMS else None,
                 'mail'          : address if push_type == PUSH_MAIL else None,

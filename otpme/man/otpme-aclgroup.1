@@ -227,6 +227,19 @@ A base group cannot get one.
 The master node looks every 5 minutes whether the time is over, so the ACLs of the group can stay valid for up to 5 minutes after it.
 .br
 Needs \fBedit:auto_disable\fR, and an admin for a group a base group inherits from.
+.TP
+.B auto_delete \fIaclgroup\fR \fItime\fR
+Set auto\-delete time.
+The time is written as for \fBauto_disable\fR.
+A relative time counts from when it is set.
+\fB0\fR removes it.
+When the time is over, the master node of the site deletes the ACL group, as \fBdel\fR does.
+It looks every 5 minutes.
+The group goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+A base group cannot get one.
+.br
+Needs \fBedit:auto_delete\fR, and an admin for a group a base group inherits from.
 .hy
 .ad
 .SS Entries
@@ -514,7 +527,7 @@ Without one OTPme asks and offers the current text for editing.
 .br
 Needs the ACL \fBedit:description\fR.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIaclgroup\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIaclgroup\fR \fR[\fIinfo\fR]
 Set free-form info text.
 If \fIinfo\fR is omitted, the current info text is opened in the editor named by the \fBEDITOR\fR environment variable.
 .br
@@ -523,15 +536,15 @@ Nothing shows the info of an ACL group to a user, so a text for a language stays
 .br
 Needs the ACL \fBedit:info\fR.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIaclgroup\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIaclgroup\fR
 Write one of those texts to stdout.
 \fB\-\-language\fR picks which one; without it you get the note of the administrator.
 .br
 Needs the ACL \fBview:info\fR.
 .TP
 \fBshow_info\fR \fIaclgroup\fR
-List the languages the ACL group has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the ACL group, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

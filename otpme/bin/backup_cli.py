@@ -230,8 +230,10 @@ def main():
                        includes=args.include or None,
                        dry_run=getattr(args, 'dry_run', False))
     elif args.command == "restore":
-        client.restore(args.snapshot, args.dest, args.path,
-                       dry_run=getattr(args, 'dry_run', False))
+        summary = client.restore(args.snapshot, args.dest, args.path,
+                                dry_run=getattr(args, 'dry_run', False))
+        if summary:
+            print(summary)
     elif args.command == "delete":
         server.delete_snapshot(args.snapshot)
     elif args.command == "list":

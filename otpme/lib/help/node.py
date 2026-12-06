@@ -135,6 +135,15 @@ cmd_help = {
                                 },
                 },
 
+    'auto_delete'           : {
+                    '_cmd_usage_help' : _('Usage: otpme-node auto_delete [-u] {node} {time}'),
+                    'cmd'   :   '-u :unused=True: <|object|> <auto_delete>',
+                    '_help' :   {
+                                    'cmd'                   : _('Change auto delete value (e.g "+30D" or "09:53 13.06.2023", 0 removes it).'),
+                                    '-u'                    : _('Delete object if it was unused for the given time.'),
+                                },
+                },
+
     'enable'    : {
                     '_cmd_usage_help' : _('Usage: otpme-node enable [--offline] {node}'),
                     'cmd'   :   '--offline :offline=True: <|object|>',
@@ -299,19 +308,21 @@ cmd_help = {
                 },
 
     'info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-node info [--language <language>] {node} [info]'),
-                    'cmd'   :   '--language :"language": <|object|> ["info"]',
+                    '_cmd_usage_help' : _('Usage: otpme-node info [--purpose <purpose>] [--language <language>] {node} [info]'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|> ["info"]',
                     '_help' :   {
                                     'cmd'                   : _('Set node info'),
+                                    '--purpose <purpose>'   : _('Change info for purpose.'),
                                     '--language <lang>'     : _('Change info for language.'),
                                 },
                 },
 
     'dump_info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-node dump_info [--language <language>] {node}'),
-                    'cmd'   :   '--language :"language": <|object|>',
+                    '_cmd_usage_help' : _('Usage: otpme-node dump_info [--purpose <purpose>] [--language <language>] {node}'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|>',
                     '_help' :   {
                                     'cmd'                   : _('Dump node info'),
+                                    '--purpose <purpose>'   : _('Dump info for purpose.'),
                                     '--language <lang>'     : _('Dump info for language.'),
                                 },
                 },

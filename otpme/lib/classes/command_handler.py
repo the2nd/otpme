@@ -2164,7 +2164,9 @@ class CommandHandler(object):
                 raise OTPmeException(msg)
             snap_name = snaps[-1]['name']
         client = BackupClient(server=backupd_conn, key=aes_key)
-        client.restore(snap_name, destination_dir, path, dry_run=dry_run)
+        # What was restored and how fast, printed by the caller.
+        return client.restore(snap_name, destination_dir, path,
+                            dry_run=dry_run)
 
     def handle_tool_command(self, command, subcommand, command_line):
         """ Handle tool command. """
@@ -7802,6 +7804,17 @@ class CommandHandler(object):
                 return self.get_help()
             elif str(e) != "":
                 return self.get_help(str(e))
+
+        # Without an object get_opts() hands out an empty list, which
+        # was sent on as the name of one. Asked as send_command() asks.
+        if object_cmd and object_required and not object_identifier:
+            if not self.get_default_object:
+                msg = _("Error: Please give {command}")
+                msg = msg.format(command=command)
+                return self.get_help(msg)
+            object_identifier = self.get_default_object()
+        if isinstance(object_identifier, list):
+            object_identifier = object_identifier[0]
 
         if "info" in command_args:
             result = self.send_command(command=command,

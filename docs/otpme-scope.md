@@ -166,6 +166,15 @@ the realm or a site comes with, e.g. the admin user; a time set on one
 before does nothing.  
 Needs the ACL **edit:auto_disable**.
 
+**auto_delete *scope* *time***  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the scope, as **del**
+does. It looks every 5 minutes. The scope goes to the trash, see
+**auto_delete_objects_to_trash** in **otpme**(7). It is refused for an
+object the realm or a site comes with, e.g. the admin user.  
+Needs the ACL **edit:auto_delete**.
+
 ## Who May Hand the Scope Out
 
 A token is named by its path, ***user*/*token***. A role is named by its
@@ -413,24 +422,25 @@ Set the description. Without one OTPme asks and offers the current text
 for editing.  
 Needs the ACL **edit:description**.
 
-**info** \[**--language** *LANG*\] *scope* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *scope* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current text is
 opened in the editor named by the **EDITOR** environment variable.  
 Without **--language** the text is the administrator's own note about
-the object, which no user is ever shown. A text can be written for a
-language as well, for the places that show such a text to a user;
+the object, which the SSO portal never shows. A text can be written for
+a language as well, for the places that show such a text to a user;
 nothing shows the info of a scope, so for a scope it stays a note either
 way.  
 Needs the ACL **edit:info**.
 
-**dump_info** \[**--language** *LANG*\] *scope*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *scope*  
 Print the info text, of that language or the administrator's own.  
 Needs the ACL **view:info**.
 
 **show_info** *scope*  
-List the languages the scope has a text for, one per line, with the
-first line of the text. The note of the administrator comes first, as
-**-**. An empty text is not listed.  
+List the texts of the scope, one per line: the purpose, the language and
+the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Export and Cleanup

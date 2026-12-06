@@ -672,6 +672,7 @@ class SshToken(Token):
             raise Exception(_("No SSH public key set."))
         return ssh.gen_challenge(self.ssh_public_key)
 
+    @check_acls(['test'])
     def test(
         self,
         password: Union[str,None]=None,

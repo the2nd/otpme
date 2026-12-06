@@ -336,19 +336,21 @@ cmd_help = {
                 },
 
     'info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-site info [--language <language>] {site} [info]'),
-                    'cmd'   :   '--language :"language": <|object|> ["info"]',
+                    '_cmd_usage_help' : _('Usage: otpme-site info [--purpose <purpose>] [--language <language>] {site} [info]'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|> ["info"]',
                     '_help' :   {
                                     'cmd'                   : _('Set site info'),
+                                    '--purpose <purpose>'   : _('Change info for purpose.'),
                                     '--language <lang>'     : _('Change info for language.'),
                                 },
                 },
 
     'dump_info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-site dump_info [--language <language>] {site}'),
-                    'cmd'   :   '--language :"language": <|object|>',
+                    '_cmd_usage_help' : _('Usage: otpme-site dump_info [--purpose <purpose>] [--language <language>] {site}'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|>',
                     '_help' :   {
                                     'cmd'                   : _('Dump site info'),
+                                    '--purpose <purpose>'   : _('Dump info for purpose.'),
                                     '--language <lang>'     : _('Dump info for language.'),
                                 },
                 },

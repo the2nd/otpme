@@ -34,6 +34,7 @@ from otpme.lib import backend
 from otpme.lib import locking
 from otpme.lib import nsscache
 from otpme.lib import maintenance
+from otpme.lib import cluster_lock
 from otpme.lib import filetools
 from otpme.lib import connections
 from otpme.lib import sign_key_cache
@@ -108,6 +109,9 @@ def register():
     multiprocessing.register_shared_dict("node_vote")
     multiprocessing.register_shared_dict("ready_nodes")
     multiprocessing.register_shared_dict("master_node")
+    # The locks the master gives out, see cluster_lock.py. Every node
+    # has one, only the one of the master is used.
+    multiprocessing.register_shared_dict("cluster_locks")
     multiprocessing.register_shared_dict("online_nodes")
     # The object config versions the code of each peer node writes, as
     # it said when it set itself online (see OTPmeClusterP1's
@@ -2674,6 +2678,11 @@ class ClusterDaemon(OTPmeDaemon):
 
     def switch_master_node(self, current_master_node, new_master_node):
         """ Switch master node. """
+        if new_master_node == self.host_name \
+        and current_master_node != self.host_name:
+            # Before we are it: the locks the master before us gave out
+            # are not in our table. See cluster_lock.py.
+            cluster_lock.became_master()
         multiprocessing.master_node['master'] = new_master_node
         if new_master_node == self.host_name:
             # idled and racd must not keep the floating IP from coming

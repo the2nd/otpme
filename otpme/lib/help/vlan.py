@@ -237,6 +237,14 @@ cmd_help = {
                                 },
                 },
 
+    'auto_delete'           : {
+                    '_cmd_usage_help' : _('Usage: otpme-vlan auto_delete {vlan} {time}'),
+                    'cmd'   :   '<|object|> <auto_delete>',
+                    '_help' :   {
+                                    'cmd'                   : _('Change auto delete value (e.g "+30D" or "09:53 13.06.2023", 0 removes it).'),
+                                },
+                },
+
     'enable'    : {
                     '_cmd_usage_help' : _('Usage: otpme-vlan enable {vlan}'),
                     'cmd'   :   '<|object|>',
@@ -327,19 +335,21 @@ cmd_help = {
                 },
 
     'info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-vlan info [--language <language>] {vlan} [info]'),
-                    'cmd'   :   '--language :"language": <|object|> ["info"]',
+                    '_cmd_usage_help' : _('Usage: otpme-vlan info [--purpose <purpose>] [--language <language>] {vlan} [info]'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|> ["info"]',
                     '_help' :   {
                                     'cmd'                   : _('Set VLAN info'),
+                                    '--purpose <purpose>'   : _('Change info for purpose.'),
                                     '--language <lang>'     : _('Change info for language.'),
                                 },
                 },
 
     'dump_info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-vlan dump_info [--language <language>] {vlan}'),
-                    'cmd'   :   '--language :"language": <|object|>',
+                    '_cmd_usage_help' : _('Usage: otpme-vlan dump_info [--purpose <purpose>] [--language <language>] {vlan}'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|>',
                     '_help' :   {
                                     'cmd'                   : _('Dump VLAN info'),
+                                    '--purpose <purpose>'   : _('Dump info for purpose.'),
                                     '--language <lang>'     : _('Dump info for language.'),
                                 },
                 },

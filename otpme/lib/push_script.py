@@ -21,7 +21,7 @@ logger = config.logger
 
 def run(script_uuid, options, username, otp, phone_number=None, mail=None,
     push_type=None, token_uuid=None, script_type=None, user=None, group=None,
-    groups=None, **kwargs):
+    groups=None, notice=None, **kwargs):
     """ Run push script to deliver OTP to user. """
     # Create dictionary with variables that will be passed to delivery script.
     variables = {}
@@ -52,6 +52,12 @@ def run(script_uuid, options, username, otp, phone_number=None, mail=None,
     # No option: the tokens there are have theirs stored.
     if push_type:
         script_env["PUSH_TYPE"] = push_type
+    # A text for the user instead of an OTP (a new push address). In the
+    # environment, so that a token's own script options need no change.
+    # Not from our environment: OTP and NOTICE are for this one call.
+    script_env.pop("NOTICE", None)
+    if notice:
+        script_env["NOTICE"] = notice
     token = None
     if token_uuid:
         token = backend.get_object(object_type="token", uuid=token_uuid)

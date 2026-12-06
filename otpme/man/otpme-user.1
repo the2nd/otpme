@@ -136,6 +136,19 @@ It is refused for a user the realm or a site comes with, e.g. the admin; a time 
 Use \fB\-u\fR to disable the user once they were unused for the given time.
 That takes a relative time; a user who was never used counts from when this was set.
 .TP
+\fBauto_delete\fR [\fB\-u\fR] \fIuser\fR \fItime\fR
+Set auto\-delete time.
+The time is written as for \fBauto_disable\fR.
+A relative time counts from when it is set.
+\fB0\fR removes it.
+When the time is over, the master node of the site deletes the user, as \fBdel\fR does, with their tokens.
+It looks every 5 minutes.
+The user goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+It is refused for a user the realm or a site comes with, e.g. the admin.
+Use \fB\-u\fR to delete the user once they were unused for the given time.
+That takes a relative time; a user who was never used counts from when this was set.
+.TP
 .B enable_auto_mount \fIuser\fR
 Enable auto-mount for user.
 .TP
@@ -230,27 +243,27 @@ Show the value of one parameter, as the user sees it after the lookup on unit an
 Set the description of the user.
 Without a description OTPme asks for one and offers the current text for editing.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIuser\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIuser\fR \fR[\fIinfo\fR]
 Set the info text of the user, a free text that may run over several paragraphs.
 Without a text OTPme opens the current one in the editor named by
 .BR EDITOR .
 .br
 An info text is kept per language.
 \fB\-\-language\fR says which one, e.g. \fB\-\-language de\fR.
-Without it the text is stored under \fBinfo\fR, which is the note of the administrator and is never shown to a user.
+Without it the text is stored under \fBinfo\fR, which is the note of the administrator and which the SSO portal never shows.
 .br
 How long such a text may be is
 .B max_info_len
 in
-.BR otpme (7),
-which also says who reads it.
+.BR otpme (7).
+Who reads it says \fBINFO TEXTS\fR there.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIuser\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIuser\fR
 Write the info text of that language to stdout.
 .TP
 \fBshow_info\fR \fIuser\fR
-List the languages the user has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the user, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

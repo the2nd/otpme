@@ -873,7 +873,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_info',
-                    'oargs'             : ['info', 'language'],
+                    'oargs'             : ['info', 'purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -882,7 +882,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'dump_info',
-                    'oargs'             : ['language'],
+                    'oargs'             : ['purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -900,6 +900,16 @@ commands = {
                 'exists'    : {
                     'method'            : 'change_auto_disable',
                     'args'              : ['auto_disable'],
+                    'oargs'             : ['unused'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
+    'auto_delete'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_auto_delete',
+                    'args'              : ['auto_delete'],
                     'oargs'             : ['unused'],
                     'job_type'          : 'process',
                     },
@@ -1188,7 +1198,7 @@ def register_backend():
     # Version 2: the public key is in the index, see
     # OTPmeHost.upgrade_to_2().
     config.register_object_type(object_type="host",
-                            version=2,
+                            version=3,
                             tree_object=True,
                             uniq_name=True,
                             add_after=["node"],

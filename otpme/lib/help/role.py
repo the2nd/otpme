@@ -139,6 +139,14 @@ cmd_help = {
                                 },
                 },
 
+    'auto_delete'           : {
+                    '_cmd_usage_help' : _('Usage: otpme-role auto_delete {role} {time}'),
+                    'cmd'   :   '<|object|> <auto_delete>',
+                    '_help' :   {
+                                    'cmd'                   : _('Change auto delete value (e.g "+30D" or "09:53 13.06.2023", 0 removes it).'),
+                                },
+                },
+
     'enable'    : {
                     '_cmd_usage_help' : _('Usage: otpme-role enable [--share-notify] [--no-share-notify] [--no-persist-mount] {role}'),
                     'cmd'   :   '--share-notify :share_notifications=True: --no-share-notify :share_notifications=False: --no-persist-mount :persist_mount=False: <|object|>',
@@ -322,19 +330,21 @@ cmd_help = {
                 },
 
     'info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-role info [--language <language>] {role} [info]'),
-                    'cmd'   :   '--language :"language": <|object|> ["info"]',
+                    '_cmd_usage_help' : _('Usage: otpme-role info [--purpose <purpose>] [--language <language>] {role} [info]'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|> ["info"]',
                     '_help' :   {
                                     'cmd'                   : _('Set role info'),
+                                    '--purpose <purpose>'   : _('Change info for purpose.'),
                                     '--language <lang>'     : _('Change info for language.'),
                                 },
                 },
 
     'dump_info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-role dump_info [--language <language>] {role}'),
-                    'cmd'   :   '--language :"language": <|object|>',
+                    '_cmd_usage_help' : _('Usage: otpme-role dump_info [--purpose <purpose>] [--language <language>] {role}'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|>',
                     '_help' :   {
                                     'cmd'                   : _('Dump role info'),
+                                    '--purpose <purpose>'   : _('Dump info for purpose.'),
                                     '--language <lang>'     : _('Dump info for language.'),
                                 },
                 },

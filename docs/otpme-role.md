@@ -145,6 +145,14 @@ when the role is enabled. **0** removes it. It is refused for an object
 the realm or a site comes with, e.g. the admin user; a time set on one
 before does nothing.
 
+**auto_delete *role* *time***  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the role, as **del**
+does. It looks every 5 minutes. The role goes to the trash, see
+**auto_delete_objects_to_trash** in **otpme**(7). It is refused for an
+object the realm or a site comes with, e.g. the admin user.
+
 ## Token Assignment
 
 Putting a token into a role can sign the token. The signature says where
@@ -653,16 +661,16 @@ for editing.
 It is an LDAP attribute of the role as well (**description**, from the
 **base** extension), so it is what an LDAP client sees.
 
-**info** \[**--language** *LANG*\] *role* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *role* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current info text is
 opened in the editor specified by the **EDITOR** environment variable.  
 Without **--language** the text is the administrator's own note about
-the object, which no user is ever shown. A text written with a language
-is one for the users of that language: a role named in
+the object, which the SSO portal never shows. A text written with a
+language is one for the users of that language: a role named in
 **device_token_roles** shows it on the SSO portal, in the language of
 whoever is looking, see **otpme**(7).
 
-**dump_info** \[**--language** *LANG*\] *role*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *role*  
 Write one of those texts to stdout, for reading it with something other
 than the editor.  
 **--language** picks which one, the same way as for **info**; without it
@@ -670,9 +678,10 @@ you get the note of the administrator. A language the role has no text
 for gives nothing and is not an error.
 
 **show_info** *role*  
-List the languages the role has a text for, one per line, with the first
-line of the text. The note of the administrator comes first, as **-**.
-An empty text is not listed.  
+List the texts of the role, one per line: the purpose, the language and
+the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Object Changelog

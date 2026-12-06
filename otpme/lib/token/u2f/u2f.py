@@ -21,6 +21,7 @@ except Exception:
 from otpme.lib import oid
 from otpme.lib import config
 from otpme.lib.otpme_acl import denied_msg
+from otpme.lib.otpme_acl import check_acls
 from otpme.lib import backend
 from otpme.lib import otpme_acl
 from otpme.lib.audit import audit_log
@@ -406,6 +407,7 @@ class U2fToken(Token):
         msg = _("U2F token deployed successful.")
         return callback.ok(msg)
 
+    @check_acls(['test'])
     def test(
         self,
         force: bool=False,

@@ -360,11 +360,30 @@ pending. The upgrades so far:
 > gone. It names the objects with **ldap_verify_acls** set to false:
 > they get the attributes in the whitelist and no others now, so set
 > what they need, see **otpme**(7).
+>
+> **18 (0.3.0a296)**  
+> Every user of the realm could run **otpme-token test** on the tokens
+> of others and try their passwords, without a failed login being
+> counted. It needs the ACL **test** now. This adds **test** to the
+> token ACLs of the policy **token_acls**. It gives the ACL to every
+> token whose user has that policy, for the token itself and for the
+> default token of the user. A token policy you made yourself stays as
+> it is.
+>
+> **19 (0.3.0a296)**  
+> Writes the English mail about a new push address into the info of the
+> accessgroup **SSO**, purpose **push_token_change**, as a new site has
+> it. Read it with **otpme-accessgroup dump_info --purpose
+> push_token_change --language en SSO** and change it with **info**. A
+> text you wrote there yourself stays as it is.
 
 It stores the objects of the site in the format of the new version. A
-new version may store an object in another way. The command writes every
-object that is still in the old format. The first run on a site writes
-every object once, and can take a while.
+new version may store an object in another way. For example, the info
+texts got purposes: the texts of the site become its terms of use
+(**sso_terms**), those of the **SSO** access group its recovery mail
+(**recovery_mail**), see **INFO TEXTS** in **otpme**(7). The command
+writes every object that is still in the old format. The first run on a
+site writes every object once, and can take a while.
 
 The site is in maintenance until this is done, see **Maintenance**
 below. While the command runs it switches maintenance on, so nothing
@@ -374,11 +393,13 @@ of its nodes and maintenance ends. Maintenance that was switched on with
 
 The command does not start while a node of the site is offline, has not
 caught up with the master yet, or runs another version; it says which
-node. A disabled node does not count. Nor does it start while the
-cluster is not ready on the master node, for example during a master
-failover. It writes nothing then. If the command fails or is cut short,
-the site stays in maintenance. Run it again; it goes on where it
-stopped.
+node. A disabled node does not count, but it misses the upgrade. So the
+command names it and asks whether to go on without it; the global option
+**-f** skips the question. Update OTPme on such a node before you enable
+it again. Nor does it start while the cluster is not ready on the master
+node, for example during a master failover. It writes nothing then. If
+the command fails or is cut short, the site stays in maintenance. Run it
+again; it goes on where it stopped.
 
 **--all**  
 Look at every object, and not only at those that are known to be in the
@@ -410,28 +431,36 @@ Set the description. Without one OTPme asks and offers the current text
 for editing.  
 Needs the ACL **edit:description**.
 
-**info** \[**--language** *LANG*\] *site* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *site* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current text is
 opened in the editor named by the **EDITOR** environment variable.  
-Without **--language** the text is the administrator's own note about
-the object, which no user is ever shown. A text written for a language
-is the terms of use the SSO portal of the site shows in that language,
-see **sso_confirm_terms** in **otpme**(7). Its first line has to be
-**Version:** *version*, and the version is what is kept on a user who
-accepts. A text without that line is ignored as if there was none, and
-so is an empty one; the command warns about the first. A language
-without a text that counts falls back to the English one. A new site has
-the terms OTPme brings in English, with **Version: 1**.  
+A text is for a purpose and a language, see **INFO TEXTS** in
+**otpme**(7). Without **--purpose** it is about the site itself, and
+without **--language** it is the administrator's own note, which the SSO
+portal never shows.  
+A text of purpose **sso_terms** is the terms of use the SSO portal of
+the site shows in that language, see **sso_confirm_terms** in
+**otpme**(7). Its first line has to be **Version:** *version*, and the
+version is what is kept on a user who accepts. A text without that line
+is ignored as if there was none, and so is an empty one; the command
+warns about the first. A language without a text that counts falls back
+to the English one. A new site has the terms OTPme brings in English,
+with **Version: 1**. For example:
+
+**otpme-site info --purpose sso_terms --language de berlin**
+
 Needs the ACL **edit:info**.
 
-**dump_info** \[**--language** *LANG*\] *site*  
-Print the info text, of that language or the administrator's own.  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *site*  
+Print the info text, of that purpose and language or the administrator's
+own.  
 Needs the ACL **view:info**.
 
 **show_info** *site*  
-List the languages the site has a text for, one per line, with the first
-line of the text. The note of the administrator comes first, as **-**.
-An empty text is not listed.  
+List the texts of the site, one per line: the purpose, the language and
+the first line of the text. The purpose **default** comes first, and in
+it the note of the administrator, as **-**. An empty text is not
+listed.  
 Needs the ACL **view:info**.
 
 ## Maintenance

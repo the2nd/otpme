@@ -356,7 +356,7 @@ for editing. Each site keeps its own description of the realm: it can be
 set on any site, and the sync does not change it.  
 Needs the ACL **edit:description**.
 
-**info** \[**--language** *LANG*\] *realm* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *realm* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current text is
 opened in the editor named by the **EDITOR** environment variable, or in
 vim; that reads the text first and needs **view:info** as well. Without
@@ -366,15 +366,16 @@ well. The info is set on the master site and comes to the other sites
 with the sync; another site refuses it.  
 Needs the ACL **edit:info**.
 
-**dump_info** \[**--language** *LANG*\] *realm*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *realm*  
 Write one of those texts to stdout. **--language** picks which one;
 without it you get the note of the administrator.  
 Needs the ACL **view:info**.
 
 **show_info** *realm*  
-List the languages the realm has a text for, one per line, with the
-first line of the text. The note of the administrator comes first, as
-**-**. An empty text is not listed.  
+List the texts of the realm, one per line: the purpose, the language and
+the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 **touch *realm***  

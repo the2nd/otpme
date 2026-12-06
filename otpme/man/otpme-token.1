@@ -290,6 +290,10 @@ Do not persist new share mounts on hosts.
 .TP
 \fBdisable\fR [\fB\-\-share\-notify\fR|\fB\-\-no\-share\-notify\fR] \fR[\fB\-\-no\-persist\-mount\fR] \fItoken\fR
 Disable a token without deleting it.
+.br
+The user can enable it again in the SSO portal.
+To stop that, for example for a stolen key, also run \fBdisable_portal_mgmt\fR, see
+.BR "SSO Portal" .
 .RS
 .TP
 .B \-\-share\-notify
@@ -363,6 +367,19 @@ It is refused for a token of a user the realm or a site comes with, e.g. the adm
 Use \fB\-u\fR to disable the token once it was unused for the given time.
 That takes a relative time; a token that was never used counts from when this was set.
 .TP
+\fBauto_delete\fR [\fB\-u\fR] \fItoken\fR \fItime\fR
+Set auto\-delete time.
+The time is written as for \fBauto_disable\fR.
+A relative time counts from when it is set.
+\fB0\fR removes it.
+When the time is over, the master node of the site deletes the token, as \fBdel\fR does.
+It looks every 5 minutes.
+The token goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+It is refused for a token of a user the realm or a site comes with, e.g. the admin.
+Use \fB\-u\fR to delete the token once it was unused for the given time.
+That takes a relative time; a token that was never used counts from when this was set.
+.TP
 .B description \fItoken\fR \fR[\fIdescription\fR]
 Set the description of the token.
 Without one OTPme asks and offers the current text for editing.
@@ -372,7 +389,7 @@ Set the name of the device this token lives on, e.g. the phone or the security k
 .br
 The SSO portal asks the user for it when they add a token there and shows it in the list, so that somebody with three security keys can tell them apart.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fItoken\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fItoken\fR \fR[\fIinfo\fR]
 Set the info text of the token.
 Without a text OTPme opens the current one in the editor named by
 .BR EDITOR .
@@ -380,12 +397,12 @@ Without a text OTPme opens the current one in the editor named by
 An info text is kept per language.
 \fB\-\-language\fR says which one; without it the text is stored under \fBinfo\fR, which is the note of the administrator.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fItoken\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fItoken\fR
 Write the info text of that language to stdout.
 .TP
 \fBshow_info\fR \fItoken\fR
-List the languages the token has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the token, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.
@@ -403,6 +420,12 @@ Almost every type has it.
 and
 .B tiqr
 do not: both need a browser and a device that answers it, which a command line cannot stand in for.
+.br
+Needs the ACL \fBtest\fR.
+A wrong password here is not counted as a failed login, so not everybody may do it.
+The token itself and the default token of its user get the ACL from the policy \fBtoken_acls\fR, see
+.BR otpme\-policy (1).
+For a link token, the ACL of the link counts, not that of the token it points to.
 .TP
 \fBtemp_password\fR [\fB\-\-generate\fR] [\fB\-\-duration\fR \fItime\fR] [\fB\-\-remove\fR] [\fB\-\-weak\-password\fR] \fItoken\fR \fR[\fIpassword\fR]
 Give the token a second password that works for a while, next to the one it has.
@@ -476,6 +499,28 @@ The same, counted from the last time the copy was used.
 \fB0\fR again means never.
 .br
 Both are checked on the host, and only while nobody of that user is logged in; what is past its time is deleted.
+.SS SSO Portal
+.TP
+.B disable_portal_mgmt \fItoken\fR
+The user may only delete the token in the SSO portal, nothing else.
+The portal does not enable or disable it, does not change its PIN, password or push address, and does not make it the default token.
+If it is the login token, the user cannot deploy it again or replace it by a recovery.
+.br
+Logging in with the token still works.
+.br
+Needs the ACL \fBdisable:portal_mgmt\fR.
+.TP
+.B enable_portal_mgmt \fItoken\fR
+The user may manage the token in the portal again.
+Every token starts like this.
+.br
+Needs the ACL \fBenable:portal_mgmt\fR.
+.PP
+\fBshow_config\fR shows it as \fBPORTAL_MGMT\fR, with the ACL \fBview:portal_mgmt\fR.
+.PP
+A token with \fBsso_deploy\fR, see
+.BR "Password Token" ,
+is still deployed: the administrator asked for it.
 .SS Session
 .TP
 .B enable_session_keep \fItoken\fR
@@ -1042,6 +1087,9 @@ For testing a RADIUS setup without a client.
 .B enable_sso_deploy \fItoken\fR \fR[\fIdeploy_token_type\fR]
 Let the user deploy a real token for themselves at their first login on the SSO portal.
 The password token is what gets them in that once.
+It has to be the SSO token, the one \fBdefault_sso_token_name\fR names: the portal deploys no other.
+OTPme warns when the name is not the one of the site of the token.
+The new token takes its place, with its name, roles and access groups.
 .I deploy_token_type
 picks the type they get, so they are not asked.
 .TP
@@ -1142,6 +1190,24 @@ the mail address, if it is sent by mail, else empty.
 The OTP is in \fBOTP\fR.
 It is not an argument, as every user of the node can see those.
 .PP
+Sometimes there is no OTP but a text for the user, in \fBNOTICE\fR, and \fBOTP\fR is empty.
+This happens when the OTPs of the token go to another address now: the notice goes to the old one.
+Its text can be changed, see \fBpush_token_change\fR in \fBINFO TEXTS\fR in
+.BR otpme (7).
+Send the text as it is.
+A script that fails on it does no harm, OTPme only logs it.
+For example, in a script for SMS:
+.PP
+.RS
+.nf
+if [ \-n "$NOTICE" ] ; then
+	text="$NOTICE"
+else
+	text="Your one\-time password: $OTP"
+fi
+.fi
+.RE
+.PP
 The script of \fBdefault_otp_push_script\fR also gets the access data of the gateway, in \fBAPI_URL\fR, \fBAPI_USERNAME\fR, \fBAPI_KEY\fR and \fBAPI_PASSWORD\fR.
 They are the parameters \fBpush_token_api_url\fR and so on, see
 .BR otpme (7).
@@ -1159,6 +1225,13 @@ Set the script that sends the OTP, e.g. \fBscripts/send_otp.sh\fR.
 Needs the ACL \fBassign\fR on the script.
 .br
 Without options it is called as above, which is the same as \fB%USERNAME %PHONE_NUMBER %MAIL [OTP]\fR: \fB%\fINAME\fR is an argument, \fB[\fINAME\fB]\fR an environment variable.
+.br
+\fB%OTP\fR is refused, use \fB[OTP]\fR: every user of the node can see the arguments.
+.br
+The script of \fBdefault_otp_push_script\fR takes only the names \fBUSERNAME\fR, \fBPHONE_NUMBER\fR, \fBMAIL\fR and \fBOTP\fR as options, no words of their own.
+It gets the access data of the gateway, from \fBpush_token_api_url\fR, \fBpush_token_api_username\fR, \fBpush_token_api_key\fR, \fBpush_token_api_password\fR and the \fBsmtp_relay_*\fR parameters, see above.
+So it sends only to the address that \fBpush_target\fR gives.
+A token whose options break these rules sends no OTP until its \fBpush_script\fR is set again.
 .TP
 .B push_target \fItoken\fR \fBmail\fR|\fBsms\fR \fR[\fItarget\fR] [\fIaddress\fR]
 Set how the OTP is sent, and where to.
@@ -1178,12 +1251,16 @@ Only for \fBmail\fR.
 .B mobile
 The phone number of the user, from the attribute \fBmobile\fR.
 Only for \fBsms\fR, and the default there.
+The script gets it as \fB+491701234567\fR.
+If the attribute has no valid number, no OTP is sent.
+Nor if it starts with one of \fBpush_token_phone_blocked_prefixes\fR, or with none of \fBpush_token_phone_prefixes\fR when there are some, whoever set the number.
 .TP
 .B custom
 The \fIaddress\fR, which is kept in the token.
-A phone number has to be like \fB+491701234567\fR.
+A phone number has to be like \fB+491701234567\fR or \fB00491701234567\fR, or like \fB01701234567\fR with \fBpush_token_phone_country_code\fR.
+It is kept as \fB+491701234567\fR.
 .br
-An admin may always set one, others only with \fBpush_token_custom_address\fR, and a phone number only if it starts with one of \fBpush_token_phone_prefixes\fR.
+An admin may always set one, others only with \fBpush_token_custom_address\fR, and a phone number only if it starts with one of \fBpush_token_phone_prefixes\fR and not with one of \fBpush_token_phone_blocked_prefixes\fR.
 .RE
 .IP
 With \fBpush_token_mail_attribute\fR or \fBpush_token_phone_attribute\fR the OTP always goes to the address in that attribute of the user, and there is no target to choose.
@@ -1202,6 +1279,7 @@ See the password token above for \fB\-\-weak\-password\fR.
 .B test \fItoken\fR
 Asks for the push password and sends an OTP, to test the script.
 No login takes that OTP.
+Needs the ACL \fBtest\fR, like every token.
 .SS FIDO2
 .TP
 .B uv \fItoken\fR \fIuv\fR
@@ -1341,14 +1419,15 @@ It prints a QR code to scan; \fB\-\-no\-qrcode\fR leaves it out.
 The QR code again, for a second phone or a scan that went wrong.
 .SS Letting the user set up their own
 .TP
-.B otpme-token \-\-type password add alice/start
-A password token.
+.B otpme-token \-\-type password add alice/sso\-example.org\-berlin
+A password token with the name of the SSO token, see \fBdefault_sso_token_name\fR in
+.BR otpme (7).
 OTPme makes the password up and prints it; \fB\-\-password\fR sets one of your own.
 Something has to get the user in the first time.
 .TP
-.B otpme-token \-\-type password enable_sso_deploy alice/start fido2
+.B otpme-token \-\-type password enable_sso_deploy alice/sso\-example.org\-berlin fido2
 At their first login on the SSO portal, alice registers a security key for herself.
-Then the password token can go.
+The key takes the place of the password token, with its name, its roles and its access groups.
 .SS Helping somebody out
 .TP
 .B otpme-token temp_password \-\-generate \-\-duration 8h alice/login
@@ -1422,7 +1501,7 @@ A token has the hooks every object type has, and these; a command of another nam
 .PP
 .na
 .nh
-add_dynamic_group, add_sign, change_2f_token\ (2f_token), change_auth_script\ (auth_script), change_counter_check_range\ (counter_check_range), change_encrypt_public_key\ (encrypt_public_key), change_key_type\ (key_type), change_mode\ (mode), change_offline_expiry\ (offline_expiry), change_offline_unused_expiry\ (offline_unused_expiry), change_password\ (password), change_pin\ (pin), change_push_script\ (push_script), change_push_target\ (push_target), change_sign_public_key\ (sign_public_key), change_ssh_public_key\ (ssh_public_key), change_timedrift_tolerance\ (timedrift_tolerance), change_validity_time\ (validity_time), del_sign, deploy, disable_2f_token\ (disable_2f), disable_auth_script, disable_mschap, disable_offline, disable_pin, disable_session_keep, disable_sso_deploy, dump_token_data, enable_2f_token\ (enable_2f), enable_auth_script, enable_mschap, enable_offline, enable_pin, enable_session_keep, enable_sso_deploy, encrypt_public_key, gen_mschap, gen_qrcode, get_otp, key_type, move, remove_dynamic_group, resync, set_config_parameter\ (config), set_temp_password\ (temp_password), set_token_data, show_pin, show_secret, sign_public_key, ssh_public_key.
+add_dynamic_group, add_sign, change_2f_token\ (2f_token), change_auth_script\ (auth_script), change_counter_check_range\ (counter_check_range), change_encrypt_public_key\ (encrypt_public_key), change_key_type\ (key_type), change_mode\ (mode), change_offline_expiry\ (offline_expiry), change_offline_unused_expiry\ (offline_unused_expiry), change_password\ (password), change_pin\ (pin), change_push_script\ (push_script), change_push_target\ (push_target), change_sign_public_key\ (sign_public_key), change_ssh_public_key\ (ssh_public_key), change_timedrift_tolerance\ (timedrift_tolerance), change_validity_time\ (validity_time), del_sign, deploy, disable_2f_token\ (disable_2f), disable_auth_script, disable_mschap, disable_offline, disable_pin, disable_portal_mgmt, disable_session_keep, disable_sso_deploy, dump_token_data, enable_2f_token\ (enable_2f), enable_auth_script, enable_mschap, enable_offline, enable_pin, enable_portal_mgmt, enable_session_keep, enable_sso_deploy, encrypt_public_key, gen_mschap, gen_qrcode, get_otp, key_type, move, remove_dynamic_group, resync, set_config_parameter\ (config), set_temp_password\ (temp_password), set_token_data, show_pin, show_secret, sign_public_key, ssh_public_key.
 .hy
 .ad
 .RE

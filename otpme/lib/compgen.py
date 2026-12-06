@@ -368,6 +368,12 @@ def language_values(object_type):
         pass
     return languages
 
+def purpose_values(object_type):
+    """ The info purposes of the type, see info_purposes.py. The
+    object is not named yet where --purpose stands. """
+    from otpme.lib import info_purposes
+    return info_purposes.get_type_purposes(object_type)
+
 def sub_type_values(command):
     """ The types a command knows, e.g. the token types of otpme-token.
 
@@ -523,6 +529,7 @@ PARAMETER_VALUE_SOURCES = {
                     'object_types'          : object_type_values,
                     'output_fields'         : table_header_values,
                     'policy_types'          : policy_type_values,
+                    'purpose'               : purpose_values,
                     'signer_type'           : signer_type_values,
                     'sort_by'               : table_header_values,
                     'token_type'            : token_type_values,

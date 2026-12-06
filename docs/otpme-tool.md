@@ -926,9 +926,11 @@ Restore one object from its backup file, through the management daemon.
 Only an object of this realm and site, and the realm and its sites
 themselves; the objects of another site are restored on that site, or
 all at once with **-d**. If the object exists, you are asked before it
-is written over. It runs on the master node, and the file has to come
-from a backup of that node, see **backup** above; a backup of another
-node ends in **Failed to decrypt object config**. Needs admin rights.
+is written over. An **auto_delete** time that is over is removed, else
+hostd would delete the object again; a time that is not over stays. It
+runs on the master node, and the file has to come from a backup of that
+node, see **backup** above; a backup of another node ends in **Failed to
+decrypt object config**. Needs admin rights.
 
 ## Benchmark
 

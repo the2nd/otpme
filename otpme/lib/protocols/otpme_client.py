@@ -4201,6 +4201,9 @@ class OTPmeClient1(OTPmeClientBase):
             command = "auth_login"
             command_args['username'] = self.username
             command_args['rsp_hash_type'] = self.rsp_hash_type
+            # The offline tokens come back in the versions this code
+            # reads, as a sync does it.
+            command_args['config_versions'] = config.get_config_versions()
         elif self.unlock:
             command = "auth_unlock"
             command_args['username'] = self.username

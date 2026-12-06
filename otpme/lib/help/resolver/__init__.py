@@ -82,6 +82,15 @@ cmd_help = {
                                 },
                 },
 
+    'auto_delete'           : {
+                    '_cmd_usage_help' : _('Usage: otpme-resolver auto_delete [-u] {resolver} {time}'),
+                    'cmd'   :   '-u :unused=True: <|object|> <auto_delete>',
+                    '_help' :   {
+                                    'cmd'                   : _('Change auto delete value (e.g "+30D" or "09:53 13.06.2023", 0 removes it).'),
+                                    '-u'                    : _('Delete object if it was unused for the given time.'),
+                                },
+                },
+
     'enable'    : {
                     '_cmd_usage_help' : _('Usage: otpme-resolver enable {resolver}'),
                     'cmd'   :   '<|object|>',
@@ -236,19 +245,21 @@ cmd_help = {
                 },
 
     'info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-resolver info [--language <language>] {resolver} [info]'),
-                    'cmd'   :   '--language :"language": <|object|> ["info"]',
+                    '_cmd_usage_help' : _('Usage: otpme-resolver info [--purpose <purpose>] [--language <language>] {resolver} [info]'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|> ["info"]',
                     '_help' :   {
                                     'cmd'                   : _('Set resolver info'),
+                                    '--purpose <purpose>'   : _('Change info for purpose.'),
                                     '--language <lang>'     : _('Change info for language.'),
                                 },
                 },
 
     'dump_info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-resolver dump_info [--language <language>] {resolver}'),
-                    'cmd'   :   '--language :"language": <|object|>',
+                    '_cmd_usage_help' : _('Usage: otpme-resolver dump_info [--purpose <purpose>] [--language <language>] {resolver}'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|>',
                     '_help' :   {
                                     'cmd'                   : _('Dump resolver info'),
+                                    '--purpose <purpose>'   : _('Dump info for purpose.'),
                                     '--language <lang>'     : _('Dump info for language.'),
                                 },
                 },

@@ -188,6 +188,14 @@ The units are **s**, **m**, **h**, **D**, **W**, **M** and **Y**, see
 when the VLAN is enabled. **0** removes it.  
 Needs **edit:auto_disable**.
 
+**auto_delete *vlan* *time***  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the VLAN, as **del**
+does. It looks every 5 minutes. The VLAN goes to the trash, see
+**auto_delete_objects_to_trash** in **otpme**(7).  
+Needs **edit:auto_delete**.
+
 ## Members
 
 A member is named by the VLAN, see **DESCRIPTION**. An object can be a
@@ -459,7 +467,7 @@ Set the description. Without one OTPme asks and offers the current text
 for editing.  
 Needs the ACL **edit:description**.
 
-**info** \[**--language** *LANG*\] *vlan* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *vlan* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current info text is
 opened in the editor named by the **EDITOR** environment variable.  
 Without **--language** the text is the administrator's own note. Nothing
@@ -467,15 +475,16 @@ shows the info of a VLAN to a user, so a text for a language stays a
 note as well.  
 Needs the ACL **edit:info**.
 
-**dump_info** \[**--language** *LANG*\] *vlan*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *vlan*  
 Write one of those texts to stdout. **--language** picks which one;
 without it you get the note of the administrator.  
 Needs the ACL **view:info**.
 
 **show_info** *vlan*  
-List the languages the VLAN has a text for, one per line, with the first
-line of the text. The note of the administrator comes first, as **-**.
-An empty text is not listed.  
+List the texts of the VLAN, one per line: the purpose, the language and
+the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Export and Cleanup

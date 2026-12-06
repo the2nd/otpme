@@ -553,6 +553,7 @@ class YubikeyhmacToken(Token):
                                 otp_len=self.otp_len)
             return [otp]
 
+    @check_acls(['test'])
     def test(self, callback: JobCallback=default_callback, **kwargs):
         """ Test if smartcard connected to the client can be verfied. """
         ok_message = _("Token verified successful: {token_path}")

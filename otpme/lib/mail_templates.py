@@ -4,9 +4,12 @@
 
 A mail is one text: its first line is the subject, then an empty line,
 then the body. That is how it is stored where an administrator can
-change it -- the info of the SSO accessgroup holds the recovery mail,
-one text per language -- and the default below is written into that
-info in English when a site is created.
+change it: the info of the SSO accessgroup holds the recovery mail
+(purpose recovery_mail) and the notice about a new push address
+(purpose push_token_change), one text per language, see
+info_purposes.py. The default recovery mail is written into that info
+in English when a site is created; the notice is not, the one shipped
+here is used until an administrator writes one.
 
 The strings here are marked with _l() rather than _(), see
 config.get_translation(): they are read by whoever gets the mail, not
@@ -33,6 +36,24 @@ RECOVERY_MAIL_PLACEHOLDERS = [
                             'minutes',
                             'reset_url',
                             ]
+
+# What the notice about a new push address may name. <address> is the
+# old one: a mail address as it is, a number masked.
+PUSH_TOKEN_CHANGE_PLACEHOLDERS = [
+                            'user_name',
+                            'token',
+                            'address',
+                            ]
+
+def default_push_token_change(language="en"):
+    """ The notice about a new push address as it is shipped, in the
+    given language. It goes to the old address, and to the mail and the
+    recovery mail of the user when that was a number. An SMS gets the
+    body alone. """
+    _l = config.get_translation(language)
+    subject = _l("Your one-time passwords are sent to another address")
+    body = _l("The one-time passwords of the token '{token}' are no longer sent to {address}. If you did not change this, please contact your administrator.")
+    return f"{subject}\n\n{body}"
 
 def default_recovery_mail(language="en"):
     """ The recovery mail as it is shipped, in the given language. """

@@ -350,6 +350,7 @@
                     enabled: !!t.enabled,
                     onChange: (desired) => toggleDeviceToken(t.name, desired),
                     fallbackError: getPageI18n().labelFailedToggleDeviceToken || 'Failed to update device token.',
+                    lockedReason: t.portal_mgmt === false ? portalMgmtOffReason() : null,
                 }));
                 const delBtn = document.createElement('button');
                 delBtn.type = 'button';
@@ -545,7 +546,7 @@
                     enabled: !!p.enabled,
                     onChange: (desired) => togglePasskey(p.name, desired),
                     fallbackError: i18n.labelFailedTogglePasskey || 'Failed to update passkey.',
-                    lockedReason: p.is_current ? noDisableReason() : null,
+                    lockedReason: toggleLockedReason(p),
                 }));
                 const btn = document.createElement('button');
                 btn.type = 'button';
@@ -1059,7 +1060,7 @@
                         onChange: (desired) => toggleFido2Token(t.name, desired),
                         fallbackError: i18n.labelFailedToggleFido2
                                 || 'Failed to update security key.',
-                        lockedReason: t.is_current ? noDisableReason() : null,
+                        lockedReason: toggleLockedReason(t),
                     }));
                     const promoteBtn = document.createElement('button');
                     promoteBtn.type = 'button';
@@ -1072,7 +1073,7 @@
                                         errorId: 'fido2Error'}));
                     // Not while an administrator's token holds the role:
                     // promote_token refuses to rename it.
-                    if (ssoToken.managed) actions.appendChild(promoteBtn);
+                    if (ssoToken.managed && t.portal_mgmt !== false) actions.appendChild(promoteBtn);
                     const delBtn = document.createElement('button');
                     delBtn.type = 'button';
                     delBtn.className = 'btn btn-secondary btn-small';
@@ -1113,6 +1114,21 @@
         return i18n.labelCurrentTokenNoDisable
                 || 'You are signed in with this one. Sign in with another '
                     + 'factor to switch it off.';
+    }
+
+    // otpme-token disable_portal_mgmt: the portal may only delete the
+    // token. ssod refuses everything else anyway.
+    function portalMgmtOffReason() {
+        const i18n = getPageI18n();
+        return i18n.labelPortalMgmtOff
+                || 'Your administrator manages this token. You can only '
+                    + 'delete it here.';
+    }
+
+    // Why the enable toggle of a token is locked, or null.
+    function toggleLockedReason(t) {
+        if (t.portal_mgmt === false) return portalMgmtOffReason();
+        return t.is_current ? noDisableReason() : null;
     }
 
     // Turn a control off with a reason the user can read. The server
@@ -1319,7 +1335,9 @@
                 pinBtn.addEventListener('click',
                     () => openTiqrPinBox(t.name, t.device_name || t.name,
                                         t.pin_required && !t.has_pin));
-                actions.appendChild(pinBtn);
+                actions.appendChild(t.portal_mgmt === false
+                        ? lockControl(pinBtn, portalMgmtOffReason())
+                        : pinBtn);
                 // The SSO token stays enabled and stays put. Everything
                 // else can be switched off, removed, or promoted.
                 if (!t.is_sso_token) {
@@ -1327,7 +1345,7 @@
                         enabled: !!t.enabled,
                         onChange: (desired) => toggleTiqrToken(t.name, desired),
                         fallbackError: i18n.labelFailedToggleTiqr || 'Failed to update phone.',
-                        lockedReason: t.is_current ? noDisableReason() : null,
+                        lockedReason: toggleLockedReason(t),
                     }));
                     const promoteBtn = document.createElement('button');
                     promoteBtn.type = 'button';
@@ -1340,7 +1358,7 @@
                                         errorId: 'tiqrError'}));
                     // Not while an administrator's token holds the role:
                     // promote_token refuses to rename it.
-                    if (ssoToken.managed) actions.appendChild(promoteBtn);
+                    if (ssoToken.managed && t.portal_mgmt !== false) actions.appendChild(promoteBtn);
                     const delBtn = document.createElement('button');
                     delBtn.type = 'button';
                     delBtn.className = 'btn btn-secondary btn-small';
@@ -1696,13 +1714,15 @@
                 pinBtn.textContent = i18n.labelChangePinBtn || 'Change PIN';
                 pinBtn.addEventListener('click',
                     () => openTotpPinBox(t.name, t.device_name || t.name));
-                actions.appendChild(pinBtn);
+                actions.appendChild(t.portal_mgmt === false
+                        ? lockControl(pinBtn, portalMgmtOffReason())
+                        : pinBtn);
                 if (!t.is_sso_token) {
                     actions.appendChild(buildEnableToggle({
                         enabled: !!t.enabled,
                         onChange: (desired) => toggleTotpToken(t.name, desired),
                         fallbackError: i18n.labelFailedToggleTotp || 'Failed to update authenticator app.',
-                        lockedReason: t.is_current ? noDisableReason() : null,
+                        lockedReason: toggleLockedReason(t),
                     }));
                     const promoteBtn = document.createElement('button');
                     promoteBtn.type = 'button';
@@ -1715,7 +1735,7 @@
                                         errorId: 'totpError'}));
                     // Not while an administrator's token holds the role:
                     // promote_token refuses to rename it.
-                    if (ssoToken.managed) actions.appendChild(promoteBtn);
+                    if (ssoToken.managed && t.portal_mgmt !== false) actions.appendChild(promoteBtn);
                     const delBtn = document.createElement('button');
                     delBtn.type = 'button';
                     delBtn.className = 'btn btn-secondary btn-small';
@@ -2093,19 +2113,26 @@
         li.appendChild(label);
         const actions = document.createElement('span');
         actions.className = 'device-token-actions';
-        actions.appendChild(pushButton(i18n.labelPushTargetBtn || 'Change address',
-                () => openPushBox({pushTarget: {name: t.name, label: name}})));
-        actions.appendChild(pushButton(i18n.labelPushPasswordBtn || 'Change Password',
-                () => openPushBox({pushPassword: {name: t.name, label: name}})));
+        const targetBtn = pushButton(i18n.labelPushTargetBtn || 'Change address',
+                () => openPushBox({pushTarget: {name: t.name, label: name}}));
+        const passwordBtn = pushButton(i18n.labelPushPasswordBtn || 'Change Password',
+                () => openPushBox({pushPassword: {name: t.name, label: name}}));
+        if (t.portal_mgmt === false) {
+            actions.appendChild(lockControl(targetBtn, portalMgmtOffReason()));
+            actions.appendChild(lockControl(passwordBtn, portalMgmtOffReason()));
+        } else {
+            actions.appendChild(targetBtn);
+            actions.appendChild(passwordBtn);
+        }
         if (!t.is_sso_token) {
             actions.appendChild(buildEnableToggle({
                 enabled: !!t.enabled,
                 onChange: (desired) => togglePushToken(t.name, desired),
                 fallbackError: i18n.labelFailedTogglePush || 'Failed to update push token.',
-                lockedReason: t.is_current ? noDisableReason() : null,
+                lockedReason: toggleLockedReason(t),
             }));
             // Not while an administrator's token holds the role.
-            if (ssoToken.managed) {
+            if (ssoToken.managed && t.portal_mgmt !== false) {
                 actions.appendChild(pushButton(i18n.labelMakeSsoToken || 'Make default token',
                         () => promoteToken(t.name, name, ssoToken,
                                         {statusId: 'pushStatus',

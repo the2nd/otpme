@@ -38,14 +38,13 @@ TIQR_ENROLL_ERROR = 101
 # tiqr's own SECURITY.md puts the burden of limiting guesses on the
 # server, and this is where the guesses arrive.
 #
-# This limit is the whole of that burden: there is no per-challenge
-# attempt counter, because counting would mean writing cluster-visible
-# state from an unauthenticated endpoint (see the note in
-# otpme/lib/token/tiqr/tiqr.py). What the default leaves an attacker is
-# 30 tries a minute against a six digit response, for the
-# tiqr_challenge_expiry seconds a challenge lives -- 90 guesses per
-# challenge at the three minute default, each worth one in a million.
-# Lower it, or shorten the expiry, if that is not the margin you want.
+# This limit is per address. Spread over many, it is the failed login
+# count of the user that ends the guessing: authd counts each wrong
+# answer in the SSO accessgroup and blocks at its max_fail (see the
+# note in otpme/lib/token/tiqr/tiqr.py). authd takes the answers from
+# the portal only, so neither can be skipped. Per address the default
+# leaves 30 tries a minute against a six digit response, each worth
+# one in a million.
 _RATE_LIMIT_TIQR = "30/minute"
 
 
@@ -221,9 +220,13 @@ def auth():
     # have authenticated: authd checks it against the challenge.
     authd_conn = None
     try:
-        # Inside the try: on an SSO host connecting does the preauth
-        # check, which fails for an unknown identity.
-        authd_conn = get_authd_conn(username=command_args['identity_id'])
+        # Without a username: on an SSO host (not a node) the preauth
+        # looks the user up and refuses an unknown or disabled one, and
+        # that refusal came back as INVALID_REQUEST where a known user
+        # gets INVALID_RESPONSE -- anyone could ask which names exist.
+        # tiqr_auth_response takes the identity from its arguments and
+        # needs no user on the connection.
+        authd_conn = get_authd_conn(username=None)
         status, \
         status_code, \
         response, \

@@ -144,6 +144,15 @@ Needs \fBtouch\fR.
 Set auto\-disable time, e.g. \fB+30D\fR or \fB"09:53 13.06.2023"\fR; \fB0\fR removes it.
 .br
 Needs \fBedit:auto_disable\fR.
+.TP
+.B auto_delete \fIswbundle\fR \fItime\fR
+Set auto\-delete time, e.g. \fB+30D\fR or \fB"09:53 13.06.2023"\fR; \fB0\fR removes it.
+When the time is over, the master node of the site deletes the bundle, as \fBdel\fR does.
+It looks every 5 minutes.
+The bundle goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+.br
+Needs \fBedit:auto_delete\fR.
 .hy
 .ad
 .SS Packages

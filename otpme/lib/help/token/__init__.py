@@ -174,6 +174,15 @@ cmd_help = {
                                 },
                 },
 
+    'auto_delete'           : {
+                    '_cmd_usage_help' : _('Usage: otpme-token auto_delete [-u] {token} {time}'),
+                    'cmd'   :   '-u :unused=True: <|object|> <auto_delete>',
+                    '_help' :   {
+                                    'cmd'                   : _('Change auto delete value (e.g "+30D" or "09:53 13.06.2023", 0 removes it).'),
+                                    '-u'                    : _('Delete object if it was unused for the given time.'),
+                                },
+                },
+
     'rename'    : {
                     '_cmd_usage_help' : _('Usage: otpme-token rename {token} {new_name}'),
                     'cmd'   :   '<|object|> <"new_name">',
@@ -358,19 +367,21 @@ cmd_help = {
                 },
 
     'info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-token info [--language <language>] {token} [info]'),
-                    'cmd'   :   '--language :"language": <|object|> ["info"]',
+                    '_cmd_usage_help' : _('Usage: otpme-token info [--purpose <purpose>] [--language <language>] {token} [info]'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|> ["info"]',
                     '_help' :   {
                                     'cmd'                   : _('Set token info'),
+                                    '--purpose <purpose>'   : _('Change info for purpose.'),
                                     '--language <lang>'     : _('Change info for language.'),
                                 },
                 },
 
     'dump_info'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-token dump_info [--language <language>] {token}'),
-                    'cmd'   :   '--language :"language": <|object|>',
+                    '_cmd_usage_help' : _('Usage: otpme-token dump_info [--purpose <purpose>] [--language <language>] {token}'),
+                    'cmd'   :   '--purpose :"purpose": --language :"language": <|object|>',
                     '_help' :   {
                                     'cmd'                   : _('Dump token info'),
+                                    '--purpose <purpose>'   : _('Dump info for purpose.'),
                                     '--language <lang>'     : _('Dump info for language.'),
                                 },
                 },
@@ -558,6 +569,24 @@ cmd_help = {
                     'cmd'   :   '<|object|> <"auth_script"> ["script_options"]',
                     '_help' :   {
                                     'cmd'                   : _('Change token authorization script.'),
+                                },
+                },
+
+
+    'enable_portal_mgmt'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-token enable_portal_mgmt {token}'),
+                    'cmd'   :   '<|object|>',
+                    '_help' :   {
+                                    'cmd'                   : _('Let the user manage the token in the SSO portal.'),
+                                },
+                },
+
+
+    'disable_portal_mgmt'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-token disable_portal_mgmt {token}'),
+                    'cmd'   :   '<|object|>',
+                    '_help' :   {
+                                    'cmd'                   : _('The SSO portal may only delete the token.'),
                                 },
                 },
 

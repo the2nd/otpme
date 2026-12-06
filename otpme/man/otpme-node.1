@@ -172,6 +172,19 @@ A relative time counts from when it is set, and again from when the node is enab
 It is refused for an object the realm or a site comes with, e.g. the admin user; a time set on one before does nothing.
 Use \fB\-u\fR to disable the node once it was unused for the given time.
 That takes a relative time; a node that was never used counts from when this was set.
+.TP
+\fBauto_delete\fR [\fB\-u\fR] \fInode\fR \fItime\fR
+Set auto\-delete time.
+The time is written as for \fBauto_disable\fR.
+A relative time counts from when it is set.
+\fB0\fR removes it.
+When the time is over, the master node of the site deletes the node, as \fBdel\fR does.
+It looks every 5 minutes.
+The node goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+It is refused for an object the realm or a site comes with, e.g. the admin user.
+Use \fB\-u\fR to delete the node once it was unused for the given time.
+That takes a relative time; a node that was never used counts from when this was set.
 .SS Token and Role Assignment
 A token is named by its path, \f(BIuser\fB/\f(BItoken\fR.
 A role is named by its name, which is looked for in the site of the node, or as \f(BIsite\fB/\f(BIrole\fR to take one from another site of the realm.
@@ -670,24 +683,24 @@ So this answers what applies, where \fBshow_config\fR answers what was set here.
 Set the description.
 Without one OTPme asks and offers the current text for editing.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fInode\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fInode\fR \fR[\fIinfo\fR]
 Set free-form info text.
 If \fIinfo\fR is omitted, the current info text is opened in the editor named by the \fBEDITOR\fR environment variable.
 .br
 Without
 .B \-\-language
-the text is the administrator's own note, which no user is ever shown.
+the text is the administrator's own note, which the SSO portal never shows.
 A text can be written for a language as well, for the places that show such a text to a user; nothing shows the info of a node, so for a node it stays a note either way.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fInode\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fInode\fR
 Write one of those texts to stdout, for reading it with something other than the editor.
 .br
 \fB\-\-language\fR picks which one; without it you get the note of the administrator.
 A language the node has no text for gives nothing and is not an error.
 .TP
 \fBshow_info\fR \fInode\fR
-List the languages the node has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the node, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

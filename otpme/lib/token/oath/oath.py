@@ -448,6 +448,7 @@ class OathToken(Token):
                 callback.send(msg)
         return True
 
+    @check_acls(['test'])
     def test(
         self,
         password: Union[str,None]=None,

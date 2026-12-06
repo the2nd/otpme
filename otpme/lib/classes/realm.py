@@ -391,7 +391,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_info',
-                    'oargs'             : ['info', 'language'],
+                    'oargs'             : ['info', 'purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -400,7 +400,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'dump_info',
-                    'oargs'             : ['language'],
+                    'oargs'             : ['purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -551,6 +551,10 @@ def get_value_acls(split=False, **kwargs):
     # read one, and the objects below it stop their lookup at the site.
     # So neither set:config nor config:<parameter> is ever asked for.
     set_acls.remove("config")
+    # A realm holds everything and never deletes itself, see
+    # Realm.auto_delete_supported.
+    read_acls.remove("auto_delete")
+    edit_acls.remove("auto_delete")
     # Get extension value ACLs.
     value_acls = utils.get_value_acls("realm")
     for a in value_acls:
@@ -760,7 +764,7 @@ def register_backend():
     class_getter = lambda: Realm
     # Register object to config.
     config.register_object_type(object_type="realm",
-                            version=1,
+                            version=2,
                             tree_object=True,
                             add_before=["site"],
                             sync_before=["site"],
@@ -780,6 +784,9 @@ def register_backend():
 class Realm(OTPmeObject):
     """ OTPme realm object. """
     commands = commands
+    # It holds everything else.
+    auto_delete_supported = False
+
     def __init__(
         self,
         object_id: Union[oid.OTPmeOid,None]=None,
@@ -844,6 +851,14 @@ class Realm(OTPmeObject):
                             ]
                         },
                     }
+
+    def upgrade_to_2(self, object_config):
+        """ Version 2: the info has purposes, see upgrade_info_config(). """
+        self.upgrade_info_config(object_config)
+
+    def downgrade_to_1(self, object_config):
+        """ A peer of version 1 knows no purposes of the info. """
+        self.downgrade_info_config(object_config)
 
     def _get_object_config(self):
         """ Get object config dict. """

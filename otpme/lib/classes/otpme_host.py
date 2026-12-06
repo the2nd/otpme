@@ -1158,6 +1158,14 @@ class OTPmeHost(OTPmeClientObject):
         index.pop("public_key")
         object_config['INDEX'] = index
 
+    def upgrade_to_3(self, object_config):
+        """ Version 3: the info has purposes, see upgrade_info_config(). """
+        self.upgrade_info_config(object_config)
+
+    def downgrade_to_2(self, object_config):
+        """ A peer of version 2 knows no purposes of the info. """
+        self.downgrade_info_config(object_config)
+
     @object_lock(full_lock=True)
     @backend.transaction
     def gen_auth_key(self, callback: JobCallback=default_callback, **kwargs):

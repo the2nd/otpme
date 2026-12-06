@@ -15,6 +15,7 @@ from otpme.lib import oid
 from otpme.lib import config
 from otpme.lib import backend
 from otpme.lib.otpme_acl import denied_msg
+from otpme.lib.otpme_acl import check_acls
 from otpme.lib import otpme_acl
 from otpme.lib.classes.token import Token
 from otpme.lib.daemon.scriptd import run_script
@@ -179,6 +180,7 @@ class ScriptToken(Token):
         # read from config.
         Token.set_variables(self)
 
+    @check_acls(['test'])
     def test(
         self,
         password: Union[str,None]=None,

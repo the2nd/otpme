@@ -227,7 +227,7 @@ and its site have been looked at. So this answers what applies, where
 Set the description. Without one OTPme asks and offers the current text
 for editing. Needs **edit:description**.
 
-**info** \[**--language** *LANG*\] *policy* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *policy* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current info text is
 opened in the editor named by the **EDITOR** environment variable. Needs
 **edit:info**.  
@@ -235,14 +235,15 @@ Without **--language** the text is the administrator's own note. Nothing
 shows the info of a policy to a user, so a text for a language stays a
 note as well.
 
-**dump_info** \[**--language** *LANG*\] *policy*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *policy*  
 Write one of those texts to stdout. **--language** picks which one;
 without it you get the note of the administrator. Needs **view:info**.
 
 **show_info** *policy*  
-List the languages the policy has a text for, one per line, with the
-first line of the text. The note of the administrator comes first, as
-**-**. An empty text is not listed.  
+List the texts of the policy, one per line: the purpose, the language
+and the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Policy Assignment
@@ -830,8 +831,8 @@ after it.
 
 A new site has **token_acls** with the user ACLs **view_all**,
 **gen_keys**, **encrypt**, **decrypt** and **sign**; the token ACLs
-**view**, **edit:pin**, **edit:password** and **delete**; and the
-creator ACLs **view**, **edit** and **delete**.
+**view**, **edit:pin**, **edit:password**, **delete** and **test**; and
+the creator ACLs **view**, **edit** and **delete**.
 
 **show** *policy* lists them as **USER_ACLS**, **TOKEN_ACLS** and
 **TOKEN_CREATOR_ACLS**.

@@ -142,6 +142,15 @@ dictionary OTPme comes with, e.g. **german**; a time set on one before
 does nothing.  
 Needs **edit:auto_disable**.
 
+**auto_delete *dictionary* *time***  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the dictionary, as
+**del** does. It looks every 5 minutes. The dictionary goes to the
+trash, see **auto_delete_objects_to_trash** in **otpme**(7). It is
+refused for a dictionary OTPme comes with, e.g. **german**.  
+Needs **edit:auto_delete**.
+
 ## Word Management
 
 The file is read on your side, also as *.gz*, and only its entries go to
@@ -351,7 +360,7 @@ where **show_config** answers what was set here.
 Set the description. Without one OTPme asks and offers the current text
 for editing. Needs **edit:description**.
 
-**info** \[**--language** *LANG*\] *dictionary* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *dictionary* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current info text is
 opened in the editor named by the **EDITOR** environment variable. Needs
 **edit:info**.  
@@ -359,14 +368,15 @@ Without **--language** the text is the administrator's own note. Nothing
 shows the info of a dictionary to a user, so a text for a language stays
 a note as well.
 
-**dump_info** \[**--language** *LANG*\] *dictionary*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *dictionary*  
 Write one of those texts to stdout. **--language** picks which one;
 without it you get the note of the administrator. Needs **view:info**.
 
 **show_info** *dictionary*  
-List the languages the dictionary has a text for, one per line, with the
-first line of the text. The note of the administrator comes first, as
-**-**. An empty text is not listed.  
+List the texts of the dictionary, one per line: the purpose, the
+language and the first line of the text, see **INFO TEXTS** in
+**otpme**(7). The purpose **default** comes first, and in it the note of
+the administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Export and Cleanup

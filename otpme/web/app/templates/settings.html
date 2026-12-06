@@ -45,7 +45,7 @@
      data-url-login-token-options="{{ url_for('get_login_token_options', _external=True, _scheme='https') }}"
      data-url-set-recovery-mail="{{ url_for('set_recovery_mail', _external=True, _scheme='https') }}"
      data-url-reauth="{{ url_for('reauth', _external=True, _scheme='https') }}"
-     data-settings-path="{{ url_for('settings', _external=True, _scheme='https') }}"></div>
+     data-settings-path="{{ url_for('settings') }}"></div>
 <!-- Labels the JS picks up from dataset. A message containing a double
      quote needs |forceescape: Jinja's newstyle gettext hands back a
      Markup, i.e. already-safe, so autoescape leaves the quote alone and
@@ -166,6 +166,7 @@
      data-label-confirm-delete-fido2="{{ gettext('Delete security key \"{name}\"?')|forceescape }}"
      data-label-current-token-no-delete="{{ gettext('You are signed in with this one. Sign in with another factor to remove it.') }}"
      data-label-current-token-no-disable="{{ gettext('You are signed in with this one. Sign in with another factor to switch it off.') }}"
+     data-label-portal-mgmt-off="{{ gettext('Your administrator manages this token. You can only delete it here.') }}"
      data-label-need-old-tiqr-name="{{ gettext('Please enter a name for your current default token.') }}"
      data-label-failed-promote-tiqr="{{ gettext('Failed to change the default token.') }}"
      data-label-tiqr-promoted="{{ gettext('Default token changed.') }}"
@@ -270,7 +271,10 @@
     <div class="settings-card is-hidden" id="redeployCard">
         <h3>{{ gettext("Login Token") }}</h3>
         <p class="settings-desc">{{ gettext("Re-deploy your login token. This will replace your current login token with a new one.") }}</p>
-        <a href="{{ url_for('settings_redeploy', _external=True, _scheme='https') }}" class="btn btn-secondary btn-small">{{ gettext("Re-deploy Login Token") }}</a>
+        <form method="POST" action="{{ url_for('settings_redeploy', _external=True, _scheme='https') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-secondary btn-small">{{ gettext("Re-deploy Login Token") }}</button>
+        </form>
     </div>
     {% endif %}
 

@@ -147,6 +147,20 @@ Use \fB\-u\fR to disable the device once it was unused for the given time; a dev
 That takes a relative time; a device that was never used counts from when this was set.
 .br
 Needs \fBedit:auto_disable\fR.
+.TP
+\fBauto_delete\fR [\fB\-u\fR] \fIdevice\fR \fItime\fR
+Set auto\-delete time.
+The time is written as for \fBauto_disable\fR.
+A relative time counts from when it is set.
+\fB0\fR removes it.
+When the time is over, the master node of the site deletes the device, as \fBdel\fR does.
+It looks every 5 minutes.
+The device goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+Use \fB\-u\fR to delete the device once it was unused for the given time; a device is used when it logs in by MAB.
+That takes a relative time; a device that was never used counts from when this was set.
+.br
+Needs \fBedit:auto_delete\fR.
 .hy
 .ad
 .SS MAC Address
@@ -260,7 +274,7 @@ Without one OTPme asks and offers the current text for editing.
 .br
 Needs \fBedit:description\fR.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIdevice\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIdevice\fR \fR[\fIinfo\fR]
 Set free-form info text.
 If \fIinfo\fR is omitted, the current info text is opened in the editor named by the \fBEDITOR\fR environment variable.
 .br
@@ -271,14 +285,14 @@ Nothing shows the info of a device to a user, so a text for a language stays a n
 .br
 Needs \fBedit:info\fR.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIdevice\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIdevice\fR
 Write one of those texts to stdout, for reading it with something other than the editor.
 .br
 Needs \fBview:info\fR.
 .TP
 \fBshow_info\fR \fIdevice\fR
-List the languages the device has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the device, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

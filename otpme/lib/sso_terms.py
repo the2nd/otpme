@@ -2,7 +2,8 @@
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 """ The terms of use a user accepts at the SSO portal.
 
-The terms are the info text of the site, one per language. A text counts
+The terms are the info text of the site of purpose sso_terms (see
+info_purposes.py), one per language. A text counts
 only when its first line is "Version: <value>": the version is what is
 stored on the user who accepts, so the administrator decides which
 change needs a new acceptance and which one is a typo fixed. A text
@@ -27,6 +28,10 @@ except Exception:
     pass
 
 from otpme.lib import config
+from otpme.lib import info_purposes
+
+# The purpose of the info of the site the terms are.
+PURPOSE = "sso_terms"
 
 # The languages the default text is written into the info of a site in.
 # English alone: every other language falls back to it, and a text the
@@ -46,11 +51,8 @@ VERSION_PREFIX = "Version:"
 MAX_VERSION_LEN = 64
 
 def _info_dict(info):
-    """ The info of an object as something with get(). It is an
-    IncrementalDict on the object, which is no dict. """
-    if info is None or not hasattr(info, "get"):
-        return {}
-    return info
+    """ The terms in the info of a site, as {language: text}. """
+    return info_purposes.get_texts(info, PURPOSE)
 
 def parse_terms(text):
     """ The version and the body of a terms text, or None.
@@ -83,9 +85,8 @@ def resolve_terms(info, language="en"):
     """ The terms the user sees: (version, body).
 
     The text of the language, then the English one, then the shipped
-    default in the language. <info> is the info dict of the site. The
-    text without a language is the administrator's own note and is never
-    taken. """
+    default in the language. <info> is the info dict of the site, and
+    only its texts of purpose sso_terms are read. """
     info = _info_dict(info)
     for x_language in (language, "en"):
         if not x_language:

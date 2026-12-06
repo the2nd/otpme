@@ -128,6 +128,17 @@ does nothing. Use **-u** to disable the user once they were unused for
 the given time. That takes a relative time; a user who was never used
 counts from when this was set.
 
+**auto_delete** \[**-u**\] *user* *time*  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the user, as **del**
+does, with their tokens. It looks every 5 minutes. The user goes to the
+trash, see **auto_delete_objects_to_trash** in **otpme**(7). It is
+refused for a user the realm or a site comes with, e.g. the admin. Use
+**-u** to delete the user once they were unused for the given time. That
+takes a relative time; a user who was never used counts from when this
+was set.
+
 **enable_auto_mount *user***  
 Enable auto-mount for user.
 
@@ -231,23 +242,24 @@ unit and site.
 Set the description of the user. Without a description OTPme asks for
 one and offers the current text for editing.
 
-**info** \[**--language** *LANG*\] *user* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *user* \[*info*\]  
 Set the info text of the user, a free text that may run over several
 paragraphs. Without a text OTPme opens the current one in the editor
 named by **EDITOR**.  
 An info text is kept per language. **--language** says which one, e.g.
 **--language de**. Without it the text is stored under **info**, which
-is the note of the administrator and is never shown to a user.  
-How long such a text may be is **max_info_len** in **otpme**(7), which
-also says who reads it.
+is the note of the administrator and which the SSO portal never shows.  
+How long such a text may be is **max_info_len** in **otpme**(7). Who
+reads it says **INFO TEXTS** there.
 
-**dump_info** \[**--language** *LANG*\] *user*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *user*  
 Write the info text of that language to stdout.
 
 **show_info** *user*  
-List the languages the user has a text for, one per line, with the first
-line of the text. The note of the administrator comes first, as **-**.
-An empty text is not listed.  
+List the texts of the user, one per line: the purpose, the language and
+the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 **language *user* *language***  

@@ -267,7 +267,10 @@ Do not send notification to all online hosts on new share permissions.
 Do not persist new share mounts on hosts.
 
 **disable** \[**--share-notify**\|**--no-share-notify**\] \[**--no-persist-mount**\] *token*  
-Disable a token without deleting it.
+Disable a token without deleting it.  
+The user can enable it again in the SSO portal. To stop that, for
+example for a stolen key, also run **disable_portal_mgmt**, see **SSO
+Portal**.
 
 **--share-notify**  
 Send notification to all online hosts on revoked share permissions.
@@ -334,6 +337,17 @@ one before does nothing. Use **-u** to disable the token once it was
 unused for the given time. That takes a relative time; a token that was
 never used counts from when this was set.
 
+**auto_delete** \[**-u**\] *token* *time*  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the token, as **del**
+does. It looks every 5 minutes. The token goes to the trash, see
+**auto_delete_objects_to_trash** in **otpme**(7). It is refused for a
+token of a user the realm or a site comes with, e.g. the admin. Use
+**-u** to delete the token once it was unused for the given time. That
+takes a relative time; a token that was never used counts from when this
+was set.
+
 **description *token* \[*description*\]**  
 Set the description of the token. Without one OTPme asks and offers the
 current text for editing.
@@ -345,20 +359,21 @@ The SSO portal asks the user for it when they add a token there and
 shows it in the list, so that somebody with three security keys can tell
 them apart.
 
-**info** \[**--language** *LANG*\] *token* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *token* \[*info*\]  
 Set the info text of the token. Without a text OTPme opens the current
 one in the editor named by **EDITOR**.  
 An info text is kept per language. **--language** says which one;
 without it the text is stored under **info**, which is the note of the
 administrator.
 
-**dump_info** \[**--language** *LANG*\] *token*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *token*  
 Write the info text of that language to stdout.
 
 **show_info** *token*  
-List the languages the token has a text for, one per line, with the
-first line of the text. The note of the administrator comes first, as
-**-**. An empty text is not listed.  
+List the texts of the token, one per line: the purpose, the language and
+the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 **test *token***  
@@ -368,7 +383,12 @@ It is the real verification, not a dry run: an OTP tested here is spent,
 and the counter of a **hotp** token moves on.  
 Almost every type has it. **passkey** and **tiqr** do not: both need a
 browser and a device that answers it, which a command line cannot stand
-in for.
+in for.  
+Needs the ACL **test**. A wrong password here is not counted as a failed
+login, so not everybody may do it. The token itself and the default
+token of its user get the ACL from the policy **token_acls**, see
+**otpme-policy**(1). For a link token, the ACL of the link counts, not
+that of the token it points to.
 
 **temp_password** \[**--generate**\] \[**--duration** *time*\] \[**--remove**\] \[**--weak-password**\] *token* \[*password*\]  
 Give the token a second password that works for a while, next to the one
@@ -441,6 +461,28 @@ The same, counted from the last time the copy was used. **0** again
 means never.  
 Both are checked on the host, and only while nobody of that user is
 logged in; what is past its time is deleted.
+
+## SSO Portal
+
+**disable_portal_mgmt *token***  
+The user may only delete the token in the SSO portal, nothing else. The
+portal does not enable or disable it, does not change its PIN, password
+or push address, and does not make it the default token. If it is the
+login token, the user cannot deploy it again or replace it by a
+recovery.  
+Logging in with the token still works.  
+Needs the ACL **disable:portal_mgmt**.
+
+**enable_portal_mgmt *token***  
+The user may manage the token in the portal again. Every token starts
+like this.  
+Needs the ACL **enable:portal_mgmt**.
+
+**show_config** shows it as **PORTAL_MGMT**, with the ACL
+**view:portal_mgmt**.
+
+A token with **sso_deploy**, see **Password Token**, is still deployed:
+the administrator asked for it.
 
 ## Session
 
@@ -1095,8 +1137,12 @@ of this token. For testing a RADIUS setup without a client.
 
 **enable_sso_deploy *token* \[*deploy_token_type*\]**  
 Let the user deploy a real token for themselves at their first login on
-the SSO portal. The password token is what gets them in that once.
-*deploy_token_type* picks the type they get, so they are not asked.
+the SSO portal. The password token is what gets them in that once. It
+has to be the SSO token, the one **default_sso_token_name** names: the
+portal deploys no other. OTPme warns when the name is not the one of the
+site of the token. The new token takes its place, with its name, roles
+and access groups. *deploy_token_type* picks the type they get, so they
+are not asked.
 
 **disable_sso_deploy *token***  
 Stop that.
@@ -1185,6 +1231,19 @@ called with three arguments:
 **PUSH_TYPE** in its environment is **sms** or **mail**. The OTP is in
 **OTP**. It is not an argument, as every user of the node can see those.
 
+Sometimes there is no OTP but a text for the user, in **NOTICE**, and
+**OTP** is empty. This happens when the OTPs of the token go to another
+address now: the notice goes to the old one. Its text can be changed,
+see **push_token_change** in **INFO TEXTS** in **otpme**(7). Send the
+text as it is. A script that fails on it does no harm, OTPme only logs
+it. For example, in a script for SMS:
+
+>     if [ -n "$NOTICE" ] ; then
+>     	text="$NOTICE"
+>     else
+>     	text="Your one-time password: $OTP"
+>     fi
+
 The script of **default_otp_push_script** also gets the access data of
 the gateway, in **API_URL**, **API_USERNAME**, **API_KEY** and
 **API_PASSWORD**. They are the parameters **push_token_api_url** and so
@@ -1204,7 +1263,17 @@ Set the script that sends the OTP, e.g. **scripts/send_otp.sh**. Needs
 the ACL **assign** on the script.  
 Without options it is called as above, which is the same as **%USERNAME
 %PHONE_NUMBER %MAIL \[OTP\]**: **%***NAME* is an argument,
-**\[***NAME***\]** an environment variable.
+**\[***NAME***\]** an environment variable.  
+**%OTP** is refused, use **\[OTP\]**: every user of the node can see the
+arguments.  
+The script of **default_otp_push_script** takes only the names
+**USERNAME**, **PHONE_NUMBER**, **MAIL** and **OTP** as options, no
+words of their own. It gets the access data of the gateway, from
+**push_token_api_url**, **push_token_api_username**,
+**push_token_api_key**, **push_token_api_password** and the
+**smtp_relay\_\*** parameters, see above. So it sends only to the
+address that **push_target** gives. A token whose options break these
+rules sends no OTP until its **push_script** is set again.
 
 **push_target *token* **mail**\|**sms** \[*target*\] \[*address*\]**  
 Set how the OTP is sent, and where to. **push_token_types** says which
@@ -1219,14 +1288,20 @@ The recovery mail address of the user. Only for **mail**.
 
 **mobile**  
 The phone number of the user, from the attribute **mobile**. Only for
-**sms**, and the default there.
+**sms**, and the default there. The script gets it as **+491701234567**.
+If the attribute has no valid number, no OTP is sent. Nor if it starts
+with one of **push_token_phone_blocked_prefixes**, or with none of
+**push_token_phone_prefixes** when there are some, whoever set the
+number.
 
 **custom**  
 The *address*, which is kept in the token. A phone number has to be like
-**+491701234567**.  
+**+491701234567** or **00491701234567**, or like **01701234567** with
+**push_token_phone_country_code**. It is kept as **+491701234567**.  
 An admin may always set one, others only with
 **push_token_custom_address**, and a phone number only if it starts with
-one of **push_token_phone_prefixes**.
+one of **push_token_phone_prefixes** and not with one of
+**push_token_phone_blocked_prefixes**.
 
 With **push_token_mail_attribute** or **push_token_phone_attribute** the
 OTP always goes to the address in that attribute of the user, and there
@@ -1242,7 +1317,7 @@ Set the password of the token. See the password token above for
 
 **test *token***  
 Asks for the push password and sends an OTP, to test the script. No
-login takes that OTP.
+login takes that OTP. Needs the ACL **test**, like every token.
 
 ## FIDO2
 
@@ -1380,14 +1455,16 @@ The QR code again, for a second phone or a scan that went wrong.
 
 ## Letting the user set up their own
 
-**otpme-token --type password add alice/start**  
-A password token. OTPme makes the password up and prints it;
-**--password** sets one of your own. Something has to get the user in
-the first time.
+**otpme-token --type password add alice/sso-example.org-berlin**  
+A password token with the name of the SSO token, see
+**default_sso_token_name** in **otpme**(7). OTPme makes the password up
+and prints it; **--password** sets one of your own. Something has to get
+the user in the first time.
 
-**otpme-token --type password enable_sso_deploy alice/start fido2**  
+**otpme-token --type password enable_sso_deploy alice/sso-example.org-berlin fido2**  
 At their first login on the SSO portal, alice registers a security key
-for herself. Then the password token can go.
+for herself. The key takes the place of the password token, with its
+name, its roles and its access groups.
 
 ## Helping somebody out
 
@@ -1466,14 +1543,15 @@ brackets:
 > (ssh_public_key), change_timedrift_tolerance (timedrift_tolerance),
 > change_validity_time (validity_time), del_sign, deploy,
 > disable_2f_token (disable_2f), disable_auth_script, disable_mschap,
-> disable_offline, disable_pin, disable_session_keep,
-> disable_sso_deploy, dump_token_data, enable_2f_token (enable_2f),
-> enable_auth_script, enable_mschap, enable_offline, enable_pin,
-> enable_session_keep, enable_sso_deploy, encrypt_public_key,
-> gen_mschap, gen_qrcode, get_otp, key_type, move, remove_dynamic_group,
-> resync, set_config_parameter (config), set_temp_password
-> (temp_password), set_token_data, show_pin, show_secret,
-> sign_public_key, ssh_public_key.
+> disable_offline, disable_pin, disable_portal_mgmt,
+> disable_session_keep, disable_sso_deploy, dump_token_data,
+> enable_2f_token (enable_2f), enable_auth_script, enable_mschap,
+> enable_offline, enable_pin, enable_portal_mgmt, enable_session_keep,
+> enable_sso_deploy, encrypt_public_key, gen_mschap, gen_qrcode,
+> get_otp, key_type, move, remove_dynamic_group, resync,
+> set_config_parameter (config), set_temp_password (temp_password),
+> set_token_data, show_pin, show_secret, sign_public_key,
+> ssh_public_key.
 
 # FILES
 

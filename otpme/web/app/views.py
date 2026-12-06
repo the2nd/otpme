@@ -9,7 +9,7 @@ from urllib.parse import urlparse, urljoin
 from flask import g
 from flask import flash
 from flask import jsonify
-#from flask import abort
+from flask import abort
 from flask import url_for
 from flask import request
 from flask import redirect
@@ -51,6 +51,15 @@ class WebUser(UserMixin):
         self.name = name
 
 def get_authd_conn(username,  password=None, node=None):
+    """ A connection to authd.
+
+    On a node it is the local socket. On an SSO host (not a node) it is
+    a TLS connection with a preauth, and a preauth with a username
+    looks the user up and refuses an unknown or disabled one. The
+    login steps whose authd command takes the user from its arguments
+    (fido2_auth_*, tiqr_auth_*) pass username=None: otherwise the
+    failing connection says which names exist, before the decoys and
+    the padded times of authd come into play. """
     if config.host_data['type'] == "node":
         authd_conn = connections.get("authd",
                                     realm=config.realm,
@@ -188,6 +197,13 @@ def _ssod_error_message(response, default):
         if response.get('message') == 'TERMS_NOT_ACCEPTED':
             return gettext("Please accept the terms of use first.")
         # tiqr_require_pin is set and the phone has no PIN yet.
+        # disable_portal_mgmt: the portal may only delete the token.
+        if response.get('message') == 'PORTAL_MGMT_DISABLED':
+            return gettext("Your administrator manages this token. You can only delete it here.")
+        # Too many wrong logins, or wrong current passwords or PINs in
+        # change_password and change_pin.
+        if response.get('message') == 'USER_BLOCKED':
+            return gettext("Your account is blocked after too many failed attempts. Please try again later or ask your administrator.")
         if response.get('message') == 'TIQR_PIN_NOT_SET':
             return gettext("This phone has no PIN yet, and a PIN is required. Please ask your administrator.")
         # The PIN chosen in a deploy or a recovery, see
@@ -224,10 +240,30 @@ def _card_max_tokens(response):
         return None
 
 def _get_fido2_rp_id():
-    """ Get RP ID from request host for WebAuthn browser compatibility.
-        Checks X-Forwarded-Host for reverse proxy setups. """
-    rp_id = check_forwarded_for()[1]
-    return rp_id
+    """ The WebAuthn RP ID: the SSO FQDN of our site.
+
+    The browser takes an RP ID only if it matches the host of the page,
+    so the host the request came in under (X-Forwarded-Host from one of
+    our proxies) has to be the SSO FQDN. Under any other name we refuse
+    instead of taking the host as RP ID: a phishing proxy that passes
+    everything on to us with its own name would else get a key
+    registered for its domain, and from then on every login with that
+    key works through the proxy only -- the very thing WebAuthn is to
+    prevent.
+
+    ssod and authd do not check it again: they pass a cross-site request
+    on to the home site of the user, which gets the FQDN of our portal,
+    not its own. """
+    hostname = check_forwarded_for()[1].lower()
+    site = backend.get_object(object_type="site", uuid=config.site_uuid)
+    sso_fqdn = (getattr(site, "sso_fqdn", None) or "").lower()
+    if sso_fqdn and hostname == sso_fqdn:
+        return sso_fqdn
+    log_msg = _("FIDO2 refused: request came in as '{hostname}', not as the SSO FQDN '{sso_fqdn}'.", log=True)[1]
+    log_msg = log_msg.format(hostname=hostname, sso_fqdn=sso_fqdn or "?")
+    logger.warning(log_msg)
+    error = gettext("Security keys only work on the portal address %(fqdn)s.", fqdn=sso_fqdn or "?")
+    abort(make_response(jsonify({"error": error}), 400))
 
 @lm.user_loader
 def load_user(id):
@@ -237,10 +273,49 @@ def load_user(id):
         return None
     return WebUser(uuid=id, name=username)
 
+# What a user whose login token still has to be deployed (sso_deploy,
+# a start password) may reach: the deploy, the login and logout ways,
+# the reauth and recovery and what the pages load. Everything else sends
+# them to /deploy -- not only the start page, or the start password
+# opens the apps (/get_sotp, /oidc/authorize) and the settings. ssod
+# refuses the app logins as well, see _sso_deploy_refused().
+SSO_DEPLOY_ENDPOINTS = (
+            'static', 'sso_logo', 'change_language',
+            'deploy', 'deploy_begin', 'deploy_verify',
+            'fido2_register_begin', 'fido2_register_complete',
+            'login', 'login_otp_push', 'login_otp_push_cancel',
+            'tiqr_auth_begin', 'tiqr_auth_status', 'tiqr_auth_pin',
+            'tiqr_auth_otp', 'fido2_auth_begin', 'fido2_auth_complete',
+            'reauth', 'reauth_cancel', 'logout',
+            'recover', 'recover_request', 'recover_complete',
+            'recover_complete_begin', 'recover_complete_fido2_begin',
+            'recover_complete_fido2_complete', 'recover_complete_verify',
+            )
+
+
+def _sso_deploy_forced():
+    """ The login token has to be deployed before anything else. Not a
+    re-deploy the user chose from the settings (sso_deploy_optional). """
+    if not flask_session.get('sso_deploy'):
+        return False
+    return not flask_session.get('sso_deploy_optional')
+
+
 @app.before_request
 def before_request():
     config.proc_mode = "threading"
     g.user = current_user
+    if not getattr(current_user, "is_authenticated", False):
+        return None
+    if not _sso_deploy_forced():
+        return None
+    if request.endpoint in SSO_DEPLOY_ENDPOINTS:
+        return None
+    deploy_url = url_for('deploy', _external=True, _scheme='https')
+    if request.method == "GET":
+        return redirect(deploy_url)
+    return jsonify({"error": gettext("Please set up your token first."),
+                    "redirect": deploy_url}), 403
 
 @app.after_request
 def set_security_headers(response):
@@ -1674,6 +1749,8 @@ def _profile_error_messages():
         'PROFILE_EDIT_NOT_ALLOWED'  : gettext("You are not allowed to change this."),
         'PROFILE_VALUE_TOO_LONG'    : gettext("A value is too long."),
         'PROFILE_TOO_MANY_VALUES'   : gettext("Too many values."),
+        'PROFILE_PHONE_NOT_ALLOWED' : gettext("This phone number is not allowed."),
+        'PROFILE_PHONE_INVALID'     : gettext("Please give one valid phone number, e.g. +491701234567."),
         'PROFILE_INVALID_PHOTO'     : gettext("The photo must be a JPEG image."),
         'PROFILE_PHOTO_TOO_LARGE'   : gettext("The photo is too large."),
     }
@@ -1872,11 +1949,15 @@ def revoke_oidc_consent():
                     "sessions_killed": killed})
 
 
-@app.route('/settings/redeploy')
+@app.route('/settings/redeploy', methods=['POST'])
 @login_required
 @limiter.limit(_rate_limit_settings, key_func=_settings_user_key)
 def settings_redeploy():
-    """ Trigger re-deploy of the login token via the normal deploy flow. """
+    """ Trigger re-deploy of the login token via the normal deploy flow.
+
+    POST with the CSRF token, like every other action of the settings:
+    as a GET any other site could start the flow with a link, and the
+    session cookie comes along on such a navigation (SameSite=Lax). """
     flask_session['sso_deploy'] = True
     flask_session['sso_deploy_optional'] = True
     return redirect(url_for('deploy', _external=True, _scheme='https'))
@@ -1906,6 +1987,7 @@ def change_password():
                     'sso_jwt'           : sso_jwt,
                     'client'            : config.sso_client_name,
                     'client_ip'         : client_ip,
+                    'session_uuid'      : request.cookies.get('otpme_sso_session'),
                     'current_password'  : current_password,
                     'new_password'      : new_password,
                 }
@@ -1956,6 +2038,7 @@ def change_pin():
                     'sso_jwt'       : sso_jwt,
                     'client'        : config.sso_client_name,
                     'client_ip'     : client_ip,
+                    'session_uuid'  : request.cookies.get('otpme_sso_session'),
                     'current_pin'   : current_pin,
                     'new_pin'       : new_pin,
                 }
@@ -2037,6 +2120,23 @@ def deploy():
         flask_session.pop('sso_deploy_optional', None)
         flash(gettext("Re-deploying your login token is not allowed."))
         return redirect(url_for('settings', _external=True, _scheme='https'))
+    # Signed in with another token than the SSO token, which is the one
+    # a deploy replaces. Said before the reauth, which would be for
+    # nothing. A forced deploy cannot go to the settings: they send it
+    # back here.
+    if isinstance(response, dict) and response.get('sso_token_required'):
+        message = gettext("Please sign in with your '%(name)s' token to deploy.",
+                        name=response['sso_token_required'])
+        if flask_session.get('sso_deploy_optional'):
+            flask_session.pop('sso_deploy', None)
+            flask_session.pop('sso_deploy_optional', None)
+            flash(message)
+            return redirect(url_for('settings', _external=True, _scheme='https'))
+        return render_template("deploy.html",
+                               title=gettext('Token Enrollment'),
+                               deploy_token_types=[],
+                               deploy_hint=message,
+                               deploy_optional=False)
     # Refused while the site is in maintenance. A forced deploy stays
     # where it is: without the token there is nothing to go on to.
     if isinstance(response, dict) and response.get('maintenance'):
@@ -2223,6 +2323,7 @@ def deploy_verify():
                     'sso_jwt'           : sso_jwt,
                     'client'            : config.sso_client_name,
                     'client_ip'         : client_ip,
+                    'session_uuid'      : request.cookies.get('otpme_sso_session'),
                     'token_data'        : token_data,
                     'login_token_name'  : login_token_name,
                 }
@@ -2475,6 +2576,16 @@ def _safe_next_url(next_url):
     for ch in next_url:
         if ch <= '\x20' or ch == '\x7f':
             return None
+    # Browsers read "\" as "/" in an http(s) URL (WHATWG URL), Python
+    # does not: "/\evil.com" stayed on our host for urljoin below and
+    # sent the browser to evil.com. In a query value it is %5C.
+    if "\\" in next_url:
+        return None
+    # A path of ours, and nothing else: every next= we set is one
+    # ("/settings...", "/oidc/authorize?..."). No absolute URL, no
+    # scheme-relative "//host".
+    if not next_url.startswith("/") or next_url.startswith("//"):
+        return None
     # urljoin normalizes the input against our own origin and then
     # urlparse exposes the resolved scheme/netloc:
     #   "/foo"           -> https://host/foo                 (relative)
@@ -2887,6 +2998,11 @@ def _do_sso_logout(response, skip_backchannel_client=None,
                     log_msg = _("Logout: authd_conn.close failed: {error}", log=True)[1]
                     log_msg = log_msg.format(error=e)
                     logger.debug(log_msg)
+    # Nothing of this login is left for the next one in this browser:
+    # the user name, deploy and enrollment states, flags. The pops above
+    # stay for the reasons they give. Before logout_user(), which writes
+    # into the session what Flask-Login needs to finish the logout.
+    flask_session.clear()
     logout_user()
     return response
 
@@ -3450,6 +3566,7 @@ def fido2_register_begin():
                     'sso_jwt'       : sso_jwt,
                     'client'        : config.sso_client_name,
                     'client_ip'     : client_ip,
+                    'session_uuid'  : request.cookies.get('otpme_sso_session'),
                     'rp_id'         : rp_id,
                     'is_deploy'     : is_deploy,
                 }
@@ -3497,6 +3614,7 @@ def fido2_register_complete():
                     'sso_jwt'           : sso_jwt,
                     'client'            : config.sso_client_name,
                     'client_ip'         : client_ip,
+                    'session_uuid'      : request.cookies.get('otpme_sso_session'),
                     'rp_id'             : rp_id,
                     'fido2_state_id'    : fido2_state_id,
                     'registration_data' : registration_data,
@@ -3555,7 +3673,7 @@ def tiqr_auth_begin():
                 }
     authd_conn = None
     try:
-        authd_conn = get_authd_conn(username)
+        authd_conn = get_authd_conn(username=None)
         status, \
         status_code, \
         auth_response, \
@@ -3612,7 +3730,7 @@ def tiqr_auth_status():
     status_args.update(reauth_args)
     authd_conn = None
     try:
-        authd_conn = get_authd_conn(username)
+        authd_conn = get_authd_conn(username=None)
         status, \
         status_code, \
         auth_response, \
@@ -3681,7 +3799,7 @@ def tiqr_auth_pin():
     pin_args.update(reauth_args)
     authd_conn = None
     try:
-        authd_conn = get_authd_conn(username)
+        authd_conn = get_authd_conn(username=None)
         status, \
         status_code, \
         auth_response, \
@@ -3747,7 +3865,7 @@ def tiqr_auth_otp():
     otp_args.update(reauth_args)
     authd_conn = None
     try:
-        authd_conn = get_authd_conn(username)
+        authd_conn = get_authd_conn(username=None)
         status, \
         status_code, \
         auth_response, \
@@ -3953,7 +4071,7 @@ def fido2_auth_begin():
                 }
     authd_conn = None
     try:
-        authd_conn = get_authd_conn(username)
+        authd_conn = get_authd_conn(username=None)
         status, \
         status_code, \
         auth_response, \
@@ -4024,7 +4142,7 @@ def fido2_auth_complete():
     # started the assertion.
     authd_conn = None
     try:
-        authd_conn = get_authd_conn(username)
+        authd_conn = get_authd_conn(username=None)
         status, \
         status_code, \
         auth_response, \

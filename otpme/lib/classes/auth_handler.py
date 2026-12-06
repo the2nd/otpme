@@ -75,7 +75,11 @@ class AuthHandler(object):
         """ Does a failed login with the given token of the request
         (user_token) count? Only where somebody who got this far has
         something to guess: the PIN of a tiqr token, see self.tiqr_pin,
-        and the OTP of an otp_push token, see self.otp_push_id. The other given tokens answer a challenge. """
+        and the OTP of an otp_push token, see self.otp_push_id. The other given tokens answer a challenge.
+
+        The answer of a tiqr token is checked before it gets here, and a
+        wrong one is counted there (_count_tiqr_wrong_response() in
+        auth1.py). """
         verify_token = token
         if token.destination_token:
             verify_token = token.dst_token

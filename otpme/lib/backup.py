@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
+import time
 
 try:
     import simdjson as json
@@ -118,6 +119,52 @@ def upgrade_restored_object(object_uuid, callback=default_callback):
     callback.send(msg)
     return True
 
+def clear_expired_auto_delete(object_uuid, callback=default_callback):
+    """ Remove the auto_delete time of a restored object if it is over.
+
+    An object hostd deleted for its auto_delete time comes back with
+    that time, and hostd would delete it again within 5 minutes. A time
+    that is not over yet stays. Returns True when the object is fine,
+    or the result of callback.error().
+    """
+    x_object = backend.get_object(uuid=object_uuid, add_to_cache=False)
+    if not x_object:
+        return True
+    # A session or another object without auto_delete.
+    if not getattr(x_object, "auto_delete", None):
+        return True
+    try:
+        auto_delete_time = x_object.get_auto_delete_time()
+    except Exception:
+        # An invalid time never deletes anything, see hostd.
+        return True
+    if auto_delete_time > time.time():
+        return True
+    x_object.acquire_lock(lock_caller="restore")
+    try:
+        x_object.auto_delete = ""
+        x_object.unused_delete = False
+        x_object.auto_delete_start_time = 0.0
+        x_object.del_index('auto_delete')
+        result = x_object._write(update_last_modified=False,
+                                update_last_modified_by=False,
+                                callback=callback)
+    except Exception as e:
+        result = False
+        log_msg = _("Failed to remove auto delete time: {oid}: {error}", log=True)[1]
+        log_msg = log_msg.format(oid=x_object.oid, error=e)
+        logger.warning(log_msg)
+    finally:
+        x_object.release_lock(lock_caller="restore")
+    if result is False:
+        msg = _("Failed to remove the auto delete time that is over: {oid}")
+        msg = msg.format(oid=x_object.oid)
+        return callback.error(msg)
+    msg = _("Removed the auto delete time that is over: {oid}")
+    msg = msg.format(oid=x_object.oid)
+    callback.send(msg)
+    return True
+
 def restore_object(object_data, force=False, callback=default_callback, **kwargs):
     """ Restore object. """
     object_id = object_data['object_id']
@@ -193,4 +240,9 @@ def restore_object(object_data, force=False, callback=default_callback, **kwargs
     last_used = object_data['last_used']
     if last_used is not None:
         backend.set_last_used(object_id, object_uuid, last_used)
+    # After the last use is back: -u counts from it.
+    auto_delete_result = clear_expired_auto_delete(object_uuid,
+                                                callback=callback)
+    if auto_delete_result is not True:
+        return auto_delete_result
     return callback.ok()

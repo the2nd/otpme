@@ -190,7 +190,7 @@ and the site have been looked at. So this answers what applies, where
 Set the description. Without one OTPme asks and offers the current text
 for editing. Needs **edit:description**.
 
-**info** \[**--language** *LANG*\] *unit* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *unit* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current info text is
 opened in the editor named by the **EDITOR** environment variable. Needs
 **edit:info**.  
@@ -198,14 +198,15 @@ Without **--language** the text is the administrator's own note. Nothing
 shows the info of a unit to a user, so a text for a language stays a
 note as well.
 
-**dump_info** \[**--language** *LANG*\] *unit*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *unit*  
 Write one of those texts to stdout. **--language** picks which one;
 without it you get the note of the administrator. Needs **view:info**.
 
 **show_info** *unit*  
-List the languages the unit has a text for, one per line, with the first
-line of the text. The note of the administrator comes first, as **-**.
-An empty text is not listed.  
+List the texts of the unit, one per line: the purpose, the language and
+the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Password Members

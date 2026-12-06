@@ -4,7 +4,7 @@
 {# attribute_labels in single quotes: tojson escapes what would end a
    single-quoted attribute, not a double quote. #}
 <div id="page-data"
-     data-profile-path="{{ url_for('profile', _external=True, _scheme='https') }}"
+     data-profile-path="{{ url_for('profile') }}"
      data-url-get-profile="{{ url_for('get_profile', _external=True, _scheme='https') }}"
      data-url-set-attribute="{{ url_for('set_profile_attribute', _external=True, _scheme='https') }}"
      data-url-set-photo="{{ url_for('set_profile_photo', _external=True, _scheme='https') }}"

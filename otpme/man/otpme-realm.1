@@ -345,7 +345,7 @@ Each site keeps its own description of the realm: it can be set on any site, and
 .br
 Needs the ACL \fBedit:description\fR.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIrealm\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIrealm\fR \fR[\fIinfo\fR]
 Set free-form info text.
 If \fIinfo\fR is omitted, the current text is opened in the editor named by the \fBEDITOR\fR environment variable, or in vim; that reads the text first and needs \fBview:info\fR as well.
 Without \fB\-\-language\fR the text is the administrator's own note.
@@ -354,15 +354,15 @@ The info is set on the master site and comes to the other sites with the sync; \
 .br
 Needs the ACL \fBedit:info\fR.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIrealm\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIrealm\fR
 Write one of those texts to stdout.
 \fB\-\-language\fR picks which one; without it you get the note of the administrator.
 .br
 Needs the ACL \fBview:info\fR.
 .TP
 \fBshow_info\fR \fIrealm\fR
-List the languages the realm has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the realm, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

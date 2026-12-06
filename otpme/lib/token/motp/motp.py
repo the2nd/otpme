@@ -569,6 +569,7 @@ class MotpToken(Token):
                 return callback.ok(otp)
             return [otp]
 
+    @check_acls(['test'])
     def test(
         self,
         password: Union[str,None]=None,

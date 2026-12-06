@@ -860,6 +860,56 @@ Accept
 `--auto-remove 0` keeps a member that has a time. See *Members That Leave on
 Their Own* in `otpme(7)`.
 
+### Auto Delete
+
+Objects can also delete themselves, e.g. a group for a project that ends.
+`auto_delete` takes the same time format as `auto_disable`. A relative time
+counts from when it is set. Units and sites have no `auto_delete`:
+
+```console
+# Add the group project1.
+dave@host1:~$ otpme-group add project1
+You need to re-authenticate for this action.
+Smartcard password: <pin>
+Adding group: project1
+Searching free ID for attribute: gidNumber (range s:70000-80000)
+Using gidNumber: 70005
+
+# Delete project1 in one minute. OTPme asks first.
+dave@host1:~$ otpme-group auto_delete project1 +1m
+Change auto delete of group 'project1' to '+1m'?: y
+
+# Show when it is deleted.
+dave@host1:~$ otpme-group show project1 | grep AUTO_DELETE
+AUTO_DELETE="06.12.2026 17:14:52"
+```
+
+hostd on the master node deletes the group, as `otpme-group del` does. It
+looks every 5 minutes, so it can take that much longer. The group goes to the
+trash, unless `auto_delete_objects_to_trash` in `otpme(7)` says no. The trash
+is shown in more detail in the chapter about the trash:
+
+```console
+# After at most 6 minutes project1 is gone. The list is empty now.
+dave@host1:~$ otpme-group list project1
+
+# Show the trash entry. Deleted_By is API: hostd deleted it, not a user.
+dave@host1:~$ otpme-trash show
+ Trash_Id     Object                                   Deleted_By  Deletion_Date
+ <trash_id>   group|otpme.org/munich/groups/project1   API         06.12.2026 17:17:41
+ ...
+
+# Remove the trash entry for good. OTPme asks first.
+dave@host1:~$ otpme-trash del <trash_id>
+The entry holds: group|otpme.org/munich/groups/project1. It cannot be restored afterwards. Remove trash entry '<trash_id>' for good?: y
+Removed trash entry: <trash_id>
+```
+
+With `-u`, e.g. `otpme-user auto_delete -u alice +90D`, a user, token, host or
+other object that keeps its last use is deleted once it was unused for that
+long. See `auto_delete` in the man page of the object type, e.g.
+`otpme-group(1)`.
+
 ## 12. Groups
 
 The goal of this chapter: alice gets `management` as primary Linux group

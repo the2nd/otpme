@@ -31,6 +31,7 @@ from otpme.lib import trash
 from otpme.lib import cache
 from otpme.lib import config
 from otpme.lib import locking
+from otpme.lib import info_purposes
 from otpme.lib import backend
 from otpme.lib import otpme_acl
 from otpme.lib import maintenance
@@ -65,12 +66,12 @@ OBJECT_LOCK_TYPE = "object"
 # the portal's SSO token (see OTPmeObject._get_portal_tokens()).
 PORTAL_TOKEN_TYPES = ("fido2", "passkey", "tiqr", "totp", "otp_push")
 
-# An info is one text per language, and this is the one written without
-# naming a language: the administrator's own note about the object. The
-# languages next to it hold what users are shown -- the recovery mail of
-# the SSO accessgroup, the text of a device token role -- and nothing
-# that reads those ever falls back to this one.
-DEFAULT_INFO_LANGUAGE = "info"
+# An info is one text per purpose and language, see info_purposes.py.
+# DEFAULT_INFO_LANGUAGE is the one written without naming a language:
+# the administrator's own note about the object. Imported above and
+# named here, for the modules that take it from this one.
+DEFAULT_INFO_LANGUAGE = info_purposes.DEFAULT_INFO_LANGUAGE
+DEFAULT_PURPOSE = info_purposes.DEFAULT_PURPOSE
 
 logger = config.logger
 default_callback = config.get_callback()
@@ -237,6 +238,7 @@ global_read_value_acls = {
                                 "resolver_checksum",
                                 "changelog",
                                 "auto_disable",
+                                "auto_delete",
                                 ],
             }
 
@@ -287,6 +289,7 @@ global_write_value_acls = {
                                 # it.
                                 "description",
                                 "auto_disable",
+                                "auto_delete",
                                 ],
                     "set"      : [
                                 "config",
@@ -956,6 +959,11 @@ def register_backend():
     # description for that; a host serves no LDAP.
     config.register_index_attribute('description', sync=["node:untrusted"],
                                     object_types="all")
+    # The purposes an object has an info text for (see info_purposes.py),
+    # so the objects with one can be found. Next to the description.
+    config.register_index_attribute(info_purposes.INDEX_ATTRIBUTE,
+                                    sync=["node:untrusted"],
+                                    object_types="all")
     # Asked for by the management interface only.
     config.register_index_attribute('acl_inheritance_enabled',
                                     sync=["node:untrusted"],
@@ -1013,6 +1021,11 @@ def register_backend():
     # When an unused object disables itself, which the site that owns
     # it works out.
     config.register_index_attribute('auto_disable',
+                                    sync=["node:untrusted"],
+                                    object_types="all")
+    # When the object deletes itself, which the site that owns it works
+    # out (see process_auto_delete()).
+    config.register_index_attribute('auto_delete',
                                     sync=["node:untrusted"],
                                     object_types="all")
     # Has members that leave on their own, which the site that owns it
@@ -1193,6 +1206,13 @@ def register_config_parameters():
                                     ctype=int,
                                     default_value=16384,
                                     setter=text_len_setter,
+                                    object_types=['site', 'unit'])
+    # Whether an object hostd deletes for its auto_delete time goes to
+    # the trash, as one deleted by hand does by default. See
+    # OTPmeObject.process_auto_delete().
+    config.register_config_parameter(name="auto_delete_objects_to_trash",
+                                    ctype=bool,
+                                    default_value=True,
                                     object_types=['site', 'unit'])
     # Object types our config parameters are valid for.
     object_types = [
@@ -1770,6 +1790,11 @@ class OTPmeBaseObject(OTPmeLockObject):
         # this code (see upgrade_object_config()). The stored object is
         # still the old one until somebody writes this one.
         self.config_upgraded = False
+        # The versions the stored config has, as (type, sub type), see
+        # get_config_versions(). None when they are those of this code:
+        # an object that is new, or was written whole. What the index
+        # says, see get_stale_version_index().
+        self.stored_versions = None
         self.add_properties()
         super().__init__()
 
@@ -2341,7 +2366,8 @@ class OTPmeBaseObject(OTPmeLockObject):
         compares that with the sync list. So it fetches the object again
         when it changes here, and not on every sync because it got
         something else than what is stored. A peer that updates its code
-        fetches everything once, see the client of the sync.
+        fetches once what was taken down for it, see
+        taken_down_versions() in the client of the sync.
 
         Raises ConfigDowngradeFailed where a step down is missing.
         """
@@ -2565,6 +2591,7 @@ class OTPmeBaseObject(OTPmeLockObject):
         # read from it. Not caught: a config this code does not
         # understand must not be loaded as if it did.
         stored_versions = self.get_config_versions(object_config)
+        self.stored_versions = stored_versions
         modified_attributes = list(object_config.modified_attributes)
         deleted_attributes = list(object_config.deleted_attributes)
         if self.upgrade_object_config(object_config):
@@ -2737,6 +2764,41 @@ class OTPmeBaseObject(OTPmeLockObject):
             sub_version = site_versions.get(f"{self.type}:{sub_type}", 1)
         return (min(version, code_version),
                 min(sub_version, code_sub_version))
+
+    def check_config_upgraded(self):
+        """ Whether the config is to be written whole, in the versions
+        the site is at now. Sets config_upgraded if so.
+
+        _load() decides it when the object is loaded. An instance that
+        was loaded while the site was behind, and is written after
+        "otpme-site upgrade" raised it, wrote only what changed and kept
+        the old version: the SSO accessgroup that upgrade 19 wrote, and
+        policies changed by the writes of other objects, needed a second
+        run of the upgrade. Asked again here, of the site, but only of
+        an object that is stored below the versions of this code.
+        """
+        if self.config_upgraded:
+            return True
+        stored_versions = self.stored_versions
+        if stored_versions is None:
+            return False
+        sub_type = self.get_config_sub_type(self.object_config)
+        code_versions = (config.get_object_version(self.type), 1)
+        if sub_type is not None:
+            code_versions = (code_versions[0],
+                            config.get_sub_object_version(self.type, sub_type))
+        if not stored_versions < code_versions:
+            return False
+        write_versions = self.get_write_versions(sub_type)
+        if not write_versions > stored_versions:
+            return False
+        self.config_upgraded = True
+        # Nothing counts as changed since _load() forgot the upgrade
+        # (forget_changes_since()), and _write() would store nothing.
+        # The version did change: what is stored is behind.
+        if 'VERSION' not in self.object_config.modified_attributes:
+            self.object_config.modified_attributes.append('VERSION')
+        return True
 
     def get_config_sub_type(self, object_config):
         """ The sub type a config says it is of, None if it has none.
@@ -3390,8 +3452,8 @@ class OTPmeBaseObject(OTPmeLockObject):
         # changed in memory, and they would be applied to the stored
         # file (see filetools). The same goes for the journals of the
         # index, the ACLs and the LDIF. So all of it is written whole.
-        # That is what "otpme-site upgrade" does, and nobody else
-        # writes such an object.
+        # That is what "otpme-site upgrade" does, and any write after it
+        # of an instance loaded before (see check_config_upgraded()).
         full_data_update = False
         if self.config_upgraded:
             full_data_update = True
@@ -3461,6 +3523,9 @@ class OTPmeBaseObject(OTPmeLockObject):
                 return callback.error(msg, raise_exception=False)
             else:
                 return callback.error(msg)
+        # A full write stored the versions of this code, see above.
+        if self.config_upgraded:
+            self.stored_versions = None
         self.config_upgraded = False
 
         # Clear journals only after a successful write so that a
@@ -3711,6 +3776,10 @@ class OTPmeBaseObject(OTPmeLockObject):
 @match_class_typing
 class OTPmeObject(OTPmeBaseObject):
     """ Generic OTPme object. """
+    # Whether the object may delete itself at a time (auto_delete). Not
+    # what holds others: a realm, a site, a unit.
+    auto_delete_supported = True
+
     def __init__(
         self,
         object_id: Union[oid.OTPmeOid,None]=None,
@@ -3775,6 +3844,9 @@ class OTPmeObject(OTPmeBaseObject):
         self.auto_disable = ""
         self.unused_disable = False
         self.auto_disable_start_time = 0.0
+        self.auto_delete = ""
+        self.unused_delete = False
+        self.auto_delete_start_time = 0.0
 
         self._base_sync_fields = {
                     'host'  : {
@@ -4133,6 +4205,31 @@ class OTPmeObject(OTPmeBaseObject):
             raise OTPmeException(msg) from e
         return auto_disable_time
 
+    @property
+    def auto_delete_time(self):
+        if not self.auto_delete:
+            return 0.0
+        auto_delete_time = self.get_auto_delete_time()
+        auto_delete_time = datetime.datetime.fromtimestamp(auto_delete_time)
+        auto_delete_time = auto_delete_time.strftime('%d.%m.%Y %H:%M:%S')
+        return auto_delete_time
+
+    def get_auto_delete_time(self):
+        """ When the object is to be deleted, see change_auto_delete(). """
+        check_time = None
+        if self.unused_delete:
+            check_time = self.get_last_used_time()
+        # Never used counts from when auto delete was set, not from 1970.
+        if not check_time:
+            check_time = self.auto_delete_start_time
+        try:
+            auto_delete_time = units.string2unixtime(self.auto_delete, check_time)
+        except Exception as e:
+            msg = _("Invalid date string: {error}")
+            msg = msg.format(error=e)
+            raise OTPmeException(msg) from e
+        return auto_delete_time
+
     #@property
     #def valid_config_params(self):
     #    """ Get valid config parameters. """
@@ -4364,6 +4461,26 @@ class OTPmeObject(OTPmeBaseObject):
 
             'AUTO_DISABLE_START_TIME'   : {
                                             'var_name'      : 'auto_disable_start_time',
+                                            'type'          : float,
+                                            'force_type'    : True,
+                                            'required'      : False,
+                                        },
+
+            # When the object deletes itself, see change_auto_delete().
+            'UNUSED_DELETE'             : {
+                                            'var_name'      : 'unused_delete',
+                                            'type'          : bool,
+                                            'required'      : False,
+                                        },
+
+            'AUTO_DELETE'               : {
+                                            'var_name'      : 'auto_delete',
+                                            'type'          : str,
+                                            'required'      : False,
+                                        },
+
+            'AUTO_DELETE_START_TIME'    : {
+                                            'var_name'      : 'auto_delete_start_time',
                                             'type'          : float,
                                             'force_type'    : True,
                                             'required'      : False,
@@ -5098,6 +5215,10 @@ class OTPmeObject(OTPmeBaseObject):
             self.update_extensions("update_modified_timestamp",
                                     callback=callback)
 
+        # Loaded while the site was behind, and it is not any more: it
+        # is stored whole, in the versions the site is at. Before the
+        # index, which says them.
+        self.check_config_upgraded()
         self.update_version_index()
 
         # Call base class write method.
@@ -5151,8 +5272,8 @@ class OTPmeObject(OTPmeBaseObject):
     def update_version_index(self):
         """ Put the versions this object is stored with into the index.
 
-        Those of this code, see _write(). "otpme-site upgrade" asks the
-        index for the objects that are stored below them.
+        "otpme-site upgrade" asks the index for the objects that are
+        stored below the versions of the code.
 
         Only when they are not there as they are: a write is not to
         add two index lines to its journal every time.
@@ -5165,12 +5286,28 @@ class OTPmeObject(OTPmeBaseObject):
         """ The versions the index of this object does not say yet.
 
         As {index attribute: version}; empty if the index is right.
+
+        Those of this code when the object is written whole: a new one,
+        or one whose config was brought up on load and is to be stored
+        so (config_upgraded). Otherwise those it was loaded with. While
+        the site is behind the code, a write stores only what changed,
+        and the stored config keeps its version (see _load()). The index
+        said the version of the code all the same, and the upgrade of
+        the site, which asks it, passed over the object: two nodes
+        enabled before "otpme-site upgrade" stayed at their old version
+        on the master, and "otpme-cluster status --diff" showed them.
         """
         sub_type = self.get_sub_type()
-        versions = {'version': config.get_object_version(self.type)}
+        code_versions = (config.get_object_version(self.type), None)
         if sub_type is not None:
-            versions['sub_version'] = config.get_sub_object_version(self.type,
-                                                                    sub_type)
+            code_versions = (code_versions[0],
+                            config.get_sub_object_version(self.type, sub_type))
+        stored_versions = self.stored_versions
+        if self.config_upgraded or stored_versions is None:
+            stored_versions = code_versions
+        versions = {'version': stored_versions[0]}
+        if sub_type is not None:
+            versions['sub_version'] = stored_versions[1]
         stale = {}
         for key, value in versions.items():
             if self.get_index(key) == [value]:
@@ -10845,6 +10982,143 @@ class OTPmeObject(OTPmeBaseObject):
 
         return self._cache(callback=callback)
 
+    @check_acls(['edit:auto_delete'])
+    @object_lock()
+    @backend.transaction
+    @audit_log()
+    @object_changelog("change auto delete to {auto_delete}")
+    def change_auto_delete(
+        self,
+        auto_delete: Union[str, int],
+        unused: bool=False,
+        force: bool=False,
+        run_policies: bool=True,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ Change when the object deletes itself. hostd deletes it on
+        the master node of its site, see process_auto_delete(). """
+        # The 0 that removes it comes as a string from the command line.
+        if str(auto_delete) in ("0", ""):
+            auto_delete = 0
+        if auto_delete != 0:
+            if not self.auto_delete_supported:
+                msg = _("{object_type} '{object_name}' cannot be auto-deleted.")
+                msg = msg.format(object_type=self.type, object_name=self.name)
+                return callback.error(msg)
+            if self.is_special_object():
+                msg = _("{object_type} '{object_name}' is a base or internal object and is never auto-deleted.")
+                msg = msg.format(object_type=self.type, object_name=self.name)
+                return callback.error(msg)
+            try:
+                # Check if given date string is valid.
+                units.string2unixtime(auto_delete, time.time())
+            except Exception as e:
+                msg = _("Invalid date string: {error}")
+                msg = msg.format(error=e)
+                return callback.error(msg)
+            # A date does not depend on the last use.
+            if unused and not str(auto_delete).startswith("+"):
+                msg = _("-u needs a relative time like +30D.")
+                return callback.error(msg)
+            if unused and not self.track_last_used:
+                msg = _("{object_type} does not keep its last use, so -u cannot apply to it.")
+                msg = msg.format(object_type=self.type)
+                return callback.error(msg)
+
+        msg = _("Change auto delete of {object_type} '{object_name}' to '{auto_delete}'?: ")
+        msg = msg.format(object_type=self.type,
+                        object_name=self.name,
+                        auto_delete=auto_delete)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies("change_auto_delete",
+                                callback=callback,
+                                _caller=_caller)
+            except Exception:
+                return callback.error()
+
+        if auto_delete == 0:
+            self.auto_delete = ""
+            self.unused_delete = False
+            self.auto_delete_start_time = 0.0
+            self.del_index('auto_delete')
+        else:
+            self.unused_delete = unused
+            self.auto_delete = auto_delete
+            self.auto_delete_start_time = time.time()
+            self.update_index('auto_delete', True)
+
+        # Clear hostd dict.
+        try:
+            multiprocessing.auto_delete_times.pop(self.uuid)
+        except KeyError:
+            pass
+
+        return self._cache(callback=callback)
+
+    def process_auto_delete(self, callback: JobCallback=default_callback):
+        """ Delete the object if its time is up. True if it was deleted.
+
+        Run by hostd on the master node of the site of the object. It
+        goes through delete(), as "otpme-<type> del" does: what that
+        does on top (the trash, the members, the owner of a token)
+        happens as with a delete by hand. Returns None if the time is
+        not up, False if it could not be deleted. """
+        if not self.auto_delete:
+            return None
+        if not self.auto_delete_supported:
+            return None
+        # Set before change_auto_delete() refused it.
+        if self.is_special_object():
+            return None
+        # An object of another site is deleted by its own site.
+        object_site = self.get_site()
+        if object_site is not None and object_site != config.site:
+            return None
+        if time.time() < self.get_auto_delete_time():
+            return None
+        if self.type == "token":
+            object_name = self.rel_path
+        else:
+            object_name = self.name
+        add_to_trash = self.get_config_parameter("auto_delete_objects_to_trash")
+        try:
+            result = self.delete(force=True,
+                                verify_acls=False,
+                                run_policies=False,
+                                add_to_trash=bool(add_to_trash),
+                                callback=callback)
+        except Exception as e:
+            config.raise_exception()
+            log_msg = _("Cannot auto-delete {object_type} {object_name}: {error}", log=True)[1]
+            log_msg = log_msg.format(object_type=self.type,
+                                    object_name=object_name,
+                                    error=e)
+            logger.critical(log_msg)
+            return False
+        if not result:
+            log_msg = _("Cannot auto-delete {object_type} {object_name}.", log=True)[1]
+            log_msg = log_msg.format(object_type=self.type,
+                                    object_name=object_name)
+            logger.critical(log_msg)
+            return False
+        log_msg = _("Auto-deleted {object_type} {object_name}.", log=True)[1]
+        log_msg = log_msg.format(object_type=self.type,
+                                object_name=object_name)
+        logger.warning(log_msg)
+        audit_logger = config.audit_logger
+        if audit_logger:
+            audit_logger.info(f"{config.daemon_name}: {log_msg}")
+        return True
+
     @staticmethod
     def parse_auto_remove(auto_remove: Union[str,None]):
         """ Get the time a member is to leave at from --auto-remove.
@@ -12430,6 +12704,7 @@ class OTPmeObject(OTPmeBaseObject):
     def change_info(
         self,
         info: Union[str,None]=None,
+        purpose: str=DEFAULT_PURPOSE,
         language: str=DEFAULT_INFO_LANGUAGE,
         force: bool=False,
         run_policies: bool=True,
@@ -12438,8 +12713,20 @@ class OTPmeObject(OTPmeBaseObject):
         _caller: str="API",
         **kwargs,
         ):
-        """ Change object info. Without a language the administrator's
-        own note, see DEFAULT_INFO_LANGUAGE. """
+        """ Change object info, the text of <purpose> in <language> (see
+        info_purposes.py). Without either the administrator's own note,
+        see DEFAULT_INFO_LANGUAGE. """
+        if not purpose:
+            purpose = DEFAULT_PURPOSE
+        if not language:
+            language = DEFAULT_INFO_LANGUAGE
+        try:
+            info_purposes.check_purpose(purpose, language,
+                                        self.type, self.name)
+        except OTPmeException as e:
+            return callback.error(str(e))
+        info_key = info_purposes.get_key(purpose, language)
+
         msg = _("Change info of {object_type} '{object_name}'?: ")
         msg = msg.format(object_type=self.type, object_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
@@ -12458,7 +12745,7 @@ class OTPmeObject(OTPmeBaseObject):
                 return callback.error(msg)
 
         try:
-            cur_info = self.info[language]
+            cur_info = self.info[info_key]
         except Exception:
             cur_info = ""
 
@@ -12471,7 +12758,14 @@ class OTPmeObject(OTPmeBaseObject):
                                         callback=callback)
         if error is not None:
             return error
-        self.info[language] = info
+        # A placeholder nobody fills in would only show when somebody
+        # needs the text.
+        try:
+            info_purposes.check_text(purpose, info)
+        except OTPmeException as e:
+            return callback.error(str(e))
+        self.info[info_key] = info
+        self.update_info_index()
 
         # Update extensions.
         self.update_extensions("change_info",
@@ -12485,6 +12779,7 @@ class OTPmeObject(OTPmeBaseObject):
     @audit_log()
     def dump_info(
         self,
+        purpose: str=DEFAULT_PURPOSE,
         language: str=DEFAULT_INFO_LANGUAGE,
         run_policies: bool=True,
         callback: JobCallback=default_callback,
@@ -12492,13 +12787,97 @@ class OTPmeObject(OTPmeBaseObject):
         _caller: str="API",
         **kwargs,
         ):
-        """ Dump object info. Without a language the administrator's
-        own note, see DEFAULT_INFO_LANGUAGE. """
+        """ Dump object info, the text of <purpose> in <language>.
+        Without either the administrator's own note, see
+        DEFAULT_INFO_LANGUAGE. """
+        if not purpose:
+            purpose = DEFAULT_PURPOSE
+        if not language:
+            language = DEFAULT_INFO_LANGUAGE
         try:
-            info = self.info[language]
+            info_purposes.check_purpose(purpose, language,
+                                        self.type, self.name)
+        except OTPmeException as e:
+            return callback.error(str(e))
+        info_key = info_purposes.get_key(purpose, language)
+        try:
+            info = self.info[info_key]
         except Exception:
             info = ""
         return callback.ok(info)
+
+    def update_info_index(self):
+        """ Index the purposes the info has a text for, see
+        info_purposes.get_index_values(). """
+        index_attribute = info_purposes.INDEX_ATTRIBUTE
+        self.del_index(index_attribute)
+        for purpose in info_purposes.get_index_values(self.info):
+            self.add_index(index_attribute, purpose)
+
+    def upgrade_info_config(self, object_config):
+        """ The config version that brought the purposes of the info.
+
+        For the upgrade_to_<n>() of each object type, see
+        info_purposes.upgrade_info(): the recovery mail and the terms of
+        use go to their purposes, and the purposes go into the INDEX of
+        the config, as set_config_index() does.
+        """
+        info = self.get_config_info(object_config)
+        upgraded = info_purposes.upgrade_info(info, self.type, self.name)
+        if upgraded != info:
+            object_config['INFO'] = upgraded
+        self.set_config_info_index(object_config, upgraded)
+
+    def downgrade_info_config(self, object_config):
+        """ The other way of upgrade_info_config(), for a peer of the
+        version before. """
+        info = self.get_config_info(object_config)
+        downgraded = info_purposes.downgrade_info(info, self.type, self.name)
+        if downgraded != info:
+            object_config['INFO'] = downgraded
+        try:
+            index = object_config['INDEX']
+        except KeyError:
+            return
+        if not index or info_purposes.INDEX_ATTRIBUTE not in index:
+            return
+        index = dict(index)
+        index.pop(info_purposes.INDEX_ATTRIBUTE)
+        object_config['INDEX'] = index
+
+    def get_config_info(self, object_config):
+        """ The info of a config as a dict, read as _load() reads it. """
+        try:
+            stored = object_config['INFO']
+        except KeyError:
+            return {}
+        if not stored:
+            return {}
+        if isinstance(stored, dict):
+            return dict(stored)
+        value = ObjectConfig(object_id=self.oid,
+                            object_config={'INFO': stored},
+                            encrypted=False).get('INFO', no_headers=True)
+        try:
+            value = json.decode(value)
+        except OTPmeTypeError:
+            pass
+        if not isinstance(value, dict):
+            return {}
+        return value
+
+    def set_config_info_index(self, object_config, info):
+        """ Index the purposes of <info> in a config. """
+        try:
+            index = object_config['INDEX']
+        except KeyError:
+            index = None
+        index = dict(index or {})
+        index.pop(info_purposes.INDEX_ATTRIBUTE, None)
+        values = info_purposes.get_index_values(info)
+        if values:
+            index[info_purposes.INDEX_ATTRIBUTE] = values
+        object_config['INDEX'] = index
 
     @check_acls(acls=['view:info'])
     @object_lock()
@@ -12511,24 +12890,28 @@ class OTPmeObject(OTPmeBaseObject):
         _caller: str="API",
         **kwargs,
         ):
-        """ The languages the object has an info for, each with the
-        first line of its text. The administrator's own note (see
-        DEFAULT_INFO_LANGUAGE) comes first, as "-". An empty text is no
-        info, as for dump_info. """
-        info = self.info
-        if info is None or not hasattr(info, "items"):
-            info = {}
-        languages = {}
-        for x_language, x_text in info.items():
-            if not x_text or not str(x_text).strip():
-                continue
-            languages[x_language] = str(x_text).strip().split("\n")[0]
+        """ The purposes and languages the object has an info for, each
+        with the first line of its text. The default purpose comes
+        first, and in it the administrator's own note (see
+        DEFAULT_INFO_LANGUAGE), as "-". An empty text is no info, as for
+        dump_info. """
+        purposes = info_purposes.get_index_values(self.info)
+        if DEFAULT_PURPOSE in purposes:
+            purposes.remove(DEFAULT_PURPOSE)
+            purposes.insert(0, DEFAULT_PURPOSE)
         lines = []
-        if DEFAULT_INFO_LANGUAGE in languages:
-            first_line = languages.pop(DEFAULT_INFO_LANGUAGE)
-            lines.append(f"-\t{first_line}")
-        for x_language in sorted(languages):
-            lines.append(f"{x_language}\t{languages[x_language]}")
+        for purpose in purposes:
+            texts = info_purposes.get_texts(self.info, purpose)
+            languages = {}
+            for x_language, x_text in texts.items():
+                if not x_text or not str(x_text).strip():
+                    continue
+                languages[x_language] = str(x_text).strip().split("\n")[0]
+            if DEFAULT_INFO_LANGUAGE in languages:
+                first_line = languages.pop(DEFAULT_INFO_LANGUAGE)
+                lines.append(f"{purpose}\t-\t{first_line}")
+            for x_language in sorted(languages):
+                lines.append(f"{purpose}\t{x_language}\t{languages[x_language]}")
         if not lines:
             msg = _("No info set for {object_type} '{object_name}'.")
             msg = msg.format(object_type=self.type, object_name=self.name)
@@ -14228,6 +14611,15 @@ class OTPmeObject(OTPmeBaseObject):
         else:
             lines.append('AUTO_DISABLE=""')
             lines.append('UNUSED_DISABLE=""')
+
+        if self.auto_delete_supported:
+            if self.verify_acl("view:auto_delete") \
+            or self.verify_acl("edit:auto_delete"):
+                lines.append(f'AUTO_DELETE="{self.auto_delete_time}"')
+                lines.append(f'UNUSED_DELETE="{self.unused_delete}"')
+            else:
+                lines.append('AUTO_DELETE=""')
+                lines.append('UNUSED_DELETE=""')
 
         if self.verify_acl("view:extension") \
         or self.verify_acl("add:extension") \

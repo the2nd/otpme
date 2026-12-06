@@ -87,31 +87,44 @@ def taken_down_versions(realm, site, noted_versions, raised):
     """ Of <raised>, what the peer can have taken down for us.
 
     A peer takes an object down only when it stores it in a higher
-    version than our code read. A node of our own site stores what the
-    site stores, and the site says that in config_versions; a node is
-    never behind it while it is enabled ("otpme-site upgrade" waits for
-    it). So on a node, for our own site, only what the site stores above
-    what we read at the last sync.
+    version than our code read. The peer of a node is a node of the site
+    synced, and it stores what that site stores: the site says that in
+    config_versions. Its nodes write nothing while their code reads
+    other versions than the site says (maintenance), and "otpme-site
+    upgrade" raises config_versions before it writes an object. So on a
+    node only what the site stores above what we read at the last sync,
+    for our own site and for any other.
 
-    Anywhere else we do not know what the peer stores: a host can lag
-    behind its site, and the site objects of other sites may not say.
-    All of <raised> there.
+    The copy of another site has config_versions since its nodes send
+    it (Site sync fields); a copy without them reads as version 1 for
+    everything, and so nothing was taken down.
+
+    A host does not know what its peer stores: a host can lag behind
+    its site. All of <raised> there, and when the site is unknown.
 
     Returns (keys, site_versions): the site versions only on a node of
-    our own site, see get_refetch_list().
+    our own site, see get_refetch_list(). The copies of another site
+    have no version in our index, so there is nothing to ask it.
     """
     if config.host_data['type'] != "node":
         return raised, None
-    if realm != config.realm or site != config.site:
+    own_site = realm == config.realm and site == config.site
+    if own_site:
+        site_object = backend.get_object(object_type="site",
+                                        uuid=config.site_uuid)
+    else:
+        site_object = backend.get_object(object_type="site",
+                                        realm=realm,
+                                        name=site)
+    if not site_object:
         return raised, None
-    own_site = backend.get_object(object_type="site", uuid=config.site_uuid)
-    if not own_site:
-        return raised, None
-    site_versions = own_site.config_versions or {}
+    site_versions = site_object.config_versions or {}
     taken_down = []
     for key in raised:
         if site_versions.get(key, 1) > noted_versions.get(key, 1):
             taken_down.append(key)
+    if not own_site:
+        return taken_down, None
     return taken_down, site_versions
 
 def get_refetch_list(realm, site, keys, local_sync_list, site_versions=None):
@@ -653,7 +666,8 @@ class OTPmeSyncP1(OTPmeClient1):
         # did: what we hold stays what we were handed. Where a step down
         # left something out, it would be missing until the object
         # changed. After an update of our code the objects of what it
-        # reads more of are fetched once, for each site.
+        # reads more of are fetched once, for each site, as far as the
+        # site stores them above what we read (taken_down_versions()).
         config_versions = config.get_config_versions()
         refetch_versions = []
         site_versions = None

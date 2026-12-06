@@ -200,6 +200,13 @@ class HttpDaemon(OTPmeDaemon):
             WTF_CSRF_ENABLED = True,
             CSRF_SESSION_KEY = own_site.sso_csrf_secret,
             SECRET_KEY = own_site.sso_secret,
+            # The Flask session cookie gets what the login cookies get
+            # (otpme_jwt, otpme_slp, ..., see views.login): only over
+            # HTTPS, not for scripts, not with requests another site
+            # makes in the background.
+            SESSION_COOKIE_SECURE = True,
+            SESSION_COOKIE_HTTPONLY = True,
+            SESSION_COOKIE_SAMESITE = 'Lax',
             )
 
         # Our own logger, for the class below: inside it "self" is the

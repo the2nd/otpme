@@ -584,6 +584,7 @@ class Fido2Token(Token):
         msg = _("Fido2 token deployed successful.")
         return callback.ok(msg)
 
+    @check_acls(['test'])
     def test(
         self,
         force: bool=False,

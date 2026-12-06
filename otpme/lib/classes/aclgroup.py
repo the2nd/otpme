@@ -426,6 +426,15 @@ commands = {
                     },
                 },
             },
+    'auto_delete'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_auto_delete',
+                    'args'              : ['auto_delete'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
     'show'   : {
             'default'    : {
                 'missing'    : {
@@ -605,7 +614,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_info',
-                    'oargs'             : ['info', 'language'],
+                    'oargs'             : ['info', 'purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -614,7 +623,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'dump_info',
-                    'oargs'             : ['language'],
+                    'oargs'             : ['purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -1036,7 +1045,7 @@ def register_backend():
         return backend.rebuild_object_index("aclgroup", objects, after)
     # Register object to config.
     config.register_object_type(object_type="aclgroup",
-                            version=1,
+                            version=2,
                             tree_object=True,
                             uniq_name=True,
                             add_after=["unit"],
@@ -1125,6 +1134,14 @@ class Aclgroup(OTPmeObject):
     def set_variables(self):
         """ Set instance variables. """
         return True
+
+    def upgrade_to_2(self, object_config):
+        """ Version 2: the info has purposes, see upgrade_info_config(). """
+        self.upgrade_info_config(object_config)
+
+    def downgrade_to_1(self, object_config):
+        """ A peer of version 1 knows no purposes of the info. """
+        self.downgrade_info_config(object_config)
 
     def _get_object_config(self, **kwargs):
         """ Get object config dict. """
@@ -2025,6 +2042,26 @@ class Aclgroup(OTPmeObject):
             if base_check is not True:
                 return base_check
         return super().change_auto_disable(*args, callback=callback, **kwargs)
+
+    def change_auto_delete(
+        self,
+        auto_delete,
+        *args,
+        callback: JobCallback=default_callback,
+        **kwargs,
+        ):
+        """ Change when the ACL group deletes itself. Who may not delete
+        us must not let the time do it, see delete(). """
+        if str(auto_delete) not in ("0", ""):
+            base_check = self.check_base_aclgroup(callback=callback)
+            if base_check is not True:
+                return base_check
+        if kwargs.get('verify_acls', True):
+            base_check = self.check_base_admin(callback=callback)
+            if base_check is not True:
+                return base_check
+        return super().change_auto_delete(auto_delete, *args,
+                                        callback=callback, **kwargs)
 
     def enable(
         self,

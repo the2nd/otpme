@@ -169,6 +169,21 @@ Use \fB\-u\fR to disable the client once it was unused for the given time.
 That takes a relative time; a client that was never used counts from when this was set.
 .br
 Needs the ACL \fBedit:auto_disable\fR.
+.TP
+\fBauto_delete\fR [\fB\-u\fR] \fIclient\fR \fItime\fR
+Set auto\-delete time.
+The time is written as for \fBauto_disable\fR.
+A relative time counts from when it is set.
+\fB0\fR removes it.
+When the time is over, the master node of the site deletes the client, as \fBdel\fR does.
+It looks every 5 minutes.
+The client goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+It is refused for an object the realm or a site comes with, e.g. the admin user.
+Use \fB\-u\fR to delete the client once it was unused for the given time.
+That takes a relative time; a client that was never used counts from when this was set.
+.br
+Needs the ACL \fBedit:auto_delete\fR.
 .SS The Access Group
 .TP
 .B access_group \fIclient\fR \fR[\fIaccessgroup\fR]
@@ -394,6 +409,10 @@ The secret in the form body.
 .B none
 No secret at all, for an application that cannot keep one \(em a single-page application, a mobile app.
 What protects it then is PKCE, which OTPme requires anyway.
+.br
+Such a client may not use \fI/introspect\fR: without a secret anybody could ask with its client ID.
+It reads the ID token or asks \fI/userinfo\fR.
+A server that checks tokens, e.g. a mail server, needs a client with a secret.
 .RE
 .IP
 Needs the ACL \fBedit:oidc_auth_method\fR.
@@ -550,6 +569,7 @@ Where the portal posts the name and a one time password of the user, for an appl
 OTPme comes with a helper, \fBotpme/web/sso.php\fR.
 It fills the login form of the application from JavaScript, and a browser lets a page do that only on its own origin: same scheme, host and port.
 So the helper has to come from the origin of the login URL.
+The one of OTPme opens no other: for a login URL of another origin it shows an error.
 Either put \fBsso.php\fR on the web server of the application, which then needs PHP, or let a reverse proxy in front of the application serve it under a path of its own.
 The helper URL is then for example \fIhttps://cloud.example.org/otpme\-sso.php\fR for the login URL \fIhttps://cloud.example.org/login\fR.
 .PP
@@ -789,25 +809,25 @@ Without one OTPme asks and offers the current text for editing.
 .br
 Needs the ACL \fBedit:description\fR.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIclient\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIclient\fR \fR[\fIinfo\fR]
 Set free-form info text.
 If \fIinfo\fR is omitted, the current text is opened in the editor named by the \fBEDITOR\fR environment variable.
 .br
 Without
 .B \-\-language
-the text is the administrator's own note about the object, which no user is ever shown.
+the text is the administrator's own note about the object, which the SSO portal never shows.
 A text can be written for a language as well, for the places that show such a text to a user; nothing shows the info of a client, so for a client it stays a note either way.
 .br
 Needs the ACL \fBedit:info\fR.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIclient\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIclient\fR
 Print the info text, of that language or the administrator's own.
 .br
 Needs the ACL \fBview:info\fR.
 .TP
 \fBshow_info\fR \fIclient\fR
-List the languages the client has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the client, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

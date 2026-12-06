@@ -34,6 +34,7 @@ from otpme.lib import backend
 from otpme.lib import filetools
 from otpme.lib import maintenance
 from otpme.lib import connections
+from otpme.lib import cluster_lock
 from otpme.lib import multiprocessing
 from otpme.lib.protocols import status_codes
 from otpme.lib.daemon.clusterd import calc_node_vote
@@ -192,6 +193,8 @@ class OTPmeClusterP1(OTPmeServer1):
                             "set_node_sync",
                             "set_state",
                             "del_state",
+                            "cluster_lock",
+                            "cluster_unlock",
                             "last_used_write",
                             "unset_node_sync",
                             "set_node_online",
@@ -1204,6 +1207,49 @@ class OTPmeClusterP1(OTPmeServer1):
                     message = _("Failed to set state data: {state_id}: {error}")
                     message = message.format(state_id=state_id, error=e)
                     status = False
+
+        elif command == "cluster_lock":
+            status = True
+            message = None
+            try:
+                lock_id = command_args['lock_id']
+                owner = command_args['owner']
+                ttl = command_args['ttl']
+            except KeyError as e:
+                message = _("Missing argument: {arg}")
+                message = message.format(arg=e)
+                status = False
+            if status:
+                try:
+                    granted = cluster_lock.grant(lock_id, owner, ttl)
+                except Exception as e:
+                    message = str(e)
+                    status = False
+                else:
+                    message = "busy"
+                    if granted:
+                        message = "granted"
+
+        elif command == "cluster_unlock":
+            status = True
+            message = None
+            try:
+                lock_id = command_args['lock_id']
+                owner = command_args['owner']
+            except KeyError as e:
+                message = _("Missing argument: {arg}")
+                message = message.format(arg=e)
+                status = False
+            if status:
+                try:
+                    released = cluster_lock.release(lock_id, owner)
+                except Exception as e:
+                    message = str(e)
+                    status = False
+                else:
+                    message = "not held"
+                    if released:
+                        message = "released"
 
         elif command == "del_state":
             status = True

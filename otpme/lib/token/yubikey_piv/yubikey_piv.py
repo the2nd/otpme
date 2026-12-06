@@ -746,6 +746,7 @@ class YubikeypivToken(Token):
         ssh_public_key = self.ssh_public_key
         return callback.ok(ssh_public_key)
 
+    @check_acls(['test'])
     def test(self, callback: JobCallback=default_callback, **kwargs):
         """ Test if smartcard connected to the client can be verfied. """
         ok_message = _("Token verified successful: {token_path}")

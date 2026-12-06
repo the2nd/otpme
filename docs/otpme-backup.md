@@ -122,8 +122,10 @@ Restore a snapshot into *directory* on this machine. Without
 or directory, as a path below what was backed up; **/etc/otpme** and
 **etc/otpme** are the same. What is in a directory ends up directly in
 *directory*. A file goes into *directory* by its name; if *directory*
-does not exist, it is the new name of the file. **--dry-run** shows what
-would be restored and writes nothing.
+does not exist, it is the new name of the file. At the end it says how
+many files it restored, their size, how long it took and how fast it
+was, e.g. **Restored 2 files, 341.8 KiB in 0.1s (3.2 MiB/s)**.
+**--dry-run** shows what would be restored and writes nothing.
 
 **list *backup_object***  
 List the snapshots of the object: their name, the number of files, the

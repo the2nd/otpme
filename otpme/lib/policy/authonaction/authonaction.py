@@ -76,6 +76,7 @@ DEFAULT_HOOKS = [
                 # for none or few: a policy refused them as unknown hooks.
                 'change_info',
                 'change_auto_disable',
+                'change_auto_delete',
                 'disable_acl_inheritance',
                 'enable_acl_inheritance',
                 # Non-modify hooks.

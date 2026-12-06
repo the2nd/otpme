@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{# /oidc/end_session: the question before a logout without
+   id_token_hint (confirm), and the page after the logout. #}
+{% block content %}
+<div class="login-wrapper">
+  <div class="login-card">
+    {% if confirm %}
+    <h1>{{ gettext("Logout") }}</h1>
+    <p class="deploy-desc">{{ gettext("Do you want to log out of the portal?") }}</p>
+    <form method="POST" action="{{ url_for('oidc.end_session', _external=True, _scheme='https') }}">
+      <input type="hidden" name="confirm" value="yes">
+      {% if client_id %}<input type="hidden" name="client_id" value="{{ client_id }}">{% endif %}
+      {% if state %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+      <div class="login-buttons">
+        <button type="submit" class="btn btn-primary">{{ gettext("Logout") }}</button>
+        <a href="{{ url_for('index', _external=True, _scheme='https') }}" class="btn btn-secondary">{{ gettext("Stay Signed In") }}</a>
+      </div>
+    </form>
+    {% else %}
+    <h1>{{ gettext("Logged Out") }}</h1>
+    <p class="deploy-desc">{{ gettext("You have been logged out.") }}</p>
+    {% if error_notice %}
+    <p class="deploy-hint">{{ error_notice }}</p>
+    {% endif %}
+    <div class="login-buttons">
+      <a href="{{ url_for('login', _external=True, _scheme='https') }}" class="btn btn-primary">{{ gettext("Sign In Again") }}</a>
+    </div>
+    {% endif %}
+    <div class="logo-container">
+      {# The site's own logo when it has one, else the OTPme one. #}
+      <img src="{{ url_for('sso_logo', _external=True, _scheme='https') }}" alt="{{ gettext('Logo') }}" class="logo">
+    </div>
+  </div>
+</div>
+{% endblock %}

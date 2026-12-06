@@ -340,6 +340,39 @@ class OTPmeClusterP1(OTPmeClient1):
             raise OTPmeException(msg)
         return response
 
+    def cluster_lock(self, lock_id, owner, ttl):
+        """ Ask the master for a lock. True if we hold it now. """
+        command = "cluster_lock"
+        command_args = {}
+        command_args['lock_id'] = lock_id
+        command_args['owner'] = owner
+        command_args['ttl'] = ttl
+        status, \
+        status_code, \
+        response, \
+        binary_data = self.connection.send(command, command_args)
+        if not status:
+            msg = _("Failed to get cluster lock: {response}")
+            msg = msg.format(response=response)
+            raise OTPmeException(msg)
+        return response == "granted"
+
+    def cluster_unlock(self, lock_id, owner):
+        """ Give a lock back to the master. """
+        command = "cluster_unlock"
+        command_args = {}
+        command_args['lock_id'] = lock_id
+        command_args['owner'] = owner
+        status, \
+        status_code, \
+        response, \
+        binary_data = self.connection.send(command, command_args)
+        if not status:
+            msg = _("Failed to release cluster lock: {response}")
+            msg = msg.format(response=response)
+            raise OTPmeException(msg)
+        return response
+
     def del_state(self, shared_dict_name, state_id):
         """ Tell peer a state is spent. """
         command = "del_state"

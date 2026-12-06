@@ -47,6 +47,7 @@ from otpme.lib import connections
 from otpme.web.app.oidc import oidc_bp
 from otpme.web.app.views import get_ssod_conn
 from otpme.web.app.views import _do_sso_logout
+from otpme.web.app.views import _logout_origin_ok
 from otpme.web.app.views import get_authd_conn
 from otpme.web.app.views import check_forwarded_for
 
@@ -670,26 +671,46 @@ def _logged_out_page(error_notice=None):
     client's allowlist) is shown to the user so they know the
     silent-redirect-back didn't happen by accident -- required by
     OIDC RP-Initiated Logout 1.0 cert tests.
+
+    Rendered once the logout is done (see end_session()): the navbar of
+    the portal reads g.user, and before it would still show the user.
     """
-    from markupsafe import escape
-    notice_html = ""
-    if error_notice:
-        notice_html = (
-            "<p style=\"color:#b00020;\"><strong>"
-            f"{escape(error_notice)}"
-            "</strong></p>"
-        )
-    html = (
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
-        "<title>Logged out</title></head>"
-        "<body><h1>Logged out</h1>"
-        "<p>You have been logged out.</p>"
-        f"{notice_html}"
-        "</body></html>"
-    )
+    html = render_template('oidc_logout.html', confirm=False,
+                           error_notice=error_notice)
     resp = make_response(html, 200)
     resp.headers['Content-Type'] = 'text/html; charset=utf-8'
-    return resp
+    return _no_store(resp)
+
+
+def _logout_confirm_page(client_id=None, state=None):
+    """ Ask the user before a logout without id_token_hint. Anyone can
+    send a browser to /end_session, the question is what keeps another
+    site from logging the user out. The answer comes back by POST to
+    /end_session with confirm=yes, see end_session().
+
+    Spec: OIDC RP-Initiated Logout 1.0 §2 "RP-Initiated Logout"
+      (the OP MUST ask the End-User if no id_token_hint was provided)
+      https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout
+    Spec: OIDC RP-Initiated Logout 1.0 §6 "Security Considerations"
+      (logout without a valid id_token_hint: explicit confirmation)
+      https://openid.net/specs/openid-connect-rpinitiated-1_0.html#Security
+    """
+    html = render_template('oidc_logout.html', confirm=True,
+                           client_id=client_id, state=state)
+    resp = make_response(html, 200)
+    resp.headers['Content-Type'] = 'text/html; charset=utf-8'
+    return _no_store(resp)
+
+
+def _logout_confirmed():
+    """ The user said yes on _logout_confirm_page(): a POST from our own
+    page. The blueprint is CSRF-exempt, so as for /logout the Origin or
+    Referer has to be ours. """
+    if request.method != 'POST':
+        return False
+    if request.form.get('confirm') != 'yes':
+        return False
+    return _logout_origin_ok()
 
 
 @oidc_bp.route('/end_session', methods=['GET', 'POST'])
@@ -726,7 +747,9 @@ def end_session():
     #   not viable: automated test runners auto-submit them.
     # - No params at all -> equivalent to the user navigating
     #   directly to /end_session. Honor it via the browser
-    #   session and show a logged-out page.
+    #   session and show a logged-out page -- after asking: another
+    #   site can send the browser here just as well (§2 MUST ask,
+    #   see _logout_confirm_page()).
     hintless_username = None
     if not id_token_hint:
         if post_logout_redirect_uri:
@@ -741,6 +764,9 @@ def end_session():
             # generic page rather than an error since the user
             # asked to log out and there's nothing more to undo.
             return _logged_out_page()
+        if not _logout_confirmed():
+            return _logout_confirm_page(client_id=client_id_q,
+                                        state=state)
 
     args = {
         'id_token_hint':            id_token_hint,
@@ -773,10 +799,7 @@ def end_session():
     # wondering why they didn't bounce back.
     rejected_notice = None
     if post_logout_redirect_uri and not validated_uri:
-        rejected_notice = (
-            "The requested post_logout_redirect_uri is not registered "
-            "for this client and was ignored."
-        )
+        rejected_notice = gettext("The requested post_logout_redirect_uri is not registered for this client and was ignored.")
 
     if action == 'redirect_logout':
         # scope=sso: terminate the user's SSO session via the
@@ -786,14 +809,22 @@ def end_session():
         if target:
             resp = make_response(redirect(target))
         else:
-            resp = _logged_out_page(error_notice=rejected_notice)
+            # The page itself comes once the user is logged out, see
+            # _logged_out_page().
+            resp = make_response("", 200)
         # Hintless logout: we can't reliably identify which RP
         # initiated the call, so suppress backchannel cascade to
         # every attached RP. The SSO session is still terminated;
         # other RPs find out lazily when their AT/RT stops working.
-        return _do_sso_logout(resp,
+        resp = _do_sso_logout(resp,
                 skip_backchannel_client=initiating_client_uuid,
                 skip_backchannel=(id_token_hint is None))
+        if target:
+            return resp
+        page = _logged_out_page(error_notice=rejected_notice)
+        resp.set_data(page.get_data())
+        resp.headers['Content-Type'] = page.headers['Content-Type']
+        return _no_store(resp)
 
     if action == 'redirect_post_logout':
         # scope=rp: ssod already killed the calling RP's OIDCSession
@@ -1176,11 +1207,16 @@ def authorize():
             err = v_response.get('error', 'invalid_request')
             desc = v_response.get('error_description', '')
             can_redirect = v_response.get('can_redirect', False)
-            # JWT trouble -> try to logout user which redirects to login.
-            if v_response.get('message') == 'JWT_INVALID':
-                return redirect(url_for('logout',
+            # JWT trouble (expired, user or token disabled, session
+            # gone) -> log out here and send the user to /login, back
+            # to this request afterwards. Not via /logout: that is POST
+            # only, and a redirect is a GET.
+            if v_response.get('message') in ('JWT_INVALID',
+                                            'UNKNOWN_SESSION'):
+                resp = make_response(redirect(url_for('login',
                                         next=_self_url(),
-                                        _external=True, _scheme='https'))
+                                        _external=True, _scheme='https')))
+                return _no_store(_do_sso_logout(resp))
             # max_age exceeded -> route through /reauth (FIDO2
             # step-up) so the SSO session gets a fresh reauth_time
             # without losing the session itself. After reauth the

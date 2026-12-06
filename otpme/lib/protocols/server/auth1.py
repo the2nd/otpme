@@ -75,6 +75,37 @@ TIQR_RESULT_TTL_GRACE = 60
 # was answered in time.
 TIQR_PIN_WINDOW = 180
 
+# Sent by the SSO portal only, see OTPmeServer.from_sso_frontend.
+SSO_FRONTEND_COMMANDS = (
+                        "fido2_auth_begin",
+                        "fido2_auth_complete",
+                        "tiqr_auth_begin",
+                        "tiqr_auth_response",
+                        "tiqr_auth_status",
+                        "tiqr_auth_otp",
+                        "tiqr_auth_pin",
+                        "otp_push_auth",
+                        )
+# Of them, those a node forwards to the authd of the user's site
+# (authd_redirect_command()).
+SSO_FRONTEND_NODE_COMMANDS = (
+                        "fido2_auth_begin",
+                        "fido2_auth_complete",
+                        )
+
+# The reasons a client asks get_jwt for: the agent at a realm login, the
+# management client, an auth_on_action policy and "otpme-tool get_jwt".
+# The rest authd hands out itself, after a login that asks for them: a
+# JWT with SSO_AUTH is a login to the SSO portal (verify_sso_jwt()), and
+# had it from here, a user who is logged in somewhere skipped the login
+# of the portal.
+GET_JWT_REASONS = (
+                "REALM_AUTH",
+                "REALM_LOGIN",
+                "authonaction",
+                "TESTING",
+                )
+
 REGISTER_BEFORE = []
 REGISTER_AFTER = ['otpme.lib.protocols.otpme_server']
 PROTOCOL_VERSION = "OTPme-auth-1.0"
@@ -612,6 +643,20 @@ class OTPmeAuthP1(OTPmeServer1):
         except Exception:
             status = False
             message = "AUTHD_INCOMPLETE_COMMAND"
+            return self.build_response(status, message)
+
+        if jwt_reason not in GET_JWT_REASONS:
+            username = config.auth_token.owner
+            emit_audit("AuthZ", "denied",
+                       level='warning',
+                       actor=config.auth_token.rel_path,
+                       user=username,
+                       method='get_jwt',
+                       reason='jwt_reason_not_allowed',
+                       jwt_reason=str(jwt_reason))
+            status = False
+            message = _("JWT reason not allowed: {jwt_reason}")
+            message = message.format(jwt_reason=jwt_reason)
             return self.build_response(status, message)
 
         try:
@@ -1171,6 +1216,12 @@ class OTPmeAuthP1(OTPmeServer1):
                     continue
             if x_verify_token.token_type not in ("fido2", "passkey"):
                 continue
+            # Begin offered enabled ones only (get_tokens()), but the
+            # map is by name and the token may have been disabled since.
+            # A login asks again in user.authenticate(), a reauth asks
+            # nothing else: both, the link and its destination.
+            if not t.enabled or not x_verify_token.enabled:
+                continue
             # Asked again here, not only at begin: the allow-list has
             # already left the browser by then, and a cascade can be
             # turned off between the two requests.
@@ -1199,6 +1250,22 @@ class OTPmeAuthP1(OTPmeServer1):
         # a JWT proving it, and return. The caller validates the JWT
         # and bumps its own session's reauth_time -- we do not touch
         # session state locally.
+        if reauth_forward or reauth:
+            # A login asks user.authenticate(). A reauth went only by the
+            # session, and a forward from another site has none here:
+            # we would sign the proof for a user we disabled.
+            if not user.enabled:
+                log_msg = _("Reauth: user '{user}' is disabled.", log=True)[1]
+                log_msg = log_msg.format(user=user.name)
+                self.logger.warning(log_msg)
+                emit_audit("Auth", "reauth_failed",
+                                level='warning',
+                                user=user.name,
+                                reason='user_disabled',
+                                ip=client_ip)
+                return self.build_response(False, {
+                    'message': 'Login failed.', 'status': False,
+                })
         if reauth_forward:
             if token is None:
                 log_msg = _("Reauth-forward: matched FIDO2 token not found.", log=True)[1]
@@ -1535,7 +1602,19 @@ class OTPmeAuthP1(OTPmeServer1):
 
         Unauthenticated by nature -- what authenticates it is the OCRA
         response itself, and nothing is written until that verifies, so
-        a caller without a token secret leaves no trace. """
+        a caller without a token secret leaves no trace.
+
+        Anybody can make up a session key, so this is open to whoever
+        wants to ask about a name. It has to answer the same, in the
+        same time, whether the user is unknown or known with a wrong
+        answer -- the same as tiqr_auth_begin. """
+        start = time.monotonic()
+        try:
+            return self._tiqr_auth_response(command_args, client, client_ip)
+        finally:
+            _pad_min_duration(start)
+
+    def _tiqr_auth_response(self, command_args, client, client_ip):
         session_key = command_args.get('session_key')
         response = command_args.get('response')
         identity_id = command_args.get('identity_id')
@@ -1559,12 +1638,20 @@ class OTPmeAuthP1(OTPmeServer1):
                                 run_policies=True,
                                 _no_func_cache=True)
         if user is None:
-            return self.build_response(False, TIQR_AUTH_INVALID_USERID)
+            # What a known user with a wrong answer gets: INVALID_USERID
+            # would say the name does not exist.
+            log_msg = _("tiqr: response for unknown user: {user}", log=True)[1]
+            log_msg = log_msg.format(user=identity_id)
+            self.logger.warning(log_msg)
+            return self.build_response(False, TIQR_AUTH_INVALID_RESPONSE)
         tiqr_secret = tiqr_token.get_site_secret()
         # Whichever of the user's phones answered. Trying them all is
         # what makes several enrolled devices work.
         matched_token = None
         matched_verify_token = None
+        # A token of another site we did not reach may have been the
+        # one: then the answer is not counted as wrong.
+        unreached = False
         tiqr_tokens = self._get_tiqr_tokens(user)
         for token, verify_token in tiqr_tokens:
             challenge_len = self._tiqr_challenge_len(verify_token)
@@ -1578,10 +1665,14 @@ class OTPmeAuthP1(OTPmeServer1):
                                 'session_key'   : session_key,
                             }
             # The answer of the phone: the PIN comes after it.
-            if not self._tiqr_verify_response(user, token, verify_token,
+            verify_status = self._tiqr_verify_response(user, token,
+                                            verify_token,
                                             token_auth_data,
                                             client, client_ip,
-                                            answer_only=True):
+                                            answer_only=True)
+            if verify_status is None:
+                unreached = True
+            if not verify_status:
                 continue
             matched_token = token
             matched_verify_token = verify_token
@@ -1591,6 +1682,8 @@ class OTPmeAuthP1(OTPmeServer1):
             log_msg = _("tiqr: no token matched the response: {user}", log=True)[1]
             log_msg = log_msg.format(user=user.name)
             self.logger.warning(log_msg)
+            if tiqr_tokens and not unreached:
+                self._count_tiqr_wrong_response(user, session_key, response)
             return self.build_response(False, TIQR_AUTH_INVALID_RESPONSE)
 
         # A blocked user gets no session out of this answer, so say so
@@ -2176,7 +2269,10 @@ class OTPmeAuthP1(OTPmeServer1):
             return self.build_response(False, failed)
 
         tiqr_secret = tiqr_token.get_site_secret()
-        for token, verify_token in self._get_tiqr_tokens(user):
+        # See tiqr_auth_response().
+        unreached = False
+        tiqr_tokens = self._get_tiqr_tokens(user)
+        for token, verify_token in tiqr_tokens:
             challenge_len = self._tiqr_challenge_len(verify_token)
             challenge = tiqr_helpers.derive_challenge(tiqr_secret,
                                                     session_key,
@@ -2188,10 +2284,14 @@ class OTPmeAuthP1(OTPmeServer1):
                             'response'      : response,
                         }
             # Typed instead of the phone's answer: the PIN comes after it.
-            if not self._tiqr_verify_response(user, token, verify_token,
+            verify_status = self._tiqr_verify_response(user, token,
+                                            verify_token,
                                             token_auth_data,
                                             client, client_ip,
-                                            answer_only=True):
+                                            answer_only=True)
+            if verify_status is None:
+                unreached = True
+            if not verify_status:
                 continue
             # The phone may have got through after all, in which case a
             # result is waiting and the still running poll would make a
@@ -2217,6 +2317,8 @@ class OTPmeAuthP1(OTPmeServer1):
                                                 client, client_ip,
                                                 sso_challenge)
             return self.build_response(status, auth_status)
+        if tiqr_tokens and not unreached:
+            self._count_tiqr_wrong_response(user, session_key, response)
         return self.build_response(False, failed)
 
     def reauth_redirect(self, user, token, verify_token, smartcard_data,
@@ -2286,6 +2388,66 @@ class OTPmeAuthP1(OTPmeServer1):
         log_msg = log_msg.format(user=user.name)
         self.logger.warning(log_msg)
         return True
+
+    def _token_verify_temp(self, command, user_tokens, password,
+        token_verify_parms, access_group, dot1x_auth, tried_tokens):
+        """ The temp passwords of <user_tokens>, after no token verified.
+
+        Asks what the tokens were asked before, and what the AuthHandler
+        asks of a temp password: the token is one of <access_group>
+        (the one selected, a link is judged as itself), supports dot1x
+        for a dot1x request and MSCHAP for an MSCHAP one, and
+        allow_temp_passwords is set. A link to a token of another site
+        is left out: its token is verified there, our copy says nothing
+        about its temp password.
+
+        Returns (token, source token, verify status), or three times
+        None. Appends what it tried to <tried_tokens>. """
+        for x_token in user_tokens:
+            if access_group is not None \
+            and not access_group.is_assigned_token(x_token.uuid):
+                continue
+            verify_token = x_token
+            if x_token.destination_token:
+                if not x_token.dst_token:
+                    continue
+                verify_token = x_token.dst_token
+                if verify_token.site != config.site:
+                    continue
+            if command == "token_verify_mschap" \
+            and not verify_token.mschap_enabled:
+                continue
+            if dot1x_auth and not verify_token.support_dot1x:
+                continue
+            if not verify_token.get_config_parameter('allow_temp_passwords'):
+                continue
+            tried_tokens.append(verify_token.oid.read_oid)
+            if command == "token_verify_mschap":
+                try:
+                    verify_status = verify_token.verify_mschap_static(temp=True, **token_verify_parms)
+                except Exception as e:
+                    log_msg = _("Verification of token (temp) '{token_name}' returned error: {error}", log=True)[1]
+                    log_msg = log_msg.format(token_name=verify_token.name, error=e)
+                    self.logger.critical(log_msg)
+                    continue
+                # Same tuple-vs-scalar shape as the primary verify loop.
+                if not isinstance(verify_status, tuple) \
+                or verify_status[0] is not True:
+                    continue
+            else:
+                try:
+                    verify_status = verify_token.verify_temp_password(
+                                                    auth_type="clear-text",
+                                                    password=password)
+                except Exception as e:
+                    log_msg = _("Verification of token (temp) '{token_name}' returned error: {error}", log=True)[1]
+                    log_msg = log_msg.format(token_name=verify_token.name, error=e)
+                    self.logger.critical(log_msg)
+                    continue
+                if verify_status is not True:
+                    continue
+            return verify_token, x_token, verify_status
+        return None, None, None
 
     def _token_verify_push(self, token, password, push_ag, push_id):
         """ Verify an otp_push token of ours for a login to another site.
@@ -2768,44 +2930,20 @@ class OTPmeAuthP1(OTPmeServer1):
         # Try temp password.
         if not auth_token and not push_result and not otp_push_id \
         and (command == "token_verify_mschap" or command == "token_verify"):
-            for x_token in user_tokens:
-                _verify_token = x_token
-                if x_token.destination_token:
-                    if not x_token.dst_token:
-                        continue
-                    _verify_token = x_token.dst_token
-                tried_tokens.append(_verify_token.oid.read_oid)
-                if command == "token_verify_mschap":
-                    try:
-                        verify_status = _verify_token.verify_mschap_static(temp=True, **token_verify_parms)
-                    except Exception as e:
-                        log_msg = _("Verification of token (temp) '{token_name}' returned error: {error}", log=True)[1]
-                        log_msg = log_msg.format(token_name=_verify_token.name, error=e)
-                        self.logger.critical(log_msg)
-                        continue
-                else:
-                    token_verify_parms = {
-                            'auth_type'         : "clear-text",
-                            'password'          : password,
-                            }
-                    try:
-                        verify_status = _verify_token.verify_temp_password(**token_verify_parms)
-                    except Exception as e:
-                        log_msg = _("Verification of token (temp) '{token_name}' returned error: {error}", log=True)[1]
-                        log_msg = log_msg.format(token_name=_verify_token.name, error=e)
-                        self.logger.critical(log_msg)
-                        continue
-
-                # Same tuple-vs-scalar shape as the primary verify loop.
-                if command == "token_verify_mschap":
-                    if not isinstance(verify_status, tuple) or verify_status[0] is not True:
-                        continue
-                elif verify_status is not True:
-                    continue
-
-                auth_token = _verify_token
-                src_token = x_token
-                break
+            temp_ag = None
+            if jwt_access_group:
+                temp_ag = jwt_ag
+            temp_token, \
+            temp_src_token, \
+            temp_status = self._token_verify_temp(command, user_tokens,
+                                                password,
+                                                token_verify_parms,
+                                                temp_ag, dot1x_auth,
+                                                tried_tokens)
+            if temp_token:
+                auth_token = temp_token
+                src_token = temp_src_token
+                verify_status = temp_status
 
         # sso_allow_totp on a redirected portal login. After the verify,
         # like AuthHandler's allowed_token_types: the OTP is spent, and
@@ -3256,9 +3394,10 @@ class OTPmeAuthP1(OTPmeServer1):
 
     def _count_redirect_fail(self, user, access_group, fail_hash):
         """ Count a failed login in our <access_group> whose token another
-        site refused. <fail_hash> as the AuthHandler counts it, so the
-        same wrong password or PIN counts once. Unblocked here as well,
-        with otpme-accessgroup unblock. """
+        site refused, or that we checked ourselves before the
+        AuthHandler (the answer of a tiqr token). <fail_hash> as the
+        AuthHandler counts it, so the same wrong password or PIN counts
+        once. Unblocked here as well, with otpme-accessgroup unblock. """
         try:
             user.count_fail(fail_hash, access_group=access_group)
         except Exception as e:
@@ -3276,6 +3415,20 @@ class OTPmeAuthP1(OTPmeServer1):
         return stuff.get_one_iter_hash(user.name,
                                     f"tiqr-pin:{pin}",
                                     quiet=True)
+
+    def _count_tiqr_wrong_response(self, user, session_key, response):
+        """ Count an answer no tiqr token of <user> took as a failed
+        login in our SSO accessgroup.
+
+        The six digits are what is guessed, and the portal limits the
+        guesses per address only: from many addresses they were
+        unlimited. Counted here, the block of the user ends it as for a
+        wrong password. With the session key, so every guess counts and
+        the same answer sent twice counts once. """
+        fail_hash = stuff.get_one_iter_hash(user.name,
+                                f"tiqr-response:{session_key}:{response}",
+                                quiet=True)
+        self._count_redirect_fail(user, config.sso_access_group, fail_hash)
 
     def do_redirect_auth(self, user, auth_type, sso_challenge=None,
         password=None, mschap_challenge=None, mschap_response=None,
@@ -3869,6 +4022,21 @@ class OTPmeAuthP1(OTPmeServer1):
         if host_ip:
             self.log_client_ip = host_ip
 
+        # The logins of the SSO portal. Only from the portal itself: its
+        # rate limits (e.g. 30 tiqr answers a minute) hold only for what
+        # passes it, and a host or a local user asking us directly would
+        # guess without any.
+        if command in SSO_FRONTEND_COMMANDS:
+            forwarded = command in SSO_FRONTEND_NODE_COMMANDS \
+                        and self.from_peer_node
+            if not forwarded and not self.from_sso_frontend:
+                log_msg = _("Refused {command} from {client}: not the SSO portal.", log=True)[1]
+                log_msg = log_msg.format(command=command, client=self.client)
+                self.logger.warning(log_msg)
+                status = status_codes.PERMISSION_DENIED
+                message = _("Access denied.")
+                return self.build_response(status, message)
+
         if command == "fido2_auth_begin":
             log_msg = _("Processing command fido2_auth_begin.", log=True)[1]
             self.logger.info(log_msg)
@@ -4153,7 +4321,11 @@ class OTPmeAuthP1(OTPmeServer1):
         or command == "token_verify_smartcard" \
         or command == "token_verify_tiqr" \
         or command == "token_verify_fido2":
-            if self.peer.type != "node":
+            # Only for another node's authd: token_verify counts no
+            # failures and checks no block, the asking site does. A
+            # client on our local socket gets our node as its peer, but
+            # it is whoever runs it -- see from_peer_node.
+            if not self.from_peer_node:
                 status = status_codes.PERMISSION_DENIED
                 message = _("Access denied.")
                 return self.build_response(status, message)

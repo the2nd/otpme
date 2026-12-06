@@ -142,6 +142,13 @@ Set auto-disable time, e.g. **+30D** or **"09:53 13.06.2023"**; **0**
 removes it.  
 Needs **edit:auto_disable**.
 
+**auto_delete *swbundle* *time***  
+Set auto-delete time, e.g. **+30D** or **"09:53 13.06.2023"**; **0**
+removes it. When the time is over, the master node of the site deletes
+the bundle, as **del** does. It looks every 5 minutes. The bundle goes
+to the trash, see **auto_delete_objects_to_trash** in **otpme**(7).  
+Needs **edit:auto_delete**.
+
 ## Packages
 
 Adding and removing ask first; the global option **-f** skips the

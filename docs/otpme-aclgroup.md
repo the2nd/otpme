@@ -232,6 +232,16 @@ can stay valid for up to 5 minutes after it.
 Needs **edit:auto_disable**, and an admin for a group a base group
 inherits from.
 
+**auto_delete *aclgroup* *time***  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the ACL group, as
+**del** does. It looks every 5 minutes. The group goes to the trash, see
+**auto_delete_objects_to_trash** in **otpme**(7). A base group cannot
+get one.  
+Needs **edit:auto_delete**, and an admin for a group a base group
+inherits from.
+
 ## Entries
 
 An entry is an object type and an ACL that type has, e.g.
@@ -509,7 +519,7 @@ Set the description. Without one OTPme asks and offers the current text
 for editing.  
 Needs the ACL **edit:description**.
 
-**info** \[**--language** *LANG*\] *aclgroup* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *aclgroup* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current info text is
 opened in the editor named by the **EDITOR** environment variable.  
 Without **--language** the text is the administrator's own note. Nothing
@@ -517,15 +527,16 @@ shows the info of an ACL group to a user, so a text for a language stays
 a note as well.  
 Needs the ACL **edit:info**.
 
-**dump_info** \[**--language** *LANG*\] *aclgroup*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *aclgroup*  
 Write one of those texts to stdout. **--language** picks which one;
 without it you get the note of the administrator.  
 Needs the ACL **view:info**.
 
 **show_info** *aclgroup*  
-List the languages the ACL group has a text for, one per line, with the
-first line of the text. The note of the administrator comes first, as
-**-**. An empty text is not listed.  
+List the texts of the ACL group, one per line: the purpose, the language
+and the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Export and Cleanup

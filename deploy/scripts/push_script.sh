@@ -12,6 +12,9 @@
 # PUSH_TYPE is how to send it, "mail" or "sms". The address is there for
 # this one only, and this script sends mails.
 #
+# Instead of an OTP, OTPme may send a text in $NOTICE, with $OTP empty: the
+# OTPs of the token go to another address now, and this is the old one.
+#
 # Anything but an exit code of 0 tells OTPme that the OTP was not sent.
 
 SUBJECT="Your one-time password"
@@ -27,6 +30,10 @@ FROM_ADDRESS="${MAIL_FROM##*<}"
 FROM_ADDRESS="${FROM_ADDRESS%%>*}"
 
 mail_text () {
+	if [ -n "$NOTICE" ] ; then
+		printf 'Hello %s,\n\n%s\n' "$USER_NAME" "$NOTICE"
+		return
+	fi
 	cat <<-EOF
 	Hello $USER_NAME,
 
@@ -91,7 +98,8 @@ curl_config () {
 [ $# -ge 3 ] || fail "Usage: push_script.sh <user name> <phone number> <mail address>"
 [ "${PUSH_TYPE:-mail}" = "mail" ] || fail "This script sends mails only, not: $PUSH_TYPE"
 command -v curl > /dev/null || fail "curl is not installed."
-[ -n "$OTP" ] || fail "Got no OTP."
+[ -n "$OTP" ] || [ -n "$NOTICE" ] || fail "Got no OTP."
+[ -n "$NOTICE" ] && SUBJECT="Your one-time passwords go to another address"
 [ -n "$MAIL_FROM" ] || fail "No sender, please set push_token_mail_from. Only the script of default_otp_push_script gets it."
 [ -n "$MAIL_TO" ] || fail "User $USER_NAME has no mail address, see push_token_mail_attribute."
 # One address. A list in the attribute would send it to all of them.

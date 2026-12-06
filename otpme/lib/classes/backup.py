@@ -411,6 +411,23 @@ def _format_size(nbytes: int) -> str:
             return f"{nbytes:.1f} {unit}"
 
 
+def _format_duration(elapsed: float) -> str:
+    """Format seconds as e.g. '1h 02m 03s', '2m 05s' or '4.2s'."""
+    hours, rem = divmod(int(elapsed), 3600)
+    minutes, seconds = divmod(rem, 60)
+    if hours:
+        return f"{hours}h {minutes:02d}m {seconds:02d}s"
+    if minutes:
+        return f"{minutes}m {seconds:02d}s"
+    return f"{elapsed:.1f}s"
+
+
+def _format_rate(nbytes: int, elapsed: float) -> str:
+    """Bytes per second as MiB/s, like the sizes of _format_size()."""
+    rate = nbytes / max(elapsed, 0.001) / 1024 ** 2
+    return f"{rate:.1f} MiB/s"
+
+
 def _get_acl_text(path: str) -> Optional[str]:
     try:
         acl = posix1e.ACL(file=path)
@@ -4097,14 +4114,7 @@ class BackupClient:
         saved_pct = (1 - stored_bytes / max(1, total_bytes)) * 100
 
         elapsed = time.monotonic() - t_start
-        hours, rem = divmod(int(elapsed), 3600)
-        minutes, seconds = divmod(rem, 60)
-        if hours:
-            duration = f"{hours}h {minutes:02d}m {seconds:02d}s"
-        elif minutes:
-            duration = f"{minutes}m {seconds:02d}s"
-        else:
-            duration = f"{elapsed:.1f}s"
+        duration = _format_duration(elapsed)
 
         log_lines = []
         log_msg = _("Done: {file_count} files, {skipped_files} skipped, {new_blocks} new blocks, {dedup_blocks} dedup blocks", log=True)[1]
@@ -4147,22 +4157,26 @@ class BackupClient:
 
     def restore(self, snap_name: str, dest: str,
                 filter_path: Optional[str] = None,
-                dry_run: bool = False) -> None:
+                dry_run: bool = False) -> Optional[str]:
         """Restore a snapshot (or a single file/dir) to dest.
 
         Refuses to run with the wrong key for the repository, see
-        verify_key().
+        verify_key(). Returns what was restored, with how fast, for the
+        one who ran it (None on a dry run, which prints the entries).
         """
         self.server.lock_repo()
         try:
             # Say which key is wrong instead of failing somewhere in the
             # middle on a path we cannot decrypt.
             self.verify_key()
-            self._restore_locked(snap_name, dest, filter_path, dry_run)
+            return self._restore_locked(snap_name, dest, filter_path, dry_run)
         finally:
             self.server.unlock_repo()
 
     def _restore_locked(self, snap_name, dest, filter_path, dry_run):
+        # From the start: asking the server for the entries is part of
+        # what the restore takes.
+        t_start = time.monotonic()
         filter_path = normalize_filter_path(filter_path)
         if filter_path is not None:
             self.logger.info("Restoring '%s:%s' → %s", snap_name, filter_path, dest)
@@ -4188,6 +4202,8 @@ class BackupClient:
         deferred_hardlinks = []  # (dst_entry, link_src, entry) created after all files
         failed = []  # (rel_path, reason) for everything that did not make it
         entries = 0
+        file_count = 0
+        restored_bytes = 0  # what the files have, written to dest
 
         # Process the first batch, then continue reading
         pending = first_batch
@@ -4269,7 +4285,8 @@ class BackupClient:
                         msg = "Restoring file: {file}"
                         msg = msg.format(file=dst_entry)
                         self.logger.info(msg)
-                        self._restore_file(dst_entry, entry)
+                        restored_bytes += self._restore_file(dst_entry, entry)
+                        file_count += 1
 
                 except Exception as exc:
                     # Every kind of failure, not just the two that used
@@ -4351,6 +4368,15 @@ class BackupClient:
             raise OTPmeException(msg)
 
         self.logger.info("Restore complete: %s", dest)
+        if dry_run:
+            return None
+        elapsed = time.monotonic() - t_start
+        msg = _("Restored {file_count} files, {size} in {duration} ({rate})")
+        msg = msg.format(file_count=file_count,
+                        size=_format_size(restored_bytes),
+                        duration=_format_duration(elapsed),
+                        rate=_format_rate(restored_bytes, elapsed))
+        return msg
 
     def _restore_file(self, dst_entry, entry):
         """ Write a file from its blocks and move it into place.
@@ -4375,6 +4401,7 @@ class BackupClient:
         # the mode the entry is supposed to have.
         tmp_fd, tmp_path = tempfile.mkstemp(dir=dst_dir,
                                         prefix=".otpme-restore-")
+        written = 0
         try:
             with os.fdopen(tmp_fd, "wb") as fh:
                 for h in entry["chunk_hashes"]:
@@ -4397,6 +4424,7 @@ class BackupClient:
                         msg = msg.format(hash=h)
                         raise OTPmeException(msg)
                     fh.write(data)
+                    written += len(data)
             os.replace(tmp_path, dst_entry)
         except Exception:
             try:
@@ -4404,6 +4432,7 @@ class BackupClient:
             except OSError:
                 pass
             raise
+        return written
 
     def print_contents(self, snap_name: str,
                        filter_path: Optional[str] = None,

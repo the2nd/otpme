@@ -1766,6 +1766,70 @@ class HostDaemon(OTPmeDaemon):
                     log_msg = log_msg.format(post_method=post_method, error=e)
                     self.logger.warning(log_msg)
 
+    def _process_auto_delete(self):
+        """ Delete the objects whose auto_delete time is up. """
+        search_attributes = {
+                            'auto_delete'   : {'value':True},
+                        }
+        try:
+            result = backend.search(attributes=search_attributes,
+                                    realm=config.realm,
+                                    site=config.site)
+        except ResourceClosedError:
+            return
+        for x_uuid in result:
+            if not config.master_node:
+                break
+            if not config.cluster_status:
+                break
+            if config.master_failover:
+                break
+            # Not loaded again before its time, see auto_disable_times.
+            now = time.time()
+            try:
+                auto_delete_time = multiprocessing.auto_delete_times[x_uuid]
+            except KeyError:
+                auto_delete_time = 0
+            if auto_delete_time > now:
+                continue
+            x_object = backend.get_object(uuid=x_uuid,
+                                        log_exists=False,
+                                        run_policies=False)
+            if not x_object:
+                continue
+            try:
+                auto_delete_time = x_object.get_auto_delete_time()
+            except Exception as e:
+                log_msg = _("Auto delete: invalid time: {object_type} {object_name}: {error}", log=True)[1]
+                log_msg = log_msg.format(object_type=x_object.type,
+                                        object_name=x_object.name,
+                                        error=e)
+                self.logger.critical(log_msg)
+                continue
+            multiprocessing.auto_delete_times[x_uuid] = auto_delete_time
+            if auto_delete_time > now:
+                continue
+            callback = JobCallback(name="auto_delete", client="auto_delete")
+            deleted = x_object.process_auto_delete(callback=callback)
+            # Tried again on the next run.
+            if deleted is False:
+                continue
+            try:
+                multiprocessing.auto_delete_times.pop(x_uuid)
+            except KeyError:
+                pass
+            if not deleted:
+                continue
+            # What a job runs once its objects are written, e.g. the
+            # share notifications of a token (see OTPmeJob).
+            for post_method in callback.post_methods:
+                try:
+                    post_method()
+                except Exception as e:
+                    log_msg = _("Auto delete post method failed: {post_method}: {error}", log=True)[1]
+                    log_msg = log_msg.format(post_method=post_method, error=e)
+                    self.logger.warning(log_msg)
+
     def _process_auto_disabled(self):
         """ Update auto disabled objects. """
         # Handle multiprocessing stuff.
@@ -1809,6 +1873,10 @@ class HostDaemon(OTPmeDaemon):
         # Members that leave on their own (--auto-remove), see
         # OTPmeObject.process_auto_remove().
         self._process_auto_remove()
+
+        # Objects that delete themselves (auto_delete), see
+        # OTPmeObject.process_auto_delete().
+        self._process_auto_delete()
 
         # Check autodisable policy objects.
         search_attributes = {

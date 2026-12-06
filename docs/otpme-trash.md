@@ -39,6 +39,8 @@ row, and **--csv-sep** uses another separator.
 **restore** \[**--keep**\] \[**--objects** *oid1,oid2*\] *trash_id*  
 Put the objects of the entry back, units before what is in them. A token
 comes back into the roles, groups and access groups it was in. An object
+with an **auto_delete** time that is over comes back without it, else
+hostd would delete it again; a time that is not over stays. An object
 with the UUID of one that exists is refused, and one with the name of
 one that exists is asked about first; the global option **-f**
 overwrites it. **--objects** restores only those, by the OIDs **show**

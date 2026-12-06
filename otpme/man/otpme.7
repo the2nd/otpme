@@ -838,6 +838,50 @@ So a long job does not block confd, and a job that restarts OTPme keeps running 
 confd also reports which system and which kernel the host runs, whether it has to be rebooted, and which packages are installed.
 You can see and search this with
 .BR otpme\-inventory (1).
+.SH INFO TEXTS
+Every object has info texts, set with \fBinfo\fR, read with \fBdump_info\fR and listed with \fBshow_info\fR, e.g. \fBotpme\-role info\fR.
+A text is for a purpose and a language: \fB\-\-purpose\fR and \fB\-\-language\fR.
+.PP
+The purpose \fBdefault\fR is the text about the object itself.
+It is the one without \fB\-\-purpose\fR.
+In it, the text without \fB\-\-language\fR is the note of the administrator.
+The SSO portal never shows it and no mail sends it; it is read with \fBdump_info\fR, which needs the ACL \fBview:info\fR.
+Every other purpose needs \fB\-\-language\fR.
+.PP
+These are the purposes:
+.TP
+.B default
+Every object.
+The text of a role in \fBdevice_token_roles\fR is shown in the Settings page of the SSO portal, so that the user reads what the role is for.
+Nothing else shows this text to a user today.
+.TP
+.B sso_terms
+The site: the terms of use of its SSO portal, see \fBsso_confirm_terms\fR.
+The first line is \fBVersion:\fR \fIversion\fR.
+.TP
+.B recovery_mail
+The \fBSSO\fR access group of a site: the recovery mail, see \fBsso_recovery_mail_from\fR.
+The placeholders are \fB{user_name}\fR, \fB{minutes}\fR and \fB{reset_url}\fR.
+.TP
+.B push_token_change
+The \fBSSO\fR access group of a site: the notice to the old address of a push token, see \fBsso_allow_otp_push_mgmt\fR.
+The placeholders are \fB{user_name}\fR, \fB{token}\fR and \fB{address}\fR.
+\fB{address}\fR is the old address, a phone number masked.
+.PP
+A mail text has the subject in the first line, then an empty line, then the body.
+A text that is sent by SMS is the body alone.
+A placeholder OTPme does not know is refused when the text is set.
+.PP
+A text in the language of the user is taken first, then the English one, then one in any other language.
+Without a text OTPme sends the one it ships with, in the language of the user.
+For the terms of use only English is a fallback, see \fBsso_confirm_terms\fR.
+.PP
+The purposes an object has a text for are in the index, as \fBinfo\fR.
+So you can find the objects with a text:
+.PP
+.RS
+.B otpme\-tool search attribute=info value=push_token_change
+.RE
 .SH CONFIG PARAMETERS
 Config parameters are set on an object with the \fBconfig\fR command.
 \fBshow_config\fR shows them.
@@ -887,6 +931,7 @@ These parameters can be set empty:
 \fBhosts_role\fR,
 \fBldap_on_request_attributes\fR,
 \fBoidc_default_scopes\fR,
+\fBpush_token_phone_blocked_prefixes\fR,
 \fBpush_token_phone_prefixes\fR,
 \fBsso_allow_profile_edit\fR,
 \fBsso_profile_attributes\fR,
@@ -1265,6 +1310,14 @@ The default name already contains realm and site, so two sites never get the sam
 This parameter does not create the token.
 An admin adds it and puts it into the roles of that site.
 .br
+Until the last step of a deploy or a token recovery, the new token waits under its own name, \fBsso\-deploy\-\fIrealm\fB\-\fIsite\fR.
+A password and a passkey do not wait, they are made in the last step.
+The waiting token deletes itself after 30 minutes, see \fBauto_delete\fR in
+.BR otpme\-token (1),
+so a deploy the user gave up on does not leave it behind.
+It goes to the trash, see \fBauto_delete_objects_to_trash\fR.
+The last step removes the time, before the token takes the name above.
+.br
 Object types: site
 .TP
 .B user_key_len \fR(int, default: 3072)
@@ -1334,6 +1387,10 @@ How long a recovery link from the mail works, in seconds.
 Time units are allowed, for example \fB15m\fR or \fB2h\fR.
 It must be between one minute and 24 hours: a typo like \fB1\fR (one second) fails at once, and nobody opens a recovery window of days by accident.
 .br
+While a link works, a new request sends no mail.
+So nobody who knows the user name can fill the mailbox, or make the link of the mail invalid.
+If a mail got lost, the user asks again after this time.
+.br
 The value is looked up at the user, then at the unit, then at the site, on the home site of the user.
 .br
 Object types: site, unit, user
@@ -1343,9 +1400,7 @@ The sender of the recovery mail, used as envelope sender and as \fBFrom:\fR.
 The home site of the user sends the mail, over the \fBsmtp_relay_*\fR parameters.
 There is no default: without a sender no mail is sent, and recovery does not work.
 .br
-The text of the mail is the info text of the \fBSSO\fR access group of that site, one text per language (\fBotpme\-accessgroup info \-\-language\fR, see
-.BR otpme\-accessgroup (1)).
-A text written without a language is the note of the admin and is never sent.
+The text of the mail is the info text of the \fBSSO\fR access group of that site of purpose \fBrecovery_mail\fR, one text per language (\fBotpme\-accessgroup info \-\-purpose recovery_mail \-\-language\fR, see \fBINFO TEXTS\fR).
 .br
 The first line of the text is the subject, then comes an empty line, then the body.
 \fB{user_name}\fR, \fB{minutes}\fR and \fB{reset_url}\fR are filled in.
@@ -1752,7 +1807,7 @@ A value is a role of the current site, or \f(BIsite\fB/\f(BIrole\fR for a role o
 The value is looked up on the user, then on the user's unit and the units above it, then on the site.
 The first one found wins.
 .br
-The role's info text is shown in the portal settings, in the language of whoever is looking (\fBotpme\-role info \-\-language\fR).
+The role's info text is shown in the portal settings, in the language of whoever is looking (\fBotpme\-role info \-\-language\fR, see \fBINFO TEXTS\fR).
 The text written without a language is the administrator's own note and is never shown.
 .br
 One list serves every portal the user signs in at.
@@ -1849,8 +1904,9 @@ The portal then shows the terms with a box to tick, before the user chooses a to
 That is at the deploy of the first login (\fBotpme\-token enable_sso_deploy\fR), at a re\-deploy from the Settings page, and at an account recovery that creates the SSO token of a user who has none.
 A recovery that only replaces the SSO token of a user who has one does not show the terms: that user accepted them when the token was first set up.
 .br
-The terms are the info text of the site of the portal, one per language, see \fBinfo\fR in
-.BR otpme\-site (1).
+The terms are the info text of the site of the portal of purpose \fBsso_terms\fR, one per language, see \fBinfo\fR in
+.BR otpme\-site (1)
+and \fBINFO TEXTS\fR.
 The first line of a text has to be \fBVersion:\fR \fIversion\fR.
 A text without that line, and an empty one, is ignored as if there was none.
 The user gets the text in their language, else the English one, else the one OTPme brings, in their language.
@@ -1892,6 +1948,17 @@ The change is made on the user's home site, so the value is looked up there: fir
 The first one found wins.
 Whether a change needs a fresh authentication is
 .BR sso_profile_edit_reauth .
+.br
+When the OTPs of a push token go to the attribute, the old address gets a notice, as on the Settings page (see
+.BR sso_allow_otp_push_mgmt ).
+A new phone number there has to be one number, and start with one of \fBpush_token_phone_prefixes\fR.
+Without prefixes every number is allowed: here you chose to let the user change it.
+It must not start with one of \fBpush_token_phone_blocked_prefixes\fR, also without prefixes.
+A number without a country code needs
+.BR push_token_phone_country_code .
+.br
+When \fBotpmeRecoveryMail\fR changes, the old address gets a notice that it is no longer the recovery address.
+The sender is \fBsso_recovery_mail_from\fR, or else \fBpush_token_mail_from\fR.
 .br
 One change may carry up to 16 values of 1024 characters each.
 A photo must be a JPEG of at most 8 MiB, and of at most 512 KiB once it has been resized to
@@ -2077,11 +2144,22 @@ Whether a user may manage their own OTP push tokens on the Settings page of the 
 .br
 A new token and a new address only count when the user types in the OTP that was sent there.
 Until then a token keeps its old address.
+A new token waits as \fBsso\-push\-\fIrealm\fB\-\fIsite\fR and deletes itself after 30 minutes, see \fBauto_delete\fR in
+.BR otpme\-token (1).
+The OTP removes the time, before the token gets its name.
 These OTPs are counted per user, see \fBotp_push_max_per_hour\fR.
 .br
 When the address changes, OTPme sends a notice to the old one.
+An old mail address gets a mail.
 That needs \fBpush_token_mail_from\fR and the \fBsmtp_relay_*\fR parameters.
-An old phone number gets no notice, and neither does a change of the attribute in the profile.
+An old phone number gets the notice from the push script of the token, in \fBNOTICE\fR (see \fBOTP Push Token\fR in
+.BR otpme\-token (1)).
+A script that only knows OTPs fails there, so the mail address and the recovery mail address of the user get the notice as well.
+.br
+The text of the notice is the info text of the \fBSSO\fR access group of purpose \fBpush_token_change\fR, in the language of the user, see \fBINFO TEXTS\fR.
+Without one OTPme sends the text it ships with.
+.br
+The same happens when the user changes the attribute the OTPs go to on the Profile page, or the recovery mail address.
 .br
 A new push password needs no current one.
 The proof is the fresh authentication of \fBdeploy_otp_push_token_reauth\fR.
@@ -2679,6 +2757,7 @@ That is no credential, but a mail address or a phone number can be where a passw
 .br
 An attribute the OTP of an OTP push token of the user goes to always needs it, whatever the parameter says.
 For a user of another site with such a token that is every attribute, as the site of the portal does not know where the OTP goes.
+\fBotpmeRecoveryMail\fR always needs it, too.
 .br
 Object types: site, unit, user
 .TP
@@ -2803,6 +2882,10 @@ The SSO session and the other clients stay signed in.
 .RE
 .IP
 \fBrp\fR is for a client that wants its own, shorter session, independent of the SSO session.
+.br
+A call without \fBid_token_hint\fR is always \fBsso\fR: \fBrp\fR needs the hint to find the session of the client.
+Any site can send a browser to \fI/end_session\fR, so without the hint the portal asks the user first and only then signs them out (OIDC RP-Initiated Logout 1.0 §2).
+The clients then get no backchannel logout, as nobody can tell which client called; they notice it when their tokens stop working.
 .br
 Valid values: \fBsso\fR, \fBrp\fR.
 .br
@@ -3429,6 +3512,20 @@ The first one found wins, and without a value anywhere the built\-in 256M is use
 It takes human sizes, e.g. \fB256M\fR or \fB1G\fR.
 .br
 Object types: site, unit, node, host
+.SS Auto Delete
+.TP
+.B auto_delete_objects_to_trash \fR(bool, default: true)
+Whether an object goes to the trash when it is deleted because its \fBauto_delete\fR time is over, see e.g.
+.BR otpme\-user (1).
+It can be restored from there with
+.BR otpme\-trash (1).
+Set it to false to delete such objects right away.
+A restored object comes back without its \fBauto_delete\fR time, as that time is over.
+.br
+The value is looked up on the unit of the object and the units above it, then on the site.
+Without a value anywhere it is true.
+.br
+Object types: site, unit
 .SS Description and Info Length Limits
 .TP
 .B max_description_len \fR(int, default: 1024)
@@ -3441,21 +3538,12 @@ The first one found wins, and without a value anywhere the built\-in default is 
 Object types: site, unit
 .TP
 .B max_info_len \fR(int, default: 16384)
-How long the info text of an object may be, in characters, per language.
+How long an info text of an object may be, in characters.
+It counts for each purpose and language, see \fBINFO TEXTS\fR.
 It is checked when the text is changed, never when an object is loaded.
 .br
-An info text is written per language (\fBotpme\-role info \-\-language\fR), and a few paragraphs fit in one.
-Two things read it today:
-.RS
-.IP \(bu 2
-The info of a role named by
-.B device_token_roles
-is shown in the Settings page of the SSO portal, so that the user reads what the role is for.
-.IP \(bu 2
-The info of the SSO access group of the site is the text of the recovery mail, one per language.
-Without one OTPme sends the text it ships with, in the language of the user.
-.RE
-.IP
+A few paragraphs fit in one.
+.br
 The value is looked up on the object, then on its unit and the units above it, then on the site.
 The first one found wins, and without a value anywhere the built\-in default is used.
 .br
@@ -3930,8 +4018,39 @@ Whether somebody who is not an admin may set an address of its own for a token, 
 Object types: site, unit, user
 .TP
 .B push_token_phone_prefixes \fR(list)
-What such a phone number has to start with, e.g. \fB+49\fR.
+What such a phone number has to start with, e.g. \fB+4915,+4916,+4917\fR for German mobile numbers.
 Without a prefix no number is allowed: somebody could set one that costs a lot.
+.br
+The number is compared as \fB+\fR, country code and number, e.g. \fB+491701234567\fR, see
+.BR push_token_phone_country_code .
+It only has to start with the prefix.
+So \fB+49\fR also allows the numbers that cost a lot in Germany, e.g. \fB+49900\fR.
+Block those with
+.BR push_token_phone_blocked_prefixes .
+.br
+Both also count for the number in the attribute of the user, e.g. \fBmobile\fR, whoever set it.
+There no prefix means every number, as the admin set it or let the user change it.
+An SMS to a number they do not allow is not sent.
+.br
+Object types: site, unit, user
+.TP
+.B push_token_phone_blocked_prefixes \fR(list)
+What such a phone number must not start with, e.g. \fB+49900,+49137,+49138\fR.
+For the numbers that cost a lot in a country that \fBpush_token_phone_prefixes\fR allows.
+It is no list of all costly numbers: a number also has to start with one of \fBpush_token_phone_prefixes\fR.
+.br
+Object types: site, unit, user
+.TP
+.B push_token_phone_country_code \fR(str)
+The country code of a phone number given without one, e.g. \fB+49\fR.
+With it a user may give \fB0170\ 1234567\fR, and OTPme makes it \fB+491701234567\fR.
+\fB0049\fR is always \fB+49\fR.
+.br
+There is no default: OTPme does not know which country you are in.
+Without it a number like \fB0170\ 1234567\fR is refused.
+.br
+OTPme changes the number only to check it and to give it to the push script.
+In the profile the user's attribute keeps what the user typed.
 .br
 Object types: site, unit, user
 .TP
@@ -3962,7 +4081,10 @@ What the script gets is in
 Only an admin can change it: this script gets the access data below.
 Who may edit the script can read them.
 .br
-Object types: site, unit
+Set on a user, it is for the tokens of this user only.
+This is how a test user gets a script of its own, with the access data.
+.br
+Object types: site, unit, user
 .TP
 \fBpush_token_api_url\fR, \fBpush_token_api_username\fR, \fBpush_token_api_key\fR, \fBpush_token_api_password\fR (str)
 The access data of the SMS or mail gateway, for the script of \fBdefault_otp_push_script\fR.
@@ -3974,7 +4096,9 @@ The key and the password are stored encrypted with the key of the site, and \fBs
 Make a system user for the script, see \fBPUSH_SCRIPT_USER\fR in
 .BR otpme.conf (5).
 .br
-Object types: site, unit
+Set on a user, they are for the tokens of this user only, e.g. a test gateway.
+.br
+Object types: site, unit, user
 .SS YubiKey HMAC Tokens
 .TP
 .B otpme_hmac_otp_len \fR(int, default: 16)

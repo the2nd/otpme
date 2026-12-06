@@ -2,6 +2,19 @@
 $username = $_POST['username'] ?? '';
 $password = $_POST['password'] ?? '';
 $redirect_url = $_POST['redirect_url'] ?? '';
+// Anybody can post here, not only the portal. A javascript: URL would
+// be opened as a page of this origin and run there, so only a web
+// address. That it is one of this origin is checked in the browser
+// (isOwnOrigin() below): behind a reverse proxy PHP may not see the
+// host the browser sees.
+$valid_redirect_url = is_string($redirect_url)
+    && preg_match('#^https?://[^/\\\\\s]#i', $redirect_url) === 1;
+if (!$valid_redirect_url) {
+    http_response_code(400);
+    header('Content-Type: text/plain; charset=UTF-8');
+    echo "Ungültige Anmeldeadresse.\n";
+    exit;
+}
 $app_name = $_POST['app_name'] ?? '';
 $sso_popup = $_POST['sso_popup'] ?? false;
 if (is_string($sso_popup)) {
@@ -150,9 +163,36 @@ $app_label = $app_name !== '' ? $app_name : 'Anwendung';
             window.close();
         }
 
+        // The login form is filled from here, which a browser allows on
+        // this origin only. And anybody can post to this page: an
+        // address of another origin is of no use, and one that is no
+        // web address at all would run as a page of this one.
+        function isOwnOrigin(url, here) {
+            try {
+                const target = new URL(url, here);
+                if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+                    return false;
+                }
+                return target.origin === new URL(here).origin;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function showInvalid() {
+            document.getElementById('sso-auto').hidden = true;
+            document.getElementById('sso-manual').hidden = true;
+            document.getElementById('sso-invalid').hidden = false;
+        }
+
         // Returns false when the browser did not open the window.
         function openAndCheckWindow() {
             const redirectURL = <?php echo json_encode($redirect_url); ?>;
+            if (!isOwnOrigin(redirectURL, window.location.href)) {
+                console.error('Login URL is not of this origin: ' + redirectURL);
+                showInvalid();
+                return true;
+            }
             const newTab = window.open(redirectURL, '_blank');
             if (newTab) {
                 const checkIfLoaded = setInterval(function() {
@@ -231,6 +271,10 @@ $app_label = $app_name !== '' ? $app_name : 'Anwendung';
             <p id="countdown" class="sso-countdown">
                 Dieses Fenster schließt sich automatisch in 30 Sekunden.
             </p>
+        </div>
+        <div id="sso-invalid" hidden>
+            <h1>Ungültige Anmeldeadresse</h1>
+            <p class="sso-app">Die Anwendung liegt nicht unter dieser Adresse. Bitte wenden Sie sich an Ihren Administrator.</p>
         </div>
         <?php if ($sso_popup): ?>
             <script>openOrOfferButton();</script>

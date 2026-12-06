@@ -15,6 +15,7 @@ from otpme.lib import oid
 from otpme.lib import stuff
 from otpme.lib import config
 from otpme.lib.otpme_acl import denied_msg
+from otpme.lib.otpme_acl import check_acls
 from otpme.lib import backend
 from otpme.lib import otpme_acl
 from otpme.lib.classes.token import Token
@@ -369,6 +370,7 @@ class LinkToken(Token):
             return callback.error(msg)
         return dst_token.get_sign_data(callback=callback, **kwargs)
 
+    @check_acls(['test'])
     def test(
         self,
         password: Union[str,None]=None,
@@ -376,6 +378,9 @@ class LinkToken(Token):
         **kwargs,
         ):
         """ Test if destination token can be verified. """
+        # The link was checked above. The destination is what its owner
+        # logs in with through the link, its ACLs are not asked.
+        kwargs['verify_acls'] = False
         return self.dst_token.test(password=password, callback=callback, **kwargs)
 
     def get_destination_token(self):

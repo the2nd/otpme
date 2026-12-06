@@ -278,13 +278,14 @@ def register_config_parameters():
                                     ctype=bool,
                                     default_value=False,
                                     object_types=['site', 'unit', 'user'])
-    # There is deliberately no per-challenge attempt counter here.
-    # Counting wrong responses means writing state that every node can
-    # see, keyed by a session key anyone can mint at /login/tiqr/begin
-    # -- unauthenticated writes with nothing to clean them up, which is
-    # what this whole design avoids. Guessing is bounded by the rate
-    # limit on /tiqr/auth together with tiqr_challenge_expiry instead;
-    # see the note at _RATE_LIMIT_TIQR in otpme/web/app/tiqr/views.py.
+    # There is deliberately no per-challenge attempt counter here: it
+    # would be state keyed by a session key anyone can mint at
+    # /login/tiqr/begin. A wrong answer counts as a failed login of the
+    # user instead, in the SSO accessgroup, like a wrong password
+    # (_count_tiqr_wrong_response() in auth1.py): max_fail blocks,
+    # otpme-user unblock lifts it. Only for a user with a tiqr token,
+    # so nothing is written for a name anyone makes up. The rate limit
+    # on /tiqr/auth comes on top, see otpme/web/app/tiqr/views.py.
 
 
 @match_class_typing

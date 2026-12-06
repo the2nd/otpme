@@ -27,7 +27,9 @@ from otpme.lib import cache
 from otpme.lib import trash
 from otpme.lib import config
 from otpme.lib import backend
+from otpme.lib import sso_terms
 from otpme.lib import maintenance
+from otpme.lib import info_purposes
 from otpme.lib import worker_pool
 from otpme.lib import multiprocessing
 from otpme.lib.audit import audit_log
@@ -50,6 +52,7 @@ from otpme.lib.policy.idrange.idrange import IdrangePolicy
 from otpme.lib.daemon.clusterd import cluster_radius_reload
 from otpme.lib.compression.base import get_uncompressed_size
 from otpme.lib.policy.idrange.idrange  import BASE_POLICY_NAME
+from otpme.lib.classes.otpme_object import DEFAULT_PURPOSE
 from otpme.lib.classes.otpme_object import DEFAULT_INFO_LANGUAGE
 from otpme.lib.classes.otpme_object import run_pre_post_add_policies
 from otpme.lib.classes.otpme_object import name_len_setter
@@ -98,6 +101,8 @@ SITE_UPGRADES = [
                 (15, "0.3.0a295", "upgrade_disabled_role_members"),
                 (16, "0.3.0a295", "upgrade_ldif_whitelist"),
                 (17, "0.3.0a295", "upgrade_ldif_attribute_acls"),
+                (18, "0.3.0a296", "upgrade_token_test_acl"),
+                (19, "0.3.0a296", "upgrade_push_token_change_text"),
                 ]
 
 def get_upgrade_level_string(upgrade_level):
@@ -723,7 +728,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_info',
-                    'oargs'             : ['info', 'language'],
+                    'oargs'             : ['info', 'purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -732,7 +737,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'dump_info',
-                    'oargs'             : ['language'],
+                    'oargs'             : ['purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -1202,6 +1207,10 @@ def get_value_acls(split=False, **kwargs):
         edit_acls = result['edit']
         set_acls = result['set']
         del_acls = result['delete']
+    # A site holds everything of it and never deletes itself, see
+    # Site.auto_delete_supported.
+    read_acls.remove("auto_delete")
+    edit_acls.remove("auto_delete")
     for x in config_params:
         acl = f"config:{x}"
         read_acls.append(acl)
@@ -3845,7 +3854,7 @@ def register_backend():
     class_getter = lambda: Site
     # Register object to config.
     config.register_object_type(object_type="site",
-                            version=1,
+                            version=2,
                             tree_object=True,
                             add_before=["unit"],
                             add_after=["realm"],
@@ -3865,6 +3874,9 @@ def register_backend():
 class Site(OTPmeObject):
     """ OTPme site object. """
     commands = commands
+    # It holds everything of the site.
+    auto_delete_supported = False
+
     def __init__(
         self,
         object_id: Union[oid.OTPmeOid,None]=None,
@@ -4039,6 +4051,11 @@ class Site(OTPmeObject):
                             "MGMT_FQDN",
                             "SSO_FQDN",
                             "FIDO2_CA_CERTS",
+                            # The versions the site stores its objects
+                            # in. A node of another site fetches again
+                            # only what it was handed below them, see
+                            # taken_down_versions() in the sync client.
+                            "CONFIG_VERSIONS",
                             "ou",
                             "CONFIG_PARAMS:allow_temp_passwords",
                             "CONFIG_PARAMS:default_sso_token_name",
@@ -6488,6 +6505,7 @@ class Site(OTPmeObject):
         self,
         all_objects: bool=False,
         procs: Union[int,None]=None,
+        force: bool=False,
         run_policies: bool=True,
         callback: JobCallback=default_callback,
         _caller: str="API",
@@ -6522,6 +6540,13 @@ class Site(OTPmeObject):
             msg = msg.format(name=self.name)
             return callback.error(msg)
         result = self.check_upgrade_blockers(callback=callback)
+        if result is not True:
+            return result
+        # A disabled node does not hold the upgrade up, but it misses
+        # it. Asked once here, before anything is written, and not in
+        # check_upgrade_blockers(), which upgrade_object_configs() asks
+        # again.
+        result = self.confirm_disabled_nodes(force=force, callback=callback)
         if result is not True:
             return result
         with maintenance.override():
@@ -6678,6 +6703,45 @@ class Site(OTPmeObject):
                                 return_type="uuid")
         done_uuids = set(done_uuids)
         return [x for x in all_uuids if x not in done_uuids]
+
+    def get_disabled_nodes(self):
+        """ The names of the disabled nodes of this site. """
+        return backend.search(object_type="node",
+                            attributes={
+                                'uuid'      : {'value':"*"},
+                                'enabled'   : {'value':False},
+                                },
+                            realm=self.realm,
+                            site=self.name,
+                            return_type="name")
+
+    def confirm_disabled_nodes(self, force: bool=False,
+        callback: JobCallback=default_callback):
+        """ Ask whether to go on without the disabled nodes of this site.
+
+        The upgrade leaves them out (see get_config_upgrade_blockers()).
+        Each of them still runs the code and holds the objects it had,
+        and has to be updated before it is enabled again. They are named
+        with <force> as well, only the question is left out.
+
+        True to go on, or the result of callback.abort(). """
+        disabled_nodes = self.get_disabled_nodes()
+        if not disabled_nodes:
+            return True
+        for node_name in sorted(disabled_nodes):
+            msg = _("WARNING: Node is disabled and misses the upgrade: {node_name}")
+            msg = msg.format(node_name=node_name)
+            callback.send(msg)
+        msg = _("Update OTPme on a disabled node before you enable it again.")
+        callback.send(msg)
+        if force:
+            return True
+        msg = _("Upgrade site '{name}' without the disabled nodes? (y/n): ")
+        msg = msg.format(name=self.name)
+        answer = callback.ask(msg)
+        if str(answer).lower() != "y":
+            return callback.abort()
+        return True
 
     def check_upgrade_blockers(self, callback: JobCallback=default_callback):
         """ Refuse the upgrade while a node of the site cannot take it.
@@ -6984,10 +7048,12 @@ class Site(OTPmeObject):
                                         add_to_cache=False)
         if not x_object:
             return "skipped"
-        # Loading brought the config up if it was behind. If it was
-        # not, and the index says so already, there is nothing to
+        # Loading brought the config up if it was behind. An instance
+        # loaded before this run raised the site did not, it is asked
+        # again (as upgrade 19 left the SSO accessgroup). If it is not
+        # behind, and the index says so already, there is nothing to
         # store.
-        if not x_object.config_upgraded:
+        if not x_object.check_config_upgraded():
             if not x_object.get_stale_version_index():
                 return "skipped"
         if x_object is not self:
@@ -7718,25 +7784,27 @@ class Site(OTPmeObject):
         return [x for x in SITE_UPGRADES if x[0] > upgrade_level]
 
     def change_info(self, info: Union[str,None]=None,
+        purpose: str=DEFAULT_PURPOSE,
         language: str=DEFAULT_INFO_LANGUAGE,
         callback=default_callback, **kwargs):
         """ Change object info.
 
-        The info of a site in a language is the terms of use its SSO
-        portal shows in that language (see sso_terms.py). A text counts
-        only with "Version: <value>" in its first line, and one without
-        is ignored as if there was none. It is not refused: the
-        administrator may want to set it in two steps. But they are
-        told, because at the portal they would only see the default.
-        The text without a language is the administrator's own note. """
+        The info of a site of purpose sso_terms in a language is the
+        terms of use its SSO portal shows in that language (see
+        sso_terms.py). A text counts only with "Version: <value>" in its
+        first line, and one without is ignored as if there was none. It
+        is not refused: the administrator may want to set it in two
+        steps. But they are told, because at the portal they would only
+        see the default. """
         result = super().change_info(info=info,
+                                    purpose=purpose,
                                     language=language,
                                     callback=callback,
                                     **kwargs)
-        if not result or language == DEFAULT_INFO_LANGUAGE:
+        if not result or purpose != sso_terms.PURPOSE:
             return result
-        from otpme.lib import sso_terms
-        text = self.info.get(language)
+        info_key = info_purposes.get_key(purpose, language)
+        text = self.info.get(info_key)
         if text and sso_terms.parse_terms(text) is None:
             msg = _("Warning: Without \"Version: <version>\" in its first line the text is not used as the terms of use of the SSO portal.")
             callback.send(msg)
@@ -7751,11 +7819,23 @@ class Site(OTPmeObject):
         A text that counts is never replaced: it is the administrator's.
         So this can run again and again. Returns the languages written.
         The caller writes the site. """
-        from otpme.lib import sso_terms
         languages = sso_terms.missing_languages(self.info)
         for language in languages:
-            self.info[language] = sso_terms.default_terms(language)
+            info_key = info_purposes.get_key(sso_terms.PURPOSE, language)
+            self.info[info_key] = sso_terms.default_terms(language)
+        if languages:
+            self.update_info_index()
         return languages
+
+    def upgrade_to_2(self, object_config):
+        """ Version 2: the info has purposes, see upgrade_info_config().
+        The texts of the site were its terms of use. """
+        self.upgrade_info_config(object_config)
+
+    def downgrade_to_1(self, object_config):
+        """ A peer of version 1 reads the terms of use from the
+        languages. """
+        self.downgrade_info_config(object_config)
 
     def upgrade_sso_terms(self, procs: Union[int,None]=None,
         callback: JobCallback=default_callback):
@@ -7995,6 +8075,117 @@ class Site(OTPmeObject):
         callback.write_modified_objects()
         cache.flush()
         return callback.ok()
+
+    def upgrade_push_token_change_text(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ Write the English notice about a new push address into the
+        info of the SSO accessgroup, purpose push_token_change, as a new
+        site gets it. So it can be read and changed with dump_info and
+        info. A text there already, of an administrator, stays.
+
+        <procs> is not used, see run_site_upgrades(). """
+        from otpme.lib import mail_templates
+        from otpme.lib import info_purposes
+        purpose = "push_token_change"
+        language = "en"
+        result = backend.search(object_type="accessgroup",
+                                attribute="name",
+                                value=config.sso_access_group,
+                                realm=self.realm,
+                                site=self.name,
+                                return_type="instance")
+        if not result:
+            return callback.ok()
+        group = result[0]
+        info_key = info_purposes.get_key(purpose, language)
+        if group.info.get(info_key):
+            return callback.ok()
+        msg = _("Adding the notice about a new push address to accessgroup: {group}")
+        msg = msg.format(group=group.name)
+        callback.send(msg)
+        change_result = group.change_info(info=mail_templates.default_push_token_change(),
+                                        purpose=purpose,
+                                        language=language,
+                                        force=True,
+                                        run_policies=False,
+                                        verify_acls=False,
+                                        callback=callback)
+        if not change_result:
+            return callback.error()
+        callback.write_modified_objects()
+        return callback.ok()
+
+    def upgrade_token_test_acl(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ Give the ACL test to the tokens of the users, see Token.test().
+
+        test() asked no ACL: every user of the realm could try passwords
+        of others through mgmtd, and no failure was counted. It needs
+        test now. The base token_acls policy gives it, like edit:password,
+        to the token itself and to the default token of its user. A new
+        token gets it when it is added. Those already there get it here,
+        where the user has that policy.
+
+        A policy of its own an admin made is left as it is. """
+        from otpme.lib.policy.tokenacls.tokenacls import BASE_POLICY_NAME
+        result = backend.search(object_type="policy",
+                                attribute="name",
+                                value=BASE_POLICY_NAME,
+                                realm=self.realm,
+                                site=self.name,
+                                return_type="instance")
+        if not result:
+            return callback.ok()
+        policy = result[0]
+        if "test" not in policy.token_acls:
+            msg = _("Adding token ACL test to policy: {policy}")
+            msg = msg.format(policy=policy.name)
+            callback.send(msg)
+            add_result = policy.add_token_acl("test",
+                                            force=True,
+                                            run_policies=False,
+                                            verify_acls=False,
+                                            callback=callback)
+            if not add_result:
+                return callback.error()
+            callback.write_modified_objects()
+        policy_uuid = policy.uuid
+
+        def give_test_acl(token, callback):
+            owner = backend.get_object(uuid=token.owner_uuid)
+            if owner is None or owner.type != "user":
+                return False
+            # No token ACLs for the TOKENSTORE, see TokenaclsPolicy.
+            if owner.name == config.token_store_user:
+                return False
+            if policy_uuid not in owner.policies:
+                return False
+            owners = [token.uuid]
+            if owner.default_token and owner.default_token != token.uuid:
+                owners.append(owner.default_token)
+            modified = False
+            for owner_uuid in owners:
+                raw_acl = f"token:{owner_uuid}:test"
+                if raw_acl in token.acls:
+                    continue
+                status = token.handle_one_acl("add",
+                                            raw_acl=raw_acl,
+                                            ignore_unknown_owner=True,
+                                            raise_exception=True,
+                                            callback=callback)[0]
+                if status:
+                    modified = True
+            return modified
+
+        token_uuids = backend.search(object_type="token",
+                                    attribute="uuid",
+                                    value="*",
+                                    realm=self.realm,
+                                    site=self.name,
+                                    return_type="uuid")
+        return self.walk_for_upgrade("token_test_acl", token_uuids,
+                                    give_test_acl, procs=procs,
+                                    callback=callback)
 
     def upgrade_ldap_timestamps(self, procs: Union[int,None]=None,
         callback: JobCallback=default_callback):
@@ -8768,11 +8959,21 @@ class Site(OTPmeObject):
                 group.enable_timeout_pass_on(force=True,
                                             verify_acls=False,
                                             callback=callback)
-                # The info of this group is the recovery mail, one text
-                # per language (see mail_templates). English is what we
-                # ship; any other language is up to the administrator.
+                # The info of this group of purpose recovery_mail is the
+                # recovery mail, one text per language (see
+                # mail_templates). English is what we ship; any other
+                # language is up to the administrator.
                 from otpme.lib import mail_templates
                 group.change_info(info=mail_templates.default_recovery_mail(),
+                                purpose="recovery_mail",
+                                language="en",
+                                force=True,
+                                verify_acls=False,
+                                callback=callback)
+                # The same for the notice about a new push address,
+                # see upgrade_push_token_change_text().
+                group.change_info(info=mail_templates.default_push_token_change(),
+                                purpose="push_token_change",
                                 language="en",
                                 force=True,
                                 verify_acls=False,

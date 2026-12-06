@@ -157,6 +157,17 @@ The units are \fBs\fR, \fBm\fR, \fBh\fR, \fBD\fR, \fBW\fR, \fBM\fR and \fBY\fR, 
 A relative time counts from when it is set, and again from when the access group is enabled.
 \fB0\fR removes it.
 It is refused for an object the realm or a site comes with, e.g. the admin user; a time set on one before does nothing.
+.TP
+.B auto_delete \fIaccessgroup\fR \fItime\fR
+Set auto\-delete time.
+The time is written as for \fBauto_disable\fR.
+A relative time counts from when it is set.
+\fB0\fR removes it.
+When the time is over, the master node of the site deletes the access group, as \fBdel\fR does.
+It looks every 5 minutes.
+The access group goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+It is refused for an object the realm or a site comes with, e.g. the admin user.
 .SS Token and Role Assignment
 A token is named by its path, \f(BIuser\fB/\f(BItoken\fR.
 A role is named by its name, which is looked for in the site of the access group, or as \f(BIsite\fB/\f(BIrole\fR to take one from another site of the realm.
@@ -578,28 +589,46 @@ Needs the ACL \fBview:config:\f(BIparameter\fR, the same one that opens it in \f
 Set the description.
 Without one OTPme asks and offers the current text for editing.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIaccessgroup\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIaccessgroup\fR \fR[\fIinfo\fR]
 Set free-form info text.
 If \fIinfo\fR is omitted, the current info text is opened in the editor named by the \fBEDITOR\fR environment variable.
 .br
+A text is for a purpose and a language, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
 Without
+.B \-\-purpose
+it is about the group itself, and without
 .B \-\-language
-the text is the administrator's own note about the object, which no user is ever shown.
-A text written for a language is one for the users of that language.
+it is the administrator's own note, which no mail and no portal shows.
 .br
-For the \fBSSO\fR group such a text is the recovery mail: first line the subject, then an empty line, then the body, with \fB{user_name}\fR, \fB{minutes}\fR (how long the link is valid) and \fB{reset_url}\fR filled in.
-Any other placeholder is refused, here and not when somebody needs that mail.
-Which text is sent follows the language of the user, see \fBotpme\fR(7).
+The \fBSSO\fR group has two more purposes.
+Both are mails: first line the subject, then an empty line, then the body.
+.RS
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIaccessgroup\fR
+.B recovery_mail
+The recovery mail, with \fB{user_name}\fR, \fB{minutes}\fR (how long the link is valid) and \fB{reset_url}\fR filled in.
+.TP
+.B push_token_change
+The notice to the old address of a push token, with \fB{user_name}\fR, \fB{token}\fR and \fB{address}\fR (the old address, a phone number masked) filled in.
+An SMS gets the body alone.
+.RE
+.IP
+Any other placeholder is refused, here and not when somebody needs that mail.
+Which text is sent follows the language of the user.
+For example:
+.RS
+.PP
+.B otpme\-accessgroup info \-\-purpose push_token_change \-\-language de SSO
+.RE
+.TP
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIaccessgroup\fR
 Write one of those texts to stdout, for reading it with something other than the editor.
 .br
-\fB\-\-language\fR picks which one; without it you get the note of the administrator.
+\fB\-\-purpose\fR and \fB\-\-language\fR pick which one; without them you get the note of the administrator.
 A language the group has no text for gives nothing and is not an error.
 .TP
 \fBshow_info\fR \fIaccessgroup\fR
-List the languages the accessgroup has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the accessgroup, one per line: the purpose, the language and the first line of the text.
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.
@@ -813,7 +842,7 @@ The group of the SSO portal.
 It has sessions (\fB1M\fR, unused \fB1M\fR), at most \fB3\fR per token, relogin timeout \fB1m\fR, and it passes its timeouts on to its child sessions.
 .br
 The groups of the applications hang under it, see \fBCHILD GROUPS\fR.
-Its info text is the recovery mail, see
+Its info texts are the recovery mail and the notice about a new push address, see
 .B info
 above.
 .TP

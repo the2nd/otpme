@@ -34,6 +34,7 @@ The fields are \fBtrash_id\fR, \fBobject\fR, \fBdeleted_by\fR and \fBdeletion_da
 \fBrestore\fR [\fB\-\-keep\fR] [\fB\-\-objects\fR \fIoid1,oid2\fR] \fItrash_id\fR
 Put the objects of the entry back, units before what is in them.
 A token comes back into the roles, groups and access groups it was in.
+An object with an \fBauto_delete\fR time that is over comes back without it, else hostd would delete it again; a time that is not over stays.
 An object with the UUID of one that exists is refused, and one with the name of one that exists is asked about first; the global option \fB\-f\fR overwrites it.
 \fB\-\-objects\fR restores only those, by the OIDs \fBshow\fR lists.
 The entry is removed when all of its objects are back, unless \fB\-\-keep\fR is given; after \fB\-\-objects\fR it stays.

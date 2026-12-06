@@ -903,6 +903,7 @@ Needs root.
 Restore one object from its backup file, through the management daemon.
 Only an object of this realm and site, and the realm and its sites themselves; the objects of another site are restored on that site, or all at once with \fB\-d\fR.
 If the object exists, you are asked before it is written over.
+An \fBauto_delete\fR time that is over is removed, else hostd would delete the object again; a time that is not over stays.
 It runs on the master node, and the file has to come from a backup of that node, see \fBbackup\fR above; a backup of another node ends in \fBFailed to decrypt object config\fR.
 Needs admin rights.
 .RE

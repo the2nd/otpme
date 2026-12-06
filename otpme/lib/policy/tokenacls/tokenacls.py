@@ -245,6 +245,7 @@ def register_policy_object():
                     ({'add_token_acl': {'acl': 'edit:pin'}},),
                     ({'add_token_acl': {'acl': 'edit:password'}},),
                     ({'add_token_acl': {'acl': 'delete'}},),
+                    ({'add_token_acl': {'acl': 'test'}},),
                     ({'add_creator_acl': {'acl': 'view'}},),
                     ({'add_creator_acl': {'acl': 'edit'}},),
                     ({'add_creator_acl': {'acl': 'delete'}},),

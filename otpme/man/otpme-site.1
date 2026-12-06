@@ -360,10 +360,24 @@ A list with only some of them stays as it is, and so does the list of a token.
 Removes the config parameter \fBldif_blacklist_attributes\fR, which is gone.
 It names the objects with \fBldap_verify_acls\fR set to false: they get the attributes in the whitelist and no others now, so set what they need, see
 .BR otpme (7).
+.TP
+.B 18 (0.3.0a296)
+Every user of the realm could run \fBotpme\-token test\fR on the tokens of others and try their passwords, without a failed login being counted.
+It needs the ACL \fBtest\fR now.
+This adds \fBtest\fR to the token ACLs of the policy \fBtoken_acls\fR.
+It gives the ACL to every token whose user has that policy, for the token itself and for the default token of the user.
+A token policy you made yourself stays as it is.
+.TP
+.B 19 (0.3.0a296)
+Writes the English mail about a new push address into the info of the accessgroup \fBSSO\fR, purpose \fBpush_token_change\fR, as a new site has it.
+Read it with \fBotpme\-accessgroup dump_info \-\-purpose push_token_change \-\-language en SSO\fR and change it with \fBinfo\fR.
+A text you wrote there yourself stays as it is.
 .RE
 .PP
 It stores the objects of the site in the format of the new version.
 A new version may store an object in another way.
+For example, the info texts got purposes: the texts of the site become its terms of use (\fBsso_terms\fR), those of the \fBSSO\fR access group its recovery mail (\fBrecovery_mail\fR), see \fBINFO TEXTS\fR in
+.BR otpme (7).
 The command writes every object that is still in the old format.
 The first run on a site writes every object once, and can take a while.
 .PP
@@ -377,7 +391,9 @@ Maintenance that was switched on with
 stays on.
 .PP
 The command does not start while a node of the site is offline, has not caught up with the master yet, or runs another version; it says which node.
-A disabled node does not count.
+A disabled node does not count, but it misses the upgrade.
+So the command names it and asks whether to go on without it; the global option \fB\-f\fR skips the question.
+Update OTPme on such a node before you enable it again.
 Nor does it start while the cluster is not ready on the master node, for example during a master failover.
 It writes nothing then.
 If the command fails or is cut short, the site stays in maintenance.
@@ -414,30 +430,40 @@ Without one OTPme asks and offers the current text for editing.
 .br
 Needs the ACL \fBedit:description\fR.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIsite\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIsite\fR \fR[\fIinfo\fR]
 Set free-form info text.
 If \fIinfo\fR is omitted, the current text is opened in the editor named by the \fBEDITOR\fR environment variable.
 .br
+A text is for a purpose and a language, see \fBINFO TEXTS\fR in
+.BR otpme (7).
 Without
+.B \-\-purpose
+it is about the site itself, and without
 .B \-\-language
-the text is the administrator's own note about the object, which no user is ever shown.
-A text written for a language is the terms of use the SSO portal of the site shows in that language, see \fBsso_confirm_terms\fR in
+it is the administrator's own note, which the SSO portal never shows.
+.br
+A text of purpose \fBsso_terms\fR is the terms of use the SSO portal of the site shows in that language, see \fBsso_confirm_terms\fR in
 .BR otpme (7).
 Its first line has to be \fBVersion:\fR \fIversion\fR, and the version is what is kept on a user who accepts.
 A text without that line is ignored as if there was none, and so is an empty one; the command warns about the first.
 A language without a text that counts falls back to the English one.
 A new site has the terms OTPme brings in English, with \fBVersion: 1\fR.
-.br
+For example:
+.RS
+.PP
+.B otpme\-site info \-\-purpose sso_terms \-\-language de berlin
+.RE
+.IP
 Needs the ACL \fBedit:info\fR.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIsite\fR
-Print the info text, of that language or the administrator's own.
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIsite\fR
+Print the info text, of that purpose and language or the administrator's own.
 .br
 Needs the ACL \fBview:info\fR.
 .TP
 \fBshow_info\fR \fIsite\fR
-List the languages the site has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the site, one per line: the purpose, the language and the first line of the text.
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

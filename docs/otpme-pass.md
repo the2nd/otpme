@@ -565,7 +565,7 @@ for editing. It is not encrypted: **show** lists it, and a host keeps it
 for **--offline**.  
 Needs the ACL **edit:description**.
 
-**info** \[**--language** *LANG*\] *password* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *password* \[*info*\]  
 Set free-form info text. It is not encrypted. If *info* is omitted, the
 current info text is opened in the editor named by the **EDITOR**
 environment variable (default: vim).  
@@ -574,15 +574,16 @@ Without **--language** the text is the administrator's own note. Nothing
 shows the info of a password to a user, so a text for a language stays a
 note as well.
 
-**dump_info** \[**--language** *LANG*\] *password*  
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *password*  
 Write one of those texts to stdout. **--language** picks which one;
 without it you get the note of the administrator.  
 Needs the ACL **view:info**.
 
 **show_info** *password*  
-List the languages the password has a text for, one per line, with the
-first line of the text. The note of the administrator comes first, as
-**-**. An empty text is not listed.  
+List the texts of the password, one per line: the purpose, the language
+and the first line of the text, see **INFO TEXTS** in **otpme**(7). The
+purpose **default** comes first, and in it the note of the
+administrator, as **-**. An empty text is not listed.  
 Needs the ACL **view:info**.
 
 ## Export and Cleanup

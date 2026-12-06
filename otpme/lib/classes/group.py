@@ -183,6 +183,15 @@ commands = {
                     },
                 },
             },
+    'auto_delete'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_auto_delete',
+                    'args'              : ['auto_delete'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
     'show'   : {
             'default'    : {
                 'missing'    : {
@@ -606,7 +615,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_info',
-                    'oargs'             : ['info', 'language'],
+                    'oargs'             : ['info', 'purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -615,7 +624,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'dump_info',
-                    'oargs'             : ['language'],
+                    'oargs'             : ['purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -836,7 +845,7 @@ def register_backend():
         return backend.rebuild_object_index("group", objects, after)
     # Register object to config.
     config.register_object_type(object_type="group",
-                            version=2,
+                            version=3,
                             tree_object=True,
                             add_after=["dictionary"],
                             sync_before=["token", "user"],
@@ -959,6 +968,14 @@ class Group(OTPmeObject):
     def downgrade_to_1(self, object_config):
         """ Off is a value version 1 knows, and means the same there. """
         pass
+
+    def upgrade_to_3(self, object_config):
+        """ Version 3: the info has purposes, see upgrade_info_config(). """
+        self.upgrade_info_config(object_config)
+
+    def downgrade_to_2(self, object_config):
+        """ A peer of version 2 knows no purposes of the info. """
+        self.downgrade_info_config(object_config)
 
     def _get_object_config(self):
         """ Get object config dict """

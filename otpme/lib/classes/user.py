@@ -376,6 +376,16 @@ commands = {
                     },
                 },
             },
+    'auto_delete'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_auto_delete',
+                    'args'              : ['auto_delete'],
+                    'oargs'             : ['unused'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
     'rename'   : {
             'default'    : {
                 'exists'    : {
@@ -1002,7 +1012,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_info',
-                    'oargs'             : ['info', 'language'],
+                    'oargs'             : ['info', 'purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -1011,7 +1021,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'dump_info',
-                    'oargs'             : ['language'],
+                    'oargs'             : ['purpose', 'language'],
                     'job_type'          : 'thread',
                     },
                 },
@@ -1716,7 +1726,7 @@ def register_backend():
     # Version 2: the encrypt public key is in the index, see
     # User.upgrade_to_2().
     config.register_object_type(object_type="user",
-                            version=2,
+                            version=3,
                             tree_object=True,
                             uniq_name=True,
                             add_after=["group"],
@@ -3555,6 +3565,14 @@ class User(OTPmeObject):
         index = dict(index)
         index.pop("encrypt_public_key")
         object_config['INDEX'] = index
+
+    def upgrade_to_3(self, object_config):
+        """ Version 3: the info has purposes, see upgrade_info_config(). """
+        self.upgrade_info_config(object_config)
+
+    def downgrade_to_2(self, object_config):
+        """ A peer of version 2 knows no purposes of the info. """
+        self.downgrade_info_config(object_config)
 
     @object_lock(full_lock=True)
     @audit_log()

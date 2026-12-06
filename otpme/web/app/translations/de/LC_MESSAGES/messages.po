@@ -401,6 +401,9 @@ msgstr "Ein Wert ist zu lang."
 msgid "Too many values."
 msgstr "Zu viele Werte."
 
+msgid "This phone number is not allowed."
+msgstr "Diese Telefonnummer ist nicht erlaubt."
+
 #: templates/profile.html:29 views.py:1520 views.py:1610
 msgid "The photo must be a JPEG image."
 msgstr "Das Foto muss ein JPEG-Bild sein."
@@ -513,6 +516,10 @@ msgstr "Ändern der Sprache fehlgeschlagen."
 #: views.py:1876
 msgid "Re-deploying your login token is not allowed."
 msgstr "Das erneute Bereitstellen Ihres Login-Tokens ist nicht erlaubt."
+
+#, python-format
+msgid "Please sign in with your '%(name)s' token to deploy."
+msgstr "Bitte melden Sie sich mit Ihrem Token '%(name)s' an, um es neu einzurichten."
 
 #: templates/deploy.html:40 views.py:1882 views.py:1912
 msgid "Token Enrollment"
@@ -771,6 +778,40 @@ msgstr "Ihr Profil"
 #: templates/base.html:39
 msgid "Logout"
 msgstr "Abmelden"
+
+msgid "Do you want to log out of the portal?"
+msgstr "Möchten Sie sich vom Portal abmelden?"
+
+#, python-format
+msgid "Security keys only work on the portal address %(fqdn)s."
+msgstr "Sicherheitsschlüssel funktionieren nur unter der Portal-Adresse %(fqdn)s."
+
+msgid "Your account is blocked after too many failed attempts. Please try again later or ask your administrator."
+msgstr "Ihr Konto ist nach zu vielen Fehlversuchen gesperrt. Bitte versuchen Sie es später erneut oder wenden Sie sich an Ihren Administrator."
+
+msgid "Your administrator manages this token. You can only delete it here."
+msgstr "Dieses Token wird von Ihrem Administrator verwaltet. Sie können es hier nur löschen."
+
+msgid "Please give one valid phone number, e.g. +491701234567."
+msgstr "Bitte geben Sie eine gültige Telefonnummer an, z. B. +491701234567."
+
+msgid "Please set up your token first."
+msgstr "Bitte richten Sie zuerst Ihr Token ein."
+
+msgid "Stay Signed In"
+msgstr "Angemeldet bleiben"
+
+msgid "Logged Out"
+msgstr "Abgemeldet"
+
+msgid "You have been logged out."
+msgstr "Sie wurden abgemeldet."
+
+msgid "Sign In Again"
+msgstr "Erneut anmelden"
+
+msgid "The requested post_logout_redirect_uri is not registered for this client and was ignored."
+msgstr "Die angefragte post_logout_redirect_uri ist für diese Anwendung nicht registriert und wurde ignoriert."
 
 #: templates/deploy.html:12 templates/recover_complete.html:15
 msgid "Creating token..."

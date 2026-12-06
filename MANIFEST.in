@@ -10,6 +10,7 @@ include bash_completion/otpme
 include deploy/pam/pam_otpme.py
 include deploy/pam/pam-python/README
 include deploy/sudoers.d/otpme
+include deploy/freeradius/README
 
 # Include schema files.
 recursive-include deploy/schema *

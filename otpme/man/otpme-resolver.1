@@ -128,6 +128,22 @@ A resolver is used when it runs.
 .br
 Needs the ACL \fBedit:auto_disable\fR (admin only).
 .TP
+\fBauto_delete\fR [\fB\-u\fR] \fIresolver\fR \fItime\fR
+Set auto\-delete time.
+The time is written as for \fBauto_disable\fR.
+A relative time counts from when it is set.
+\fB0\fR removes it.
+When the time is over, the master node of the site deletes the resolver, as \fBdel\fR does.
+It looks every 5 minutes.
+The resolver goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+It is refused for an object the realm or a site comes with, e.g. the admin user.
+Use \fB\-u\fR to delete the resolver once it was unused for the given time.
+That takes a relative time; a resolver that was never used counts from when this was set.
+A resolver is used when it runs.
+.br
+Needs the ACL \fBedit:auto_delete\fR (admin only).
+.TP
 .B rename \fIresolver\fR \fInew_name\fR
 Rename the resolver.
 A running resolver is refused.
@@ -462,7 +478,7 @@ Without one OTPme asks and offers the current text for editing.
 .br
 Needs the ACL \fBedit:description\fR (admin only).
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIresolver\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIresolver\fR \fR[\fIinfo\fR]
 Set free-form info text.
 If \fIinfo\fR is omitted, the current info text is opened in the editor named by the \fBEDITOR\fR environment variable.
 .br
@@ -471,15 +487,15 @@ Nothing shows the info of a resolver to a user, so a text for a language stays a
 .br
 Needs the ACL \fBedit:info\fR (admin only).
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIresolver\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIresolver\fR
 Write one of those texts to stdout.
 \fB\-\-language\fR picks which one; without it you get the note of the administrator.
 .br
 Needs the ACL \fBview:info\fR.
 .TP
 \fBshow_info\fR \fIresolver\fR
-List the languages the resolver has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the resolver, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

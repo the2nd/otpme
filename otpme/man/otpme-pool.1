@@ -142,6 +142,18 @@ A relative time counts from when it is set, and again from when the pool is enab
 \fB0\fR removes it.
 .br
 Needs \fBedit:auto_disable\fR.
+.TP
+.B auto_delete \fIpool\fR \fItime\fR
+Set auto\-delete time.
+The time is written as for \fBauto_disable\fR.
+A relative time counts from when it is set.
+\fB0\fR removes it.
+When the time is over, the master node of the site deletes the pool, as \fBdel\fR does.
+It looks every 5 minutes.
+The pool goes to the trash, see \fBauto_delete_objects_to_trash\fR in
+.BR otpme (7).
+.br
+Needs \fBedit:auto_delete\fR.
 .hy
 .ad
 .SS Node Management
@@ -292,7 +304,7 @@ Set the description.
 Without one OTPme asks and offers the current text for editing.
 Needs \fBedit:description\fR.
 .TP
-\fBinfo\fR [\fB\-\-language\fR \fILANG\fR] \fIpool\fR \fR[\fIinfo\fR]
+\fBinfo\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIpool\fR \fR[\fIinfo\fR]
 Set free-form info text.
 If \fIinfo\fR is omitted, the current info text is opened in the editor named by the \fBEDITOR\fR environment variable.
 Needs \fBedit:info\fR.
@@ -300,14 +312,14 @@ Needs \fBedit:info\fR.
 Without \fB\-\-language\fR the text is the administrator's own note.
 Nothing shows the info of a pool to a user, so a text for a language stays a note as well.
 .TP
-\fBdump_info\fR [\fB\-\-language\fR \fILANG\fR] \fIpool\fR
+\fBdump_info\fR [\fB\-\-purpose\fR \fIPURPOSE\fR] [\fB\-\-language\fR \fILANG\fR] \fIpool\fR
 Write one of those texts to stdout.
 \fB\-\-language\fR picks which one; without it you get the note of the administrator.
 Needs \fBview:info\fR.
 .TP
 \fBshow_info\fR \fIpool\fR
-List the languages the pool has a text for, one per line, with the first line of the text.
-The note of the administrator comes first, as \fB\-\fR.
+List the texts of the pool, one per line: the purpose, the language and the first line of the text, see \fBINFO TEXTS\fR in \fBotpme\fR(7).
+The purpose \fBdefault\fR comes first, and in it the note of the administrator, as \fB\-\fR.
 An empty text is not listed.
 .br
 Needs the ACL \fBview:info\fR.

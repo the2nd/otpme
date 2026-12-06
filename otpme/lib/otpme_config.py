@@ -3866,26 +3866,40 @@ class OTPmeConfig(object):
 
     @property
     def realm_master_uuid(self):
+        """ The UUID of the master site of the realm.
+
+        Read from the stored config of the realm and the index, without
+        loading the realm or the site. It is asked while they are being
+        loaded: the checksum of an object brought up to a newer version
+        on load is built anew when the cache takes it, and that asks
+        ObjectConfig.is_authoritative(), which asks this for a realm and
+        a site. Loaded here, the realm (or the site) that was not in the
+        cache yet was loaded again, and so on until the recursion limit.
+        """
+        from otpme.lib import oid
         from otpme.lib import backend
-        # Check if realm exists, set realm and realm master.
-        result = backend.search(object_type="realm",
-                                attribute="name",
-                                value=self.realm,
-                                return_type="instance")
+        if not self.realm:
+            return
+        realm_oid = oid.get(object_type="realm", name=self.realm)
+        try:
+            realm_config = backend.read_config(realm_oid)
+        except Exception:
+            return
+        if not realm_config:
+            return
+        try:
+            master_uuid = realm_config['MASTER']
+        except KeyError:
+            return
+        if not master_uuid:
+            return
+        result = backend.search(object_type="site",
+                                attribute="uuid",
+                                value=master_uuid,
+                                return_type="uuid")
         if not result:
             return
-        _realm = result[0]
-        # FIXME: This is a test to find a long standing bug where _realm is a node object on sites sync.
-        try:
-            _realm.master
-        except Exception:
-            print("realm object", _realm)
-            print("realm", self.realm)
-        realm_master = backend.get_object(object_type="site",
-                                        uuid=_realm.master)
-        if not realm_master:
-            return
-        return realm_master.uuid
+        return master_uuid
 
     @property
     def realm_master_address(self):

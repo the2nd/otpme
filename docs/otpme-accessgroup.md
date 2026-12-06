@@ -164,6 +164,15 @@ when the access group is enabled. **0** removes it. It is refused for an
 object the realm or a site comes with, e.g. the admin user; a time set
 on one before does nothing.
 
+**auto_delete *accessgroup* *time***  
+Set auto-delete time. The time is written as for **auto_disable**. A
+relative time counts from when it is set. **0** removes it. When the
+time is over, the master node of the site deletes the access group, as
+**del** does. It looks every 5 minutes. The access group goes to the
+trash, see **auto_delete_objects_to_trash** in **otpme**(7). It is
+refused for an object the realm or a site comes with, e.g. the admin
+user.
+
 ## Token and Role Assignment
 
 A token is named by its path, ***user*/*token***. A role is named by its
@@ -573,30 +582,42 @@ Needs the ACL **view:config:*parameter***, the same one that opens it in
 Set the description. Without one OTPme asks and offers the current text
 for editing.
 
-**info** \[**--language** *LANG*\] *accessgroup* \[*info*\]  
+**info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *accessgroup* \[*info*\]  
 Set free-form info text. If *info* is omitted, the current info text is
 opened in the editor named by the **EDITOR** environment variable.  
-Without **--language** the text is the administrator's own note about
-the object, which no user is ever shown. A text written for a language
-is one for the users of that language.  
-For the **SSO** group such a text is the recovery mail: first line the
-subject, then an empty line, then the body, with **{user_name}**,
-**{minutes}** (how long the link is valid) and **{reset_url}** filled
-in. Any other placeholder is refused, here and not when somebody needs
-that mail. Which text is sent follows the language of the user, see
-**otpme**(7).
+A text is for a purpose and a language, see **INFO TEXTS** in
+**otpme**(7). Without **--purpose** it is about the group itself, and
+without **--language** it is the administrator's own note, which no mail
+and no portal shows.  
+The **SSO** group has two more purposes. Both are mails: first line the
+subject, then an empty line, then the body.
 
-**dump_info** \[**--language** *LANG*\] *accessgroup*  
+**recovery_mail**  
+The recovery mail, with **{user_name}**, **{minutes}** (how long the
+link is valid) and **{reset_url}** filled in.
+
+**push_token_change**  
+The notice to the old address of a push token, with **{user_name}**,
+**{token}** and **{address}** (the old address, a phone number masked)
+filled in. An SMS gets the body alone.
+
+Any other placeholder is refused, here and not when somebody needs that
+mail. Which text is sent follows the language of the user. For example:
+
+**otpme-accessgroup info --purpose push_token_change --language de SSO**
+
+**dump_info** \[**--purpose** *PURPOSE*\] \[**--language** *LANG*\] *accessgroup*  
 Write one of those texts to stdout, for reading it with something other
 than the editor.  
-**--language** picks which one; without it you get the note of the
-administrator. A language the group has no text for gives nothing and is
-not an error.
+**--purpose** and **--language** pick which one; without them you get
+the note of the administrator. A language the group has no text for
+gives nothing and is not an error.
 
 **show_info** *accessgroup*  
-List the languages the accessgroup has a text for, one per line, with
-the first line of the text. The note of the administrator comes first,
-as **-**. An empty text is not listed.  
+List the texts of the accessgroup, one per line: the purpose, the
+language and the first line of the text. The purpose **default** comes
+first, and in it the note of the administrator, as **-**. An empty text
+is not listed.  
 Needs the ACL **view:info**.
 
 **add_extension *accessgroup* *extension***  
@@ -809,7 +830,8 @@ It has sessions (**1M**, unused **1M**), at most **3** per token,
 relogin timeout **1m**, and it passes its timeouts on to its child
 sessions.  
 The groups of the applications hang under it, see **CHILD GROUPS**. Its
-info text is the recovery mail, see **info** above.
+info texts are the recovery mail and the notice about a new push
+address, see **info** above.
 
 **JOIN**  
 The group a machine joins the realm through, i.e. for **joind**.  

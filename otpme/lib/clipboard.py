@@ -54,11 +54,14 @@ subprocess.run(clear, input=b"", stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=10)
 """
 
-def get_tools(env=None, which=shutil.which):
+def get_tools(env=None, which=None):
     """ The commands that copy, paste and clear, for the desktop we run
     in. """
     if env is None:
         env = os.environ
+    # Looked up here, not as the default: that is bound at import.
+    if which is None:
+        which = shutil.which
     if env.get("WAYLAND_DISPLAY"):
         if which("wl-copy") and which("wl-paste"):
             return {

@@ -29,6 +29,7 @@ from otpme.lib import backend
 from otpme.lib import maintenance
 from otpme.lib import connections
 from otpme.lib import sso_terms
+from otpme.lib import info_purposes
 from otpme.lib import multiprocessing
 from otpme.lib.audit import emit_audit
 from otpme.lib.protocols.oidc_helpers import verify_pkce as _verify_pkce_helper
@@ -48,7 +49,7 @@ from otpme.lib.daemon.clusterd import add_cluster_state
 from otpme.lib.daemon.clusterd import cluster_sync_state_delete
 from otpme.lib.token.tiqr import tiqr as tiqr_token
 from otpme.lib.token.otp_push import otp_push as otp_push_token
-from otpme.lib.classes.otpme_object import DEFAULT_INFO_LANGUAGE
+from otpme.lib.classes.otpme_object import DEFAULT_PURPOSE
 from otpme.lib.classes.data_objects.photo import read_photo
 from otpme.lib.classes.data_objects.photo import resize_image
 from otpme.lib.classes.data_objects.photo import get_dimensions
@@ -67,6 +68,12 @@ from otpme.lib.exceptions import *
 # be handed a grant another site issued, so the site in it is not ours
 # to derive.
 DEPLOY_NAME = "sso-deploy"
+
+# How long a staging token waits for its verify step: the deploy token
+# above and the push token of the settings page. One the user gave up on
+# deletes itself then (auto_delete, see hostd), the verify step removes
+# the time before the token goes into service.
+STAGING_AUTO_DELETE = "+30m"
 
 # Max age (in seconds) of an SSO session's reauth_time for a sensitive
 # self-service action to count as "step-up freshly verified" without
@@ -497,6 +504,26 @@ class OTPmeSsoP1(OTPmeServer1):
             return False
         return token_name.startswith(f"{DEPLOY_NAME}-")
 
+    def _staging_auto_delete(self, token, callback):
+        """ Let a staging token delete itself if its verify step never
+        comes. Not written here: the caller writes the token anyway. """
+        token.change_auto_delete(STAGING_AUTO_DELETE,
+                                force=True,
+                                verify_acls=False,
+                                run_policies=False,
+                                callback=callback)
+
+    def _staging_keep(self, token, callback):
+        """ Remove the time of _staging_auto_delete(), before a staging
+        token is moved or renamed into service. Written right away: a
+        move or rename must not take it along. """
+        token.change_auto_delete(0,
+                                force=True,
+                                verify_acls=False,
+                                run_policies=False,
+                                callback=callback)
+        token._write(callback=callback)
+
     def _sso_token_name(self, command_args):
         """ The name of the SSO token of the portal being used.
 
@@ -645,6 +672,14 @@ class OTPmeSsoP1(OTPmeServer1):
         if auth_token.owner_uuid != user.uuid:
             msg = "AUTH_JWT_USER_MISMATCH"
             raise OTPmeException(msg)
+        # The JWT was issued while both were enabled. Disabling either
+        # must end what it opened, not wait for the JWT to run out.
+        if not user.enabled:
+            msg = "AUTH_USER_DISABLED"
+            raise OTPmeException(msg)
+        if not auth_token.enabled:
+            msg = "AUTH_TOKEN_DISABLED"
+            raise OTPmeException(msg)
         # Set auth token.
         config.auth_token = auth_token
         self._set_auth_session(user, jwt_data)
@@ -762,10 +797,32 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(False, {
                 'message': 'AUTH_FAILED', 'status': False,
             })
+        # And it has to be the session of this login, see
+        # _set_auth_session(). The user sees all of their sessions in
+        # the session list: the SOTP of one opened with another token
+        # is not for a login with this one.
+        if config.auth_session != session.uuid:
+            emit_audit("SSO", "sotp_failed",
+                       level='warning',
+                       user=user.name,
+                       ag=access_group,
+                       session=session_uuid,
+                       reason='session_token_mismatch',
+                       ip=client_ip)
+            return self.build_response(False, {
+                'message': 'AUTH_FAILED', 'status': False,
+            })
+        refused = self._sso_deploy_refused()
+        if refused is not None:
+            return refused
         # Gen SOTP.
+        # The one of this site: the name of an accessgroup is unique
+        # only there, and the app that asks is one of ours.
         result = backend.search(object_type="accessgroup",
                              attribute="name",
                              value=access_group,
+                             realm=config.realm,
+                             site=config.site,
                              return_type="uuid")
         if not result:
             emit_audit("SSO", "sotp_failed",
@@ -831,6 +888,12 @@ class OTPmeSsoP1(OTPmeServer1):
         # send the user through /reauth first.
         if self._redeploy_refused(user):
             return self._redeploy_refused_response()
+        # The same for a login token that is not the SSO token.
+        sso_token_name = self._deploy_login_token_refused(command_args)
+        if sso_token_name is not None:
+            msg = _("Please sign in with your '{name}' token to deploy.")
+            msg = msg.format(name=sso_token_name)
+            return self.build_response(False, {'message': msg, 'status': False})
         # What this hands out replaces the token the user signs in with,
         # so it is the one flow where an unlocked browser buys the whole
         # account. The recovery deploy is a different command and is not
@@ -877,17 +940,6 @@ class OTPmeSsoP1(OTPmeServer1):
         # Prepare deploy.
         login_token = config.auth_token
         login_token_name = login_token.name
-        # The portal deploys the token it is meant to deploy, not
-        # whichever one you happened to sign in with. Without this a
-        # user who logged in with an extra tiqr phone would silently
-        # overwrite that phone instead of their SSO token -- harmless
-        # while the SSO token was the only way in, but no longer true
-        # now that additional tokens can log in as well.
-        sso_token_name = self._sso_token_name(command_args)
-        if sso_token_name and login_token_name != sso_token_name:
-            msg = _("Please sign in with your '{name}' token to deploy.")
-            msg = msg.format(name=sso_token_name)
-            return self.build_response(False, {'message': msg, 'status': False})
         # Password: no staging token at all. The user's chosen
         # credential is the ONLY password we ever set; deploy_verify
         # creates the token with add_token(replace=True) in one step.
@@ -1005,6 +1057,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if not deploy_token:
             response = {'message':'DEPLOY_FAILED', 'status':False}
             return self.build_response(False, response)
+        # Gone by itself if deploy_verify never comes. Both branches
+        # below write the token.
+        self._staging_auto_delete(deploy_token, callback)
         # Build response.
         response = {
                     'token_type'                : token_type,
@@ -1176,6 +1231,9 @@ class OTPmeSsoP1(OTPmeServer1):
             token = user.token(token_name)
             if not token:
                 return None, error
+            # Always a staging token (deploy, recovery, settings): gone
+            # by itself if its OTP never comes back.
+            self._staging_auto_delete(token, callback)
             token.set_push_target(*target, callback=callback)
             # What its owner calls it, see deploy_begin().
             if device_name:
@@ -1243,17 +1301,64 @@ class OTPmeSsoP1(OTPmeServer1):
             return "Invalid OTP. Please try again."
         return "PUSH_EXPIRED"
 
+    def _sso_deploy_refused(self):
+        """ Refuse what is more than the deploy while the login token
+        still has to be deployed.
+
+        A password token with sso_deploy (otpme-token enable_sso_deploy)
+        is a start password: it gets the user in once, to enroll their
+        real token. The portal sends them to /deploy, but only from its
+        start page; logins to apps (SOTP, OIDC) are refused here, so a
+        start password caught on its way to the user opens nothing
+        else. Not the user who re-deploys by choice: that sets no flag
+        on the token. """
+        login_token = config.auth_token
+        if login_token is None or not login_token.sso_deploy:
+            return None
+        log_msg = _("Refused for '{token}': the token has to be deployed first (sso_deploy).", log=True)[1]
+        log_msg = log_msg.format(token=login_token.rel_path)
+        self.logger.warning(log_msg)
+        return self.build_response(False, {
+                    'message': 'SSO_DEPLOY_REQUIRED', 'status': False,
+                    })
+
     def _redeploy_refused(self, user):
         """ Is this a re-deploy of the login token the config refuses?
 
         A token flagged sso_deploy has to be deployed, that is the
         forced first-login deploy and never refused here. Anything else
         is the user replacing their login token by choice, which
-        sso_allow_login_token_redeploy allows or not. """
+        sso_allow_login_token_redeploy allows or not. A login token with
+        portal management off is not replaced from the portal at all,
+        see _portal_mgmt_refused(). """
         login_token = config.auth_token
         if login_token is not None and login_token.sso_deploy:
             return False
+        if login_token is not None and login_token.portal_mgmt is False:
+            return True
         return not self._mgmt_allowed(user, "sso_allow_login_token_redeploy")
+
+    def _deploy_login_token_refused(self, command_args):
+        """ The name of the SSO token the user has to sign in with to
+        deploy, or None when they did.
+
+        The portal deploys the token it is meant to deploy, not
+        whichever one you happened to sign in with. Without this a user
+        who logged in with an extra tiqr phone would silently overwrite
+        that phone instead of their SSO token -- harmless while the SSO
+        token was the only way in, but no longer true now that
+        additional tokens can log in as well.
+
+        Asked before the step-up, by deploy_begin() and by
+        get_allowed_deploy_token_types(): a deploy that is refused
+        anyway must not send the user through /reauth first. """
+        login_token = config.auth_token
+        if login_token is None:
+            return None
+        sso_token_name = self._sso_token_name(command_args)
+        if sso_token_name and login_token.name != sso_token_name:
+            return sso_token_name
+        return None
 
     def _redeploy_refused_response(self):
         return self.build_response(False,
@@ -1319,6 +1424,14 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(True, {
                             'token_types'       : [],
                             'redeploy_refused'  : True,
+                            'status'            : True,
+                        })
+        # And one with another login token than the SSO token.
+        sso_token_name = self._deploy_login_token_refused(command_args)
+        if sso_token_name is not None:
+            return self.build_response(True, {
+                            'token_types'       : [],
+                            'sso_token_required': sso_token_name,
                             'status'            : True,
                         })
         # Same exception as in deploy_begin, or the page would send the
@@ -1533,6 +1646,8 @@ class OTPmeSsoP1(OTPmeServer1):
         target_path = f"{user.name}/{login_token_name}"
         callback = self.get_callback()
         try:
+            # The token goes into service, its staging time stays here.
+            self._staging_keep(deploy_token, callback)
             deploy_token.move(target_path,
                             replace=True,
                             force=True,
@@ -1578,11 +1693,23 @@ class OTPmeSsoP1(OTPmeServer1):
             status = False
             auth_response = {'message':'JWT_INVALID', 'status':False}
             return self.build_response(status, auth_response)
+        # The key is the one of the deploy: the same questions as
+        # deploy_begin(). Asked again here because this is where the key
+        # gets bound, and it can be asked for without a deploy_begin().
+        if self._redeploy_refused(user):
+            return self._redeploy_refused_response()
+        if not self._skip_step_up_for_sso_deploy():
+            step_up = self._step_up_required(user, "deploy_login_token_reauth",
+                                            command_args)
+            if step_up is not None:
+                return step_up
         # Check for command redirection.
         if user.site != config.site:
+            forward_args = dict(command_args)
+            forward_args['_step_up_verified'] = True
             return self.ssod_redirect_command(command="fido2_register_begin",
                                             user=user,
-                                            command_args=command_args,
+                                            command_args=forward_args,
                                             mgmt=True)
         # Find user's undeployed FIDO2 tokens (credential_data not set).
         user_tokens = backend.search(object_type="token",
@@ -1600,11 +1727,20 @@ class OTPmeSsoP1(OTPmeServer1):
                 if not is_deploy:
                     cred_data = decode(token.credential_data, "hex")
                     existing_credentials.append(AttestedCredentialData(cred_data))
-            elif fido2_token is None:
+                continue
+            # Only the staging token deploy_begin() made. Any other
+            # empty one (an admin added it and did not deploy it yet)
+            # would take the key of whoever is logged in, and be a login
+            # of theirs from then on.
+            if not self._is_deploy_token_name(token.name):
+                continue
+            if fido2_token is None and token.portal_mgmt is not False:
+                # Not one the portal may not touch, see
+                # _portal_mgmt_refused().
                 fido2_token = token
         if not fido2_token:
             auth_response = {'message':'NO_TOKEN_FOUND', 'status':False}
-            return self.build_response(status, auth_response)
+            return self.build_response(False, auth_response)
         rp_data = {"id": rp_id, "name": "OTPme RP"}
         fido2_server = Fido2Server(rp_data, attestation="direct")
         user_data = {"id": user.name.encode(),
@@ -1712,6 +1848,11 @@ class OTPmeSsoP1(OTPmeServer1):
             status = False
             auth_response = {'message':'UNKNOWN_TOKEN', 'status':False}
             return self.build_response(status, auth_response)
+        # The staging token of a deploy, see fido2_register_begin().
+        if not self._is_deploy_token_name(fido2_token.name) \
+        or fido2_token.credential_data:
+            auth_response = {'message':'UNKNOWN_TOKEN', 'status':False}
+            return self.build_response(False, auth_response)
         rp_data = {"id": rp_id, "name": "OTPme RP"}
         fido2_server = Fido2Server(rp_data, attestation="direct")
         try:
@@ -1830,6 +1971,26 @@ class OTPmeSsoP1(OTPmeServer1):
         if not self.from_peer_node:
             return False
         return self.peer.site != config.site
+
+    def _refuse_unless_other_site_node(self, command):
+        """ The answer for a home site command that did not come from a
+        node of another site, None if it did.
+
+        sso_create_device_token, sso_delete_device_token,
+        sso_get_device_token_role_uuids and oidc_set_consent_for_client
+        are what the portal of another site asks the home site of a
+        user, through _remote_ssod_call(). Nothing else sends them. They
+        asked only the JWT of the user: a host certificate and a JWT,
+        the user's own, were enough to delete any token of the user by
+        name, or to consent to an OIDC client with any scopes, past the
+        checks the portal makes. """
+        if self._from_other_site_node():
+            return None
+        log_msg = _("Refused {command} from {client}: not a node of another site.", log=True)[1]
+        log_msg = log_msg.format(command=command, client=self.client)
+        self.logger.warning(log_msg)
+        return self.build_response(False,
+                        {'message':'PERMISSION_DENIED', 'status':False})
 
     def _site_trusts_site(self, site, trusts_parameter):
         """ Does the local site list ``site`` under the given trusts
@@ -2031,6 +2192,9 @@ class OTPmeSsoP1(OTPmeServer1):
                         'name'          : token.name,
                         'device_name'   : self._token_label(token) or token.name,
                         'enabled'       : bool(token.enabled),
+                        # Off: the card offers the delete and nothing
+                        # else, see _portal_mgmt_refused().
+                        'portal_mgmt'   : token.portal_mgmt is not False,
                         # The one this session is signed in with. Both
                         # deleting and disabling it are refused (see
                         # del_passkey), so the UI can say so up front
@@ -2495,6 +2659,9 @@ class OTPmeSsoP1(OTPmeServer1):
                         'name'          : token.name,
                         'device_name'   : self._token_label(token) or token.name,
                         'enabled'       : bool(token.enabled),
+                        # Off: the card offers the delete and nothing
+                        # else, see _portal_mgmt_refused().
+                        'portal_mgmt'   : token.portal_mgmt is not False,
                         'is_sso_token'  : token.name == sso_token_name,
                         'is_current'    : _is_current_token(token),
                     })
@@ -2872,6 +3039,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if token is None:
             return self.build_response(False,
                             {'message':'UNKNOWN_TOKEN', 'status':False})
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         if not enable:
             if token_name == sso_token_name:
                 return self.build_response(False,
@@ -3665,6 +3835,10 @@ class OTPmeSsoP1(OTPmeServer1):
         token.secret = secret
         token.ocra_suite = user.get_config_parameter("tiqr_ocra_suite")
         token.identity_id = user.name
+        # A deploy waits for its verify step, the settings page puts the
+        # token into service right here. Written below.
+        if self._is_deploy_token_name(token_name):
+            self._staging_auto_delete(token, callback)
         # The setter, like every other flow: the changelog and the
         # audit trail are what say where this label came from.
         token.change_device_name(claims.get('device_name'),
@@ -3984,6 +4158,66 @@ class OTPmeSsoP1(OTPmeServer1):
             return None
         return token
 
+    def _portal_mgmt_refused(self, token):
+        """ The answer that refuses a change of <token> from the portal,
+        or None when the user may make it.
+
+        otpme-token disable_portal_mgmt leaves the portal only the
+        delete: an admin disabled a stolen key, and the holder of a
+        session must not enable it again, nor change its PIN, password
+        or target, nor deploy it again. Asked on the home site of the
+        token, where every one of these commands ends up.
+
+        No token is refused too: a caller that did not find one must not
+        go on as if it was allowed. """
+        if token is None:
+            return self.build_response(False, {'message': 'UNKNOWN_TOKEN',
+                                                'status': False})
+        if token.portal_mgmt is not False:
+            return None
+        return self.build_response(False, {'message': 'PORTAL_MGMT_DISABLED',
+                                            'status': False})
+
+    def _portal_user_blocked(self, user):
+        """ Is <user> blocked in our SSO accessgroup? Asked before the
+        portal checks the current password or PIN: that check must not
+        go on for one who guessed too often.
+
+        On the home site of the user, where change_password and
+        change_pin end up from every portal. So all guesses count in one
+        place. """
+        try:
+            user_blocked = user.is_blocked(config.sso_access_group,
+                                        realm=config.realm,
+                                        site=config.site)
+        except Exception as e:
+            log_msg = _("Failed to check if user is blocked: {user}: {e}", log=True)[1]
+            log_msg = log_msg.format(user=user.name, e=e)
+            self.logger.critical(log_msg)
+            return False
+        if user_blocked:
+            log_msg = _("User '{user_name}' is blocked for accessgroup '{access_group}'", log=True)[1]
+            log_msg = log_msg.format(user_name=user.name,
+                                    access_group=config.sso_access_group)
+            self.logger.warning(log_msg)
+        return user_blocked
+
+    def _count_portal_fail(self, user, secret):
+        """ Count a wrong current password or PIN of the portal as a
+        failed login in our SSO accessgroup.
+
+        Without it, the holder of a portal session could guess them
+        without end; the login blocks after max_fail. <secret> is hashed
+        as the AuthHandler hashes what it counts, so the same wrong value
+        counts once. """
+        fail_hash = stuff.get_one_iter_hash(user.name, secret, quiet=True)
+        try:
+            user.count_fail(fail_hash, access_group=config.sso_access_group)
+        except Exception as e:
+            log_msg = _("Failed to count failed login: {user}: {e}", log=True)[1]
+            log_msg = log_msg.format(user=user.name, e=e)
+            self.logger.critical(log_msg)
+
     def _sso_token_managed(self, user, sso_token):
         """ Is the user's current SSO token one the portal manages?
 
@@ -3992,10 +4226,13 @@ class OTPmeSsoP1(OTPmeServer1):
         HOTP token, or a type whose management is off for this user --
         and the rename would give it a name of the portal's scheme, and
         maybe a delete button in a card, behind their back. No SSO token
-        at all leaves nothing to displace. """
+        at all leaves nothing to displace. Nor one with portal
+        management off, see _portal_mgmt_refused(). """
         if sso_token is None:
             return True
         if sso_token.token_type not in PROMOTABLE_TOKEN_TYPES:
+            return False
+        if sso_token.portal_mgmt is False:
             return False
         return self._mgmt_allowed(user,
                                 MGMT_ALLOW_PARAMS[sso_token.token_type])
@@ -4075,6 +4312,9 @@ class OTPmeSsoP1(OTPmeServer1):
                         'name'          : token.name,
                         'device_name'   : self._token_label(token) or token.name,
                         'enabled'       : bool(token.enabled),
+                        # Off: the card offers the delete and nothing
+                        # else, see _portal_mgmt_refused().
+                        'portal_mgmt'   : token.portal_mgmt is not False,
                         'is_sso_token'  : token.name == sso_token_name,
                         # Not the same thing as is_sso_token: since a
                         # second phone can sign in as well, the one you
@@ -4252,6 +4492,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if token is None:
             return self.build_response(False,
                             {'message':'UNKNOWN_TOKEN', 'status':False})
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         new_pin = str(new_pin)
         if not new_pin.isdigit():
             return self.build_response(False,
@@ -4328,6 +4571,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if token is None:
             return self.build_response(False,
                             {'message':'UNKNOWN_TOKEN', 'status':False})
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         # Disabling the SSO token would leave the portal without one
         # that works, and the user without a way back in.
         if not enable:
@@ -4514,6 +4760,9 @@ class OTPmeSsoP1(OTPmeServer1):
                         'name'          : token.name,
                         'device_name'   : self._token_label(token) or token.name,
                         'enabled'       : bool(token.enabled),
+                        # Off: the card offers the delete and nothing
+                        # else, see _portal_mgmt_refused().
+                        'portal_mgmt'   : token.portal_mgmt is not False,
                         'is_sso_token'  : token.name == sso_token_name,
                         'is_current'    : _is_current_token(token),
                     })
@@ -4962,6 +5211,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if token is None:
             return self.build_response(False,
                             {'message':'UNKNOWN_TOKEN', 'status':False})
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         if not enable:
             if token_name == sso_token_name:
                 return self.build_response(False,
@@ -5050,6 +5302,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if token is None:
             return self.build_response(False,
                             {'message':'UNKNOWN_TOKEN', 'status':False})
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         # Token.change_pin() asks interactively for an empty PIN, and
         # accepts anything else unless a PIN policy says otherwise.
         new_pin = str(new_pin)
@@ -5199,6 +5454,9 @@ class OTPmeSsoP1(OTPmeServer1):
                         'name'          : token.name,
                         'device_name'   : self._token_label(token) or token.name,
                         'enabled'       : bool(token.enabled),
+                        # Off: the card offers the delete and nothing
+                        # else, see _portal_mgmt_refused().
+                        'portal_mgmt'   : token.portal_mgmt is not False,
                         'is_sso_token'  : token.name == sso_token_name,
                         'is_current'    : _is_current_token(token),
                         'push_type'     : push_type,
@@ -5296,6 +5554,8 @@ class OTPmeSsoP1(OTPmeServer1):
         callback = self.get_callback()
         callback.raise_exception = True
         try:
+            # The token goes into service, its staging time stays here.
+            self._staging_keep(token, callback)
             token.rename(new_name=token_name,
                         force=True,
                         verify_acls=False,
@@ -5333,6 +5593,9 @@ class OTPmeSsoP1(OTPmeServer1):
         token = self._get_user_push_token(user, command_args)
         if token is None:
             return self._push_card_error("UNKNOWN_TOKEN")
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         push_choice = self._push_choice(user, command_args)
         if push_choice is None:
             return self._push_card_error("PUSH_NOT_ALLOWED")
@@ -5357,6 +5620,9 @@ class OTPmeSsoP1(OTPmeServer1):
         token = self._get_user_push_token(user, command_args)
         if token is None:
             return self._push_card_error("UNKNOWN_TOKEN")
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         # What the OTP was sent for, and not what this request says. Read
         # first, the OTP uses the state up.
         state = otp_push_token.get_push_state(command_args.get('push_id'))
@@ -5387,35 +5653,102 @@ class OTPmeSsoP1(OTPmeServer1):
                         push_type=token.push_type,
                         push_target=token.push_target,
                         ip=command_args.get('client_ip'))
-        self._push_target_notice(user, token, old_address)
+        self._push_target_notice(user, token, old_address,
+                                command_args=command_args)
         return self.build_response(True, {'status':True})
 
-    def _push_target_notice(self, user, token, old_address):
+    def _push_target_notice(self, user, token, old_address,
+        command_args=None):
         """ Tell the old address that the OTPs go elsewhere now: the last
-        the owner hears if it was not them. Mail only, the script of an
-        SMS takes an OTP and no text. Never fatal. """
+        the owner hears if it was not them.
+
+        A mail address gets a mail. A phone number gets the notice from
+        the push script of the token ($NOTICE, see send_push_notice()),
+        and a script that only knows OTPs fails on it -- so the mail
+        and the recovery mail of the user are told as well. Never
+        fatal.
+
+        The text is the info of the SSO accessgroup of purpose
+        push_token_change in the language of the user, see
+        _sso_mail_text(). An SMS gets its body alone. """
         try:
-            if not old_address \
-            or old_address[0] != otp_push_token.PUSH_MAIL \
-            or old_address == token._get_push_address(user):
+            if not old_address:
                 return
-            mail_from = user.get_config_parameter("push_token_mail_from")
+            old_address = tuple(old_address)
+            try:
+                new_address = tuple(token._get_push_address(user))
+            except Exception:
+                new_address = None
+            if old_address == new_address:
+                return
+            from otpme.lib import mail_templates
+            if old_address[0] == otp_push_token.PUSH_MAIL:
+                address = old_address[1]
+            else:
+                address = otp_push_token.mask_address(old_address[1])
+            language = self._resolve_language(user, command_args)
+            subject, message = self._sso_mail_text("push_token_change",
+                            mail_templates.default_push_token_change,
+                            mail_templates.PUSH_TOKEN_CHANGE_PLACEHOLDERS,
+                            language,
+                            user_name=user.name,
+                            token=token.rel_path,
+                            address=address)
+            if old_address[0] == otp_push_token.PUSH_MAIL:
+                self._send_notice_mail(user, old_address[1], subject, message)
+                return
+            try:
+                token.send_push_notice(message, list(old_address))
+            except Exception as e:
+                log_msg = _("Failed to send notice about new push target by push script: {token}: {e}", log=True)[1]
+                log_msg = log_msg.format(token=token.rel_path, e=e)
+                self.logger.warning(log_msg)
+            for mail_to in self._user_notice_mails(user):
+                self._send_notice_mail(user, mail_to, subject, message)
+        except Exception as e:
+            log_msg = _("Failed to send notice about new push target: {token}: {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
+
+    def _user_notice_mails(self, user):
+        """ Where a notice for the user goes when no address of the
+        change itself takes it: their mail and recovery mail. """
+        addresses = []
+        for attribute in ("mail", "otpmeRecoveryMail"):
+            values = user.get_attribute(attribute) or []
+            if not values:
+                continue
+            address = str(values[0])
+            if address in addresses:
+                continue
+            addresses.append(address)
+        return addresses
+
+    def _send_notice_mail(self, user, mail_to, subject, message,
+        senders=("push_token_mail_from",)):
+        """ Mail a notice about a change of the user's addresses. From
+        the first of <senders> (config parameters) that is set. Returns
+        whether it went out, never fatal. """
+        try:
+            mail_from = None
+            for parameter in senders:
+                mail_from = user.get_config_parameter(parameter)
+                if mail_from:
+                    break
             server = user.get_config_parameter("smtp_relay_server")
             if not mail_from or not server:
-                log_msg = _("Not sending notice about new push target: push_token_mail_from or smtp_relay_server not set.", log=True)[1]
+                log_msg = _("Not sending notice to the user: {senders} or smtp_relay_server not set.", log=True)[1]
+                log_msg = log_msg.format(senders="/".join(senders))
                 self.logger.info(log_msg)
-                return
+                return False
             username = None
             password = None
             if user.get_config_parameter("smtp_relay_auth"):
                 username = user.get_config_parameter("smtp_relay_username")
                 password = user.get_config_parameter("smtp_relay_password")
-            subject = _("Your one-time passwords are sent to another address")
-            message = _("The one-time passwords of the token '{token}' are no longer sent to this address. If you did not change this, please contact your administrator.")
-            message = message.format(token=token.rel_path)
             from otpme.lib.mail import send_mail
             send_mail(mail_from=mail_from,
-                    mail_to=old_address[1],
+                    mail_to=mail_to,
                     subject=subject,
                     message=message,
                     server=server,
@@ -5425,9 +5758,81 @@ class OTPmeSsoP1(OTPmeServer1):
                     password=password,
                     timeout=10)
         except Exception as e:
-            log_msg = _("Failed to send notice about new push target: {token}: {e}", log=True)[1]
-            log_msg = log_msg.format(token=token.rel_path, e=e)
+            log_msg = _("Failed to send notice to user '{user}': {e}", log=True)[1]
+            log_msg = log_msg.format(user=user.name, e=e)
             self.logger.warning(log_msg)
+            return False
+        return True
+
+    def _recovery_mail_notice(self, user, old_mails):
+        """ Tell a recovery address the user no longer has that it is
+        not one any more: a new one takes over the recovery of the
+        account. """
+        current = [str(x) for x in user.get_attribute("otpmeRecoveryMail") or []]
+        subject = _("Your recovery address was changed")
+        message = _("This address is no longer the recovery address of the account '{user}'. If you did not change this, please contact your administrator.")
+        message = message.format(user=user.name)
+        for old_mail in old_mails:
+            if not old_mail or old_mail in current:
+                continue
+            self._send_notice_mail(user, old_mail, subject, message,
+                        senders=("sso_recovery_mail_from",
+                                "push_token_mail_from"))
+
+    def _push_tokens_of_attribute(self, user, attribute):
+        """ The push tokens of the user that send to the user's
+        <attribute>, with where they send to now: [(token, address)]. A
+        disabled one counts, it can be enabled again. """
+        result = []
+        for token in user.get_tokens(token_type="otp_push",
+                                    skip_disabled=False,
+                                    resolve_destination_token=False,
+                                    return_type="instance"):
+            push_attribute = token.get_push_attribute()
+            if not push_attribute \
+            or push_attribute.lower() != attribute.lower():
+                continue
+            try:
+                address = token._get_push_address(user)
+            except Exception:
+                address = None
+            result.append((token, address))
+        return result
+
+    def _push_phone_refused(self, user, push_tokens, new_values, old_values):
+        """ A new number for the SMS of a push token has to be one number,
+        and one that push_token_phone_prefixes and
+        push_token_phone_blocked_prefixes allow, as one chosen on the
+        push card. Compared as +<country code><number>: "0900..." must
+        not get past "+49900", nor "+4917..., +49900..." past "+4917".
+        No prefixes do not check them: the administrator let the user
+        edit the attribute. Stored is what the user typed. Returns a
+        response, or None. """
+        if not any(token.push_type == otp_push_token.PUSH_SMS
+                    for token, x_address in push_tokens):
+            return None
+        country_code = user.get_config_parameter("push_token_phone_country_code")
+        for x_value in new_values:
+            if x_value in old_values:
+                continue
+            message = 'PROFILE_PHONE_INVALID'
+            try:
+                number = otp_push_token.check_push_address(
+                                            otp_push_token.PUSH_SMS,
+                                            x_value,
+                                            country_code=country_code)
+                message = 'PROFILE_PHONE_NOT_ALLOWED'
+                otp_push_token.check_phone_allowed(number, user,
+                                                need_prefixes=False)
+            except ValueError as e:
+                log_msg = _("Profile edit refused for '{user}': {error}", log=True)[1]
+                log_msg = log_msg.format(user=user.name, error=e)
+                self.logger.warning(log_msg)
+                return self.build_response(False, {
+                        'message': message,
+                        'status':  False,
+                    })
+        return None
 
     def change_otp_push_password(self, username, sso_jwt, command_args):
         """ Set a new push password on one of the user's own push tokens.
@@ -5445,6 +5850,9 @@ class OTPmeSsoP1(OTPmeServer1):
         token = self._get_user_push_token(user, command_args)
         if token is None:
             return self._push_card_error("UNKNOWN_TOKEN")
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         # change_password() asks for an empty one.
         password = command_args.get('push_password')
         if not isinstance(password, str) or not password:
@@ -5529,6 +5937,9 @@ class OTPmeSsoP1(OTPmeServer1):
         token = self._get_user_push_token(user, command_args)
         if token is None:
             return self._push_card_error("UNKNOWN_TOKEN")
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         if not enable:
             if token.name == self._sso_token_name(command_args):
                 return self._push_card_error("Cannot disable the default token.")
@@ -5786,6 +6197,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if token is None:
             return self.build_response(False,
                             {'message':'UNKNOWN_TOKEN', 'status':False})
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
 
         callback = self.get_callback()
         # Without this every refusal inside rename() -- a policy, a name
@@ -6048,9 +6462,16 @@ class OTPmeSsoP1(OTPmeServer1):
             return STEP_UP_MAX_AGE
         return int(max_age)
 
-    def _require_fresh_step_up(self, user, session_uuid, max_age=None):
-        """ Verify that the SSO session ``session_uuid`` was step-up-
-        reauth'ed within the last ``max_age`` seconds. Runs on the
+    def _require_fresh_step_up(self, user, max_age=None):
+        """ Verify that the SSO session of this request was step-up-
+        reauth'ed within the last ``max_age`` seconds.
+
+        The session is config.auth_session: the one the browser named,
+        taken over by _set_auth_session() only when it was opened with
+        the token of the SSO JWT. Not the session_uuid of the request
+        as such: the session list shows the user all of their sessions,
+        and a login with a weak token naming one opened with a strong
+        token got the step-up of that one. Runs on the
         originator site (the SSO session lives there, never crosses
         to the user's home site -- ``ssod_redirect_command`` strips
         ``session_uuid``). Used to gate sensitive self-service actions
@@ -6076,8 +6497,9 @@ class OTPmeSsoP1(OTPmeServer1):
                                     reason=reason)
             self.logger.debug(log_msg)
             raise OTPmeException("STEP_UP_REQUIRED")
+        session_uuid = config.auth_session
         if not session_uuid:
-            refuse("no session uuid in the request")
+            refuse("no session of the token of this login in the request")
         session = backend.get_object(uuid=session_uuid)
         if not session:
             refuse("session not found on this site")
@@ -6275,9 +6697,7 @@ class OTPmeSsoP1(OTPmeServer1):
         max_age = self._step_up_max_age(user)
         max_age = max(max_age - margin, max_age // 2)
         try:
-            self._require_fresh_step_up(user,
-                                        command_args.get('session_uuid'),
-                                        max_age=max_age)
+            self._require_fresh_step_up(user, max_age=max_age)
         except OTPmeException:
             return True
         return False
@@ -6345,8 +6765,7 @@ class OTPmeSsoP1(OTPmeServer1):
             # so the reauth freshness is checked here. On failure the
             # web layer drives the user through /reauth and retries.
             try:
-                self._require_fresh_step_up(user,
-                                            command_args.get('session_uuid'))
+                self._require_fresh_step_up(user)
             except OTPmeException:
                 return self.build_response(False, {
                         'message': 'STEP_UP_REQUIRED',
@@ -6367,10 +6786,11 @@ class OTPmeSsoP1(OTPmeServer1):
                                             user=user,
                                             command_args=forward_args,
                                             mgmt=True)
+        existing = [str(x) for x in user.get_attribute("otpmeRecoveryMail") or []]
+        push_tokens = self._push_tokens_of_attribute(user, "otpmeRecoveryMail")
         callback = self.get_callback()
         callback.raise_exception = True
         try:
-            existing = user.get_attribute("otpmeRecoveryMail") or []
             if existing:
                 user.del_attribute("otpmeRecoveryMail",
                                     force=True,
@@ -6390,6 +6810,10 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(False,
                             {'message': str(e), 'status': False})
         user._write(callback=callback)
+        for token, old_address in push_tokens:
+            self._push_target_notice(user, token, old_address,
+                                    command_args=command_args)
+        self._recovery_mail_notice(user, existing)
         return self.build_response(True, {
                 'recovery_mail': new_value,
                 'status':        True,
@@ -6552,9 +6976,12 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(False,
                             {'message':'JWT_INVALID', 'status':False})
         # Who changes where an OTP goes to gets the next one.
+        # And who changes where the recovery link goes to, whatever
+        # sso_profile_edit_reauth says: set_recovery_mail() asks always.
         push_attributes = self._push_attributes(user)
         always = push_attributes is True \
-                or attribute.lower() in push_attributes
+                or attribute.lower() in push_attributes \
+                or attribute.lower() == "otpmerecoverymail"
         step_up = self._step_up_required(user, "sso_profile_edit_reauth",
                                         command_args,
                                         always=always)
@@ -6572,6 +6999,13 @@ class OTPmeSsoP1(OTPmeServer1):
         if attribute not in self._profile_editable(user):
             return self._profile_edit_refused(user, attribute)
         old_values = [str(x) for x in user.get_attribute(attribute)]
+        # Where the OTPs of the push tokens go now, to tell the old
+        # address. See also otp_push_target_verify().
+        push_tokens = self._push_tokens_of_attribute(user, attribute)
+        refused = self._push_phone_refused(user, push_tokens,
+                                        new_values, old_values)
+        if refused is not None:
+            return refused
         callback = self.get_callback()
         callback.raise_exception = True
         try:
@@ -6604,6 +7038,11 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(False,
                             {'message': str(e), 'status': False})
         user._write(callback=callback)
+        for token, old_address in push_tokens:
+            self._push_target_notice(user, token, old_address,
+                                    command_args=command_args)
+        if attribute.lower() == "otpmerecoverymail":
+            self._recovery_mail_notice(user, old_values)
         return self.build_response(True, {
                 'attribute':    attribute,
                 'values':       [str(x) for x in user.get_attribute(attribute)],
@@ -6983,6 +7422,17 @@ class OTPmeSsoP1(OTPmeServer1):
         computed = self._recovery_hash(raw_token)
         return hmac.compare_digest(computed, user.recovery_token)
 
+    def _recovery_link_pending(self, user):
+        """ When the link of the last recovery mail was made, if it is
+        still valid: not used and younger than sso_recovery_link_ttl.
+        None else. """
+        if not user.recovery_token or not user.recovery_token_created:
+            return None
+        ttl = user.get_config_parameter("sso_recovery_link_ttl", apply_getter=False) or 900
+        if time.time() - user.recovery_token_created > ttl:
+            return None
+        return user.recovery_token_created
+
     def request_sso_token_recovery(self, username, sso_jwt, command_args):
         """ Unauth: emit an SSO-token recovery mail for the named user.
         Runs on user home (cross-site forward for foreign users). See
@@ -7053,6 +7503,17 @@ class OTPmeSsoP1(OTPmeServer1):
         recovery_mail = values[0] if values else None
         if not recovery_mail:
             return _skip(f"user '{user.name}' has no otpmeRecoveryMail attribute set")
+        # One link at a time. Anybody who knows the name may ask, and
+        # each request made a new link: a mail each time, and the link
+        # of the mail before was dead, so somebody asking every minute
+        # kept the user from ever using one. The mail that went out
+        # still has a valid link; a new one only when it is used or
+        # gone.
+        pending = self._recovery_link_pending(user)
+        if pending is not None:
+            sent_at = time.strftime("%Y-%m-%d %H:%M:%S",
+                                    time.localtime(pending))
+            return _skip(f"a link sent to user '{user.name}' at {sent_at} is still valid")
         # ---- Heavy path: generate, persist, send -----------------------
         raw_token = stuff.gen_secret(len=SSO_RECOVERY_TOKEN_BYTES)
         token_hash = self._recovery_hash(raw_token)
@@ -7102,40 +7563,50 @@ class OTPmeSsoP1(OTPmeServer1):
 
     def _recovery_mail_text(self, user, language, **values):
         """ Subject and body of the recovery mail, in the user's
-        language.
+        language, see _sso_mail_text(). """
+        from otpme.lib import mail_templates
+        return self._sso_mail_text("recovery_mail",
+                                mail_templates.default_recovery_mail,
+                                mail_templates.RECOVERY_MAIL_PLACEHOLDERS,
+                                language, **values)
+
+    def _sso_mail_text(self, purpose, get_default, placeholders, language,
+        **values):
+        """ Subject and body of a mail to a user, in <language>.
 
         The text lives in the info of the SSO accessgroup of this site,
-        one per language, so an administrator can write their own
-        without touching the code (see mail_templates). Whatever is
-        missing there -- no group, no text for the language, or a text
-        we cannot fill in -- falls back to the one we ship, translated
-        into the user's language. """
+        of <purpose>, one per language, so an administrator can write
+        their own without touching the code (see info_purposes.py and
+        mail_templates). Whatever is missing there -- no group, no text
+        for the language, or a text we cannot fill in -- falls back to
+        the one we ship, get_default(language), translated into the
+        user's language. """
         from otpme.lib import mail_templates
-        placeholders = mail_templates.RECOVERY_MAIL_PLACEHOLDERS
         text = None
         sso_group = backend.get_object(object_type="accessgroup",
                                     name=config.sso_access_group,
                                     realm=config.realm,
                                     site=config.site)
         if sso_group is not None:
-            text = self._localized_info(sso_group, language)
+            text = self._localized_info(sso_group, language, purpose=purpose)
         if text:
             try:
                 subject, body = mail_templates.render_mail_text(text,
                                                             placeholders,
                                                             **values)
             except Exception as e:
-                log_msg = _("SSO-token recovery: cannot use the mail text of accessgroup '{group}': {e}", log=True)[1]
-                log_msg = log_msg.format(group=config.sso_access_group, e=e)
+                log_msg = _("Cannot use the info text of accessgroup '{group}' of purpose {purpose}: {e}", log=True)[1]
+                log_msg = log_msg.format(group=config.sso_access_group,
+                                        purpose=purpose, e=e)
                 self.logger.warning(log_msg)
             else:
                 if subject:
                     return subject, body
                 # A text without a subject line of its own.
-                default = mail_templates.default_recovery_mail(language)
+                default = get_default(language)
                 subject = mail_templates.split_mail_text(default)[0]
                 return subject, body
-        default = mail_templates.default_recovery_mail(language)
+        default = get_default(language)
         return mail_templates.render_mail_text(default, placeholders, **values)
 
     def get_sso_token_recovery_info(self, username, sso_jwt, command_args):
@@ -7242,6 +7713,10 @@ class OTPmeSsoP1(OTPmeServer1):
                 return None, self._recovery_invalid()
             return None, None
         if not self._recovery_type_allowed(user, sso_token.token_type):
+            return None, self._recovery_invalid()
+        # Replacing it is a deploy again, see _redeploy_refused(). The
+        # answer is the one of every failed check.
+        if sso_token.portal_mgmt is False:
             return None, self._recovery_invalid()
         return sso_token, None
 
@@ -7429,6 +7904,9 @@ class OTPmeSsoP1(OTPmeServer1):
         deploy_token = user.token(deploy_name)
         if not deploy_token:
             return self._recovery_invalid()
+        # Gone by itself if recovery_deploy_verify never comes. Both
+        # branches below write the token.
+        self._staging_auto_delete(deploy_token, callback)
         response = {
                     'token_type'                : token_type,
                     'deploy_token_name'         : deploy_name,
@@ -7752,6 +8230,9 @@ class OTPmeSsoP1(OTPmeServer1):
             # move() asks only about one that exists.
             target_path = f"{user.name}/{sso_token_name}"
             try:
+                # The token goes into service, its staging time stays
+                # here.
+                self._staging_keep(deploy_token, callback)
                 deploy_token.move(target_path,
                                 replace=True,
                                 force=True,
@@ -7957,12 +8438,26 @@ class OTPmeSsoP1(OTPmeServer1):
                                             mgmt=True)
         # Get token.
         token = config.auth_token
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         token_path = token.rel_path
         client_ip = command_args.get('client_ip')
+        if self._portal_user_blocked(user):
+            emit_audit("Auth", "password_change_failed",
+                            level='warning',
+                            user=user.name,
+                            token=token_path,
+                            reason='user_blocked',
+                            ip=client_ip)
+            response = {'message':'USER_BLOCKED', 'status':False}
+            return self.build_response(False, response)
         # Verify current password against the token.
         verify_result = token.verify_static(password=current_password,
                                             ignore_2f_token=True)
         if not verify_result:
+            # Hashed as the AuthHandler hashes a wrong static password.
+            self._count_portal_fail(user, current_password)
             emit_audit("Auth", "password_change_failed",
                             level='warning',
                             user=user.name,
@@ -8033,11 +8528,14 @@ class OTPmeSsoP1(OTPmeServer1):
                                             mgmt=True)
         # Get token.
         token = config.auth_token
-        token_path = token.rel_path
         client_ip = command_args.get('client_ip')
         if not token:
             response = {'message':'UNKNOWN_TOKEN', 'status':False}
             return self.build_response(False, response)
+        token_path = token.rel_path
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
         # Verify token belongs to user.
         if token.owner_uuid != user.uuid:
             emit_audit("Auth", "pin_change_failed",
@@ -8057,8 +8555,24 @@ class OTPmeSsoP1(OTPmeServer1):
         if self._mgmt_allowed(user, "sso_allow_totp_mgmt"):
             response = {'message':'PIN change is not enabled.', 'status':False}
             return self.build_response(False, response)
-        # Verify current PIN against the token.
-        if not token.pin or str(token.pin) != str(current_pin):
+        if self._portal_user_blocked(user):
+            emit_audit("Auth", "pin_change_failed",
+                            level='warning',
+                            user=user.name,
+                            token=token_path,
+                            reason='user_blocked',
+                            ip=client_ip)
+            response = {'message':'USER_BLOCKED', 'status':False}
+            return self.build_response(False, response)
+        # Verify current PIN against the token. In constant time: how
+        # long the compare takes must not tell how much of it was right.
+        pin_ok = bool(token.pin) \
+                and hmac.compare_digest(str(token.pin).encode(),
+                                        str(current_pin).encode())
+        if not pin_ok:
+            # With a prefix: the login hashes PIN and OTP together, and a
+            # PIN must not count as the same password.
+            self._count_portal_fail(user, f"portal-pin:{current_pin}")
             emit_audit("Auth", "pin_change_failed",
                             level='warning',
                             user=user.name,
@@ -8245,6 +8759,9 @@ class OTPmeSsoP1(OTPmeServer1):
         it in _portal_device_token_roles() with the list it gets back.
         Nothing here is a permission: every role still has to survive
         that filter. """
+        refused = self._refuse_unless_other_site_node("sso_get_device_token_role_uuids")
+        if refused:
+            return refused
         try:
             user = self.verify_sso_jwt(username, sso_jwt)
         except Exception as e:
@@ -8258,34 +8775,17 @@ class OTPmeSsoP1(OTPmeServer1):
         role_uuids = [role.uuid for role in roles]
         return self.build_response(True, {'role_uuids': role_uuids, 'status': True})
 
-    def _localized_info(self, obj, language, fallback="en"):
-        """ Read an object's localized info field. OTPmeObject.info is a
-        dict keyed by language code; pick the requested language, fall
-        back to the configured fallback locale, then to any remaining
-        entry, and finally to an empty string.
+    def _localized_info(self, obj, language, fallback="en",
+        purpose=DEFAULT_PURPOSE):
+        """ The info text of <purpose> of an object a user reads, see
+        info_purposes.get_text(): in the requested language, else in the
+        fallback, else in any other, else an empty string.
 
         Never the text written without a language: that one is the
         administrator's own note (DEFAULT_INFO_LANGUAGE), not something
         a user is meant to read. """
-        info = obj.info
-        if not info:
-            return ""
-        try:
-            return info[language]
-        except KeyError:
-            pass
-        try:
-            return info[fallback]
-        except KeyError:
-            pass
-        for x_language in info:
-            if x_language == DEFAULT_INFO_LANGUAGE:
-                continue
-            value = info[x_language]
-            if not value:
-                continue
-            return value
-        return ""
+        return info_purposes.get_text(obj.info, purpose, language,
+                                    fallback=fallback)
 
     # ------------------------------------------------------------------
     # The terms of use a user accepts before an SSO token is set up for
@@ -8886,6 +9386,9 @@ class OTPmeSsoP1(OTPmeServer1):
         foreign site after the user clicked Allow on the consent
         screen.
         """
+        refused = self._refuse_unless_other_site_node("oidc_set_consent_for_client")
+        if refused:
+            return refused
         try:
             user = self.verify_sso_jwt(username, sso_jwt)
         except Exception as e:
@@ -8992,6 +9495,9 @@ class OTPmeSsoP1(OTPmeServer1):
                         'device_name'   : self._token_label(token) or token.name,
                         'token_type'    : token.token_type,
                         'enabled'       : bool(token.enabled),
+                        # Off: the card offers the delete and nothing
+                        # else, see _portal_mgmt_refused().
+                        'portal_mgmt'   : token.portal_mgmt is not False,
                     }
             for role_uuid in token.get_roles(return_type="uuid"):
                 group = role_groups.get(role_uuid)
@@ -9137,6 +9643,9 @@ class OTPmeSsoP1(OTPmeServer1):
         user hierarchy, and we don't want callers to pick the token
         name freely. The token OID/OC is returned so the calling site
         can mirror the token locally without waiting for cluster sync. """
+        refused = self._refuse_unless_other_site_node("sso_create_device_token")
+        if refused:
+            return refused
         try:
             device_name = command_args['device_name']
             role_uuid = command_args['role_uuid']
@@ -9239,6 +9748,9 @@ class OTPmeSsoP1(OTPmeServer1):
     def sso_delete_device_token(self, username, sso_jwt, command_args):
         """ Internal cross-site command: delete a password device token on
         the user's home site. """
+        refused = self._refuse_unless_other_site_node("sso_delete_device_token")
+        if refused:
+            return refused
         try:
             token_name = command_args['token_name']
         except KeyError:
@@ -9631,6 +10143,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if not any(token.uuid in role.tokens for role in roles):
             return self.build_response(False,
                             {'message':'Not a device token.', 'status':False})
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
 
         # Refuse to disable the token the caller is currently signed in with.
         # See del_passkey for the rationale — the JWT would still carry the
@@ -9741,6 +10256,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if not token or token.owner_uuid != user.uuid:
             return self.build_response(False,
                             {'message':'UNKNOWN_TOKEN', 'status':False})
+        refused = self._portal_mgmt_refused(token)
+        if refused is not None:
+            return refused
 
         # Refuse to disable the passkey the caller is currently signed in with.
         if not enable and _is_current_token(token):
@@ -9927,6 +10445,32 @@ class OTPmeSsoP1(OTPmeServer1):
             return units.time2int(human, time_unit="s")
         except Exception:
             return 3600
+
+    def _oidc_session_owner(self, oidc_session):
+        """ The user of an OIDC session, if they may still use it.
+
+        Returns (user, None), or (None, reason) to log. /token, /userinfo
+        and /introspect come from the app, without the JWT, so the
+        questions of verify_sso_jwt() are asked here: disabling the user
+        or their login token ends what the apps hold as well. The
+        session stays; enabled again, it goes on. """
+        user = backend.get_object(object_type="user",
+                                uuid=oidc_session.user_uuid)
+        if user is None:
+            return None, f"user uuid {oidc_session.user_uuid} not found"
+        if not user.enabled:
+            return None, f"user '{user.name}' is disabled"
+        auth_token = None
+        if oidc_session.auth_token:
+            auth_token = backend.get_object(object_type="token",
+                                            uuid=oidc_session.auth_token)
+        if auth_token is None:
+            return None, f"login token of '{user.name}' not found"
+        if auth_token.owner_uuid != user.uuid:
+            return None, f"login token of '{user.name}' has another owner"
+        if not auth_token.enabled:
+            return None, f"login token '{auth_token.rel_path}' is disabled"
+        return user, None
 
     def _verify_oidc_client(self, client_id, client_secret):
         """ Look up the OIDC RP by name and constant-time-compare its
@@ -10297,16 +10841,70 @@ class OTPmeSsoP1(OTPmeServer1):
           https://openid.net/specs/openid-connect-core-1_0.html#TokenEndpoint
         """
         grant_type = command_args.get("grant_type")
-        if grant_type == "authorization_code":
-            return self._oidc_token_code_exchange(command_args)
-        if grant_type == "refresh_token":
-            return self._oidc_token_refresh(command_args)
+        # The cluster lock a grant takes on its session, see
+        # _oidc_locked_session(). Given back here, after the answer is
+        # built, whichever way the grant returns.
+        held_locks = []
+        try:
+            if grant_type == "authorization_code":
+                return self._oidc_token_code_exchange(command_args,
+                                                      held_locks)
+            if grant_type == "refresh_token":
+                return self._oidc_token_refresh(command_args, held_locks)
+        finally:
+            for x_lock in held_locks:
+                x_lock.release()
         return self.build_response(False, {
             'error': 'unsupported_grant_type',
             'error_description': f"grant_type '{grant_type}' not supported",
         })
 
-    def _oidc_token_code_exchange(self, command_args):
+    def _oidc_locked_session(self, attribute, token_hash, held_locks):
+        """ The OIDC session a code or refresh token is for, locked.
+
+        A code is good for one exchange, a refresh token for one
+        refresh. Two calls with the same one at the same time both
+        found the session, both saw it unspent, and both got tokens:
+        the burned hash is only there once the first has written the
+        session. On two nodes as well as on one, the load balancer
+        picks.
+
+        So the session is locked across the nodes (cluster_lock.py)
+        and looked for again. The second call comes after the first
+        has written the session, and finds the hash among the spent
+        ones: what is told about a replay.
+
+        The lock goes into held_locks, oidc_token() gives it back.
+        Returns None if the hash is not one the session takes (any
+        more). Raises LockWaitTimeout if somebody else holds the lock
+        for too long.
+
+        A master failover must not stop the exchanges: with no master
+        that gives locks, the lock holds on this node only (fallback).
+        """
+        from otpme.lib.cluster_lock import ClusterLock
+        result = backend.search(object_type="session",
+                                attribute=attribute,
+                                value=token_hash,
+                                return_type="instance")
+        if not result:
+            return None
+        session_lock = ClusterLock(f"oidc_session:{result[0].uuid}",
+                                    fallback=True)
+        session_lock.acquire()
+        held_locks.append(session_lock)
+        result = backend.search(object_type="session",
+                                attribute=attribute,
+                                value=token_hash,
+                                return_type="instance")
+        if not result:
+            return None
+        oidc_session = result[0]
+        if getattr(oidc_session, attribute) != token_hash:
+            return None
+        return oidc_session
+
+    def _oidc_token_code_exchange(self, command_args, held_locks):
         """ grant_type=authorization_code:
             - validate client credentials
             - locate OIDCSession via SHA-256(code) index
@@ -10390,11 +10988,13 @@ class OTPmeSsoP1(OTPmeServer1):
             })
 
         code_hash = hash_token(code)
-        result = backend.search(object_type="session",
-                                attribute="authcode_hash",
-                                value=code_hash,
-                                return_type="instance")
-        if not result:
+        try:
+            oidc_session = self._oidc_locked_session("authcode_hash",
+                                                     code_hash,
+                                                     held_locks)
+        except LockWaitTimeout as e:
+            return _fail('server_error', GENERIC_SERVER_ERROR, str(e))
+        if oidc_session is None:
             # Active index missed -- check the burn index. A hit
             # there means the code was already used successfully and
             # someone is replaying it. RFC 6749 §4.1.2 says we MUST
@@ -10433,7 +11033,6 @@ class OTPmeSsoP1(OTPmeServer1):
                                     ip=client_ip)
             return _fail('invalid_grant', GENERIC_INVALID_GRANT,
                          "unknown or already-consumed code")
-        oidc_session = result[0]
 
         if oidc_session.state != STATE_PENDING_CODE_EXCHANGE \
         or not oidc_session.authcode_valid():
@@ -10465,11 +11064,9 @@ class OTPmeSsoP1(OTPmeServer1):
             return _fail('invalid_grant', GENERIC_INVALID_GRANT,
                          "PKCE verification failed")
 
-        user = backend.get_object(object_type="user",
-                                  uuid=oidc_session.user_uuid)
+        user, refused = self._oidc_session_owner(oidc_session)
         if user is None:
-            return _fail('invalid_grant', GENERIC_INVALID_GRANT,
-                         f"user uuid {oidc_session.user_uuid} not found")
+            return _fail('invalid_grant', GENERIC_INVALID_GRANT, refused)
 
         site = backend.get_object(object_type="site",
                                 realm=oidc_session.realm,
@@ -10531,7 +11128,7 @@ class OTPmeSsoP1(OTPmeServer1):
             response['refresh_token'] = rt
         return self.build_response(True, response)
 
-    def _oidc_token_refresh(self, command_args):
+    def _oidc_token_refresh(self, command_args, held_locks):
         """ grant_type=refresh_token:
             - validate client credentials
             - locate OIDCSession via SHA-256(refresh_token) index
@@ -10601,11 +11198,12 @@ class OTPmeSsoP1(OTPmeServer1):
             })
 
         rt_hash = hash_token(refresh_token)
-        result = backend.search(object_type="session",
-                                attribute="refresh_token_hash",
-                                value=rt_hash,
-                                return_type="instance")
-        if not result:
+        try:
+            oidc_session = self._oidc_locked_session("refresh_token_hash",
+                                                     rt_hash, held_locks)
+        except LockWaitTimeout as e:
+            return _fail('server_error', GENERIC_SERVER_ERROR, str(e))
+        if oidc_session is None:
             # Active index missed -- check the burn index. A hit there
             # means this RT was already rotated out, so the legitimate
             # RP can't be presenting it: it's a replay (token theft).
@@ -10647,7 +11245,6 @@ class OTPmeSsoP1(OTPmeServer1):
                                     ip=client_ip)
             return _fail('invalid_grant', GENERIC_INVALID_GRANT,
                          "unknown refresh token (potential replay)")
-        oidc_session = result[0]
 
         if oidc_session.state != STATE_ACTIVE:
             return _fail('invalid_grant', GENERIC_INVALID_GRANT,
@@ -10671,11 +11268,9 @@ class OTPmeSsoP1(OTPmeServer1):
         except Exception:
             pass
 
-        user = backend.get_object(object_type="user",
-                                  uuid=oidc_session.user_uuid)
+        user, refused = self._oidc_session_owner(oidc_session)
         if user is None:
-            return _fail('invalid_grant', GENERIC_INVALID_GRANT,
-                         f"user uuid {oidc_session.user_uuid} not found")
+            return _fail('invalid_grant', GENERIC_INVALID_GRANT, refused)
 
         site = backend.get_object(object_type="site",
                                 realm=oidc_session.realm,
@@ -10791,11 +11386,9 @@ class OTPmeSsoP1(OTPmeServer1):
             return _fail('invalid_token', GENERIC_INVALID_TOKEN,
                          "access token expired or revoked")
 
-        user = backend.get_object(object_type="user",
-                                  uuid=oidc_session.user_uuid)
+        user, refused = self._oidc_session_owner(oidc_session)
         if user is None:
-            return _fail('invalid_token', GENERIC_INVALID_TOKEN,
-                         f"user uuid {oidc_session.user_uuid} not found")
+            return _fail('invalid_token', GENERIC_INVALID_TOKEN, refused)
 
         client = backend.get_object(object_type="client",
                                     uuid=oidc_session.client)
@@ -10859,6 +11452,16 @@ class OTPmeSsoP1(OTPmeServer1):
         self.logger.info(log_msg)
 
         client, err = self._verify_oidc_client(client_id, client_secret)
+        # A public client proves nothing with its client_id, which is in
+        # every login URL: anybody could ask about the tokens of its
+        # accessgroup, those of confidential clients too, and try a
+        # stolen refresh token without spending it. RFC 7662 §2.1 asks
+        # for client authentication here; a resource server has a
+        # secret.
+        if not err and getattr(client, 'oidc_token_endpoint_auth_method',
+                                'client_secret_basic') == "none":
+            client = None
+            err = f"public client '{client_id}' may not introspect"
         if err:
             log_msg = _("OIDC introspect rejected ({reason}).", log=True)[1]
             log_msg = log_msg.format(reason=err)
@@ -10938,12 +11541,16 @@ class OTPmeSsoP1(OTPmeServer1):
                             access_group=client.access_group,
                             ip=client_ip)
 
-        user = backend.get_object(object_type="user",
-                                  uuid=oidc_session.user_uuid)
+        user, refused = self._oidc_session_owner(oidc_session)
+        if user is None:
+            log_msg = _("OIDC introspect: token inactive ({reason}).", log=True)[1]
+            log_msg = log_msg.format(reason=refused)
+            self.logger.info(log_msg)
+            return self.build_response(True, {'active': False})
         site = backend.get_object(object_type="site",
                                 realm=oidc_session.realm,
                                 name=oidc_session.site)
-        if user is None or site is None:
+        if site is None:
             # Inconsistent backend state; treat as inactive rather
             # than 500'ing.
             return self.build_response(True, {'active': False})
@@ -11422,6 +12029,19 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(False, {
                 'message': 'AUTH_FAILED', 'status': False,
             })
+        # The session of this login, see _set_auth_session(): its
+        # auth_time and amr go to the client. Another session of the
+        # same user, opened with a stronger token, would lend them.
+        if config.auth_session != session.uuid:
+            log_msg = _("OIDC: session {session} was not opened with the token of the SSO JWT of user '{user}'.", log=True)[1]
+            log_msg = log_msg.format(session=session_uuid, user=user.name)
+            self.logger.warning(log_msg)
+            return self.build_response(False, {
+                'message': 'AUTH_FAILED', 'status': False,
+            })
+        refused = self._sso_deploy_refused()
+        if refused is not None:
+            return refused
 
         client_id = command_args.get("client_id")
         redirect_uri = command_args.get("redirect_uri")
@@ -11746,9 +12366,13 @@ class OTPmeSsoP1(OTPmeServer1):
                                 ip=client_ip)
 
         # Resolve client AG -> UUID, generate SOTP from session.
+        # Of this site, as the client: the name of an accessgroup is
+        # unique only there.
         ag_search = backend.search(object_type="accessgroup",
                                     attribute="name",
                                     value=client_ag,
+                                    realm=config.realm,
+                                    site=config.site,
                                     return_type="uuid")
         if not ag_search:
             return _err('server_error', f"unknown access_group '{client_ag}'",
@@ -11885,6 +12509,12 @@ class OTPmeSsoP1(OTPmeServer1):
                 "client_secret_basic",
                 "client_secret_post",
                 "none",
+            ],
+            # Not "none": /introspect refuses a public client, see
+            # oidc_introspect().
+            "introspection_endpoint_auth_methods_supported": [
+                "client_secret_basic",
+                "client_secret_post",
             ],
             "grant_types_supported": [
                 "authorization_code",
@@ -12202,6 +12832,30 @@ class OTPmeSsoP1(OTPmeServer1):
             aud = aud_claim
         return claims["sid"], aud
 
+    def _request_session_refused(self, command_args):
+        """ Refuse a request that names no SSO session that still exists.
+
+        The JWT lives for a day and outlives the session it came with:
+        logout, a password change or an admin deleting the session do
+        not touch it. So a request from the portal must name a session
+        that still exists; leaving the cookie out must not get round
+        that. Cross-site ssod-to-ssod redirects strip it -- the
+        originating ssod has already verified the session, and the
+        foreign backend wouldn't see it. """
+        refused = self.build_response(False, {
+            'message': 'UNKNOWN_SESSION', 'status': False,
+        })
+        session_uuid = command_args.get('session_uuid')
+        if not session_uuid:
+            if self._from_other_site_node():
+                return None
+            return refused
+        session = backend.get_object(object_type="session",
+                                    uuid=session_uuid)
+        if not session:
+            return refused
+        return None
+
     def _process(self, command, command_args, **kwargs):
         """ Handle SSO commands received from client. """
         # Per request: the SSO session the browser names, taken over by
@@ -12499,17 +13153,9 @@ class OTPmeSsoP1(OTPmeServer1):
             message = "SSOD_INCOMPLETE_COMMAND"
             return self.build_response(status, message)
 
-        # session_uuid is only meaningful when the request originates
-        # from the SSO portal (web frontend / CLI). Cross-site ssod-to-
-        # ssod redirects strip it -- the originating ssod has already
-        # verified the session, and the foreign backend wouldn't see it.
-        session_uuid = command_args.get('session_uuid')
-        if session_uuid:
-            session = backend.get_object(uuid=session_uuid)
-            if not session:
-                return self.build_response(False, {
-                    'message': 'UNKNOWN_SESSION', 'status': False,
-                })
+        refused = self._request_session_refused(command_args)
+        if refused is not None:
+            return refused
 
         if command == "get_apps":
             log_msg = _("Processing command get_apps.", log=True)[1]
