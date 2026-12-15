@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
-import re
 import pwd
 import grp
 import time
@@ -54,6 +53,24 @@ PROTOCOL_VERSION = "OTPme-backup-1.0"
 def register():
     config.register_otpme_protocol("backupd", PROTOCOL_VERSION, server=True)
 
+# The directories of a repository a mapped path starts with, see
+# fix_snapshot_path(). No snapshot may have their name, see
+# BackupServer._safe_snap_name().
+INTERNAL_DIRS = ("tree", "snapshots")
+
+def is_internal_path(path):
+    """ True if <path> is one in the repository layout already, as
+    fix_snapshot_path() makes it: its first part is tree or snapshots. """
+    if not isinstance(path, str):
+        return False
+    return path.lstrip("/").split("/", 1)[0] in INTERNAL_DIRS
+
+def internal_path(command_args):
+    """ True if the path of a request is one in the repository layout. """
+    if not isinstance(command_args, dict):
+        return False
+    return is_internal_path(command_args.get('path'))
+
 def fix_snapshot_path(amode=os.F_OK):
     """ Map a client path to the repository layout and check permissions.
 
@@ -75,7 +92,10 @@ def fix_snapshot_path(amode=os.F_OK):
                 path = path.split("/")
                 path.insert(1, "snapshots")
                 path = "/".join(path)
-            if path != "/" and not path.startswith("/snapshots") and not path.startswith("/tree"):
+            # Our own calls pass mapped paths, see _process(). By the
+            # first part of the path, not by its start: a snapshot may be
+            # named treehouse or snapshots-old.
+            if path != "/" and not is_internal_path(path):
                 path = path.split("/")
                 path_len = len(path)
                 path.insert(1, "tree")
@@ -131,6 +151,12 @@ def fix_snapshot_path(amode=os.F_OK):
 
 class OTPmeBackupP1(OTPmeFsServer1):
     """ Class that implements OTPme-backup-1.0. """
+    # A restore mount keeps its descriptors per path as before: a snapshot
+    # does not change while it is open, so the handle of an open file
+    # would buy nothing, and fsd relays open/read/release of a restore
+    # share here by the path only.
+    use_open_handles = False
+
     def __init__(self, **kwargs):
         # Our name.
         self.name = "backupd"
@@ -505,6 +531,21 @@ class OTPmeBackupP1(OTPmeFsServer1):
 
     def _process(self, command, command_args, binary_data):
         """ Handle fuse requests. """
+        # Only a mount sets root: the requests of a mount, the FUSE
+        # commands and read_restore_file, have a path of the client,
+        # /<snapshot>/<entry>. fix_snapshot_path() maps it into tree/ and
+        # checks it against the snapshot. A path in tree/ or snapshots/ it
+        # lets through unchecked, our own calls pass those (readdir ->
+        # getattr for each entry), so one from the client is refused here,
+        # where only those come in. The path of a backup (write_entry) is
+        # one in the source and may well start with a directory named
+        # snapshots.
+        if self.root and internal_path(command_args):
+            log_msg = _("Refused {command} on an internal path of the repository: {path}", log=True)[1]
+            log_msg = log_msg.format(command=command, path=command_args['path'])
+            self.logger.warning(log_msg)
+            message = os.strerror(errno.ENOENT)
+            return self.build_response(errno.ENOENT, message)
         if self.root:
             # Once per client request, not per entry we touch while serving
             # it: a backup running while this mount is open changes the
@@ -533,8 +574,11 @@ class OTPmeBackupP1(OTPmeFsServer1):
                             "create_snapshot",
                             "write_entry",
                             "block_exists",
+                            "blocks_exist",
+                            "store_items",
                             "store_block",
                             "retrieve_block",
+                            "retrieve_blocks",
                             "set_entry_metadata",
                             "set_dirs_metadata",
                             "snap_dir",
@@ -543,6 +587,8 @@ class OTPmeBackupP1(OTPmeFsServer1):
                             "get_snap_index_info",
                             "get_snap_index_size",
                             "get_snap_index_chunk",
+                            "open_ctime_cursor",
+                            "next_ctimes",
                             "open_entry_cursor",
                             "next_entries",
                             "close_entry_cursor",
@@ -1068,6 +1114,47 @@ class OTPmeBackupP1(OTPmeFsServer1):
                 message = f"{command}: {e}"
             return self.build_response(status, message)
 
+        elif command == "blocks_exist":
+            # Several blocks in one request, for a backup (_BackupSender):
+            # True or False for each, in their order.
+            hashes = command_args.get('hashes')
+            if not isinstance(hashes, list):
+                status = False
+                message = _("Missing hashes.")
+                return self.build_response(status, message)
+            try:
+                message = self.backup_handler.blocks_exist(hashes)
+            except Exception as e:
+                status = False
+                message = f"{command}: {e}"
+            return self.build_response(status, message)
+
+        elif command == "store_items":
+            # Blocks and entries of a backup, several in one request
+            # (_BackupSender).
+            items = command_args.get('items')
+            if not isinstance(items, list):
+                status = False
+                message = _("Missing items.")
+                return self.build_response(status, message)
+            # As write_entry above: a mount does not get to write into
+            # the repository layout.
+            if self.root:
+                for item in items:
+                    if isinstance(item, list) and len(item) == 3 \
+                    and item[0] == "entry" and is_internal_path(item[1]):
+                        status = False
+                        message = os.strerror(errno.ENOENT)
+                        return self.build_response(status, message)
+            try:
+                self.backup_handler.store_items(command_args.get('snap_name'),
+                                                items, binary_data or b"")
+                message = None
+            except Exception as e:
+                status = False
+                message = f"{command}: {e}"
+            return self.build_response(status, message)
+
         elif command == "store_block":
             try:
                 h = command_args['h']
@@ -1095,6 +1182,36 @@ class OTPmeBackupP1(OTPmeFsServer1):
             except Exception as e:
                 status = False
                 message = f"{command}: {e}"
+            return self.build_response(status, message, binary_data=binary_data)
+
+        elif command == "retrieve_blocks":
+            # The blobs one after the other in binary_data, the length
+            # of each in the message, None for one that failed, with
+            # what failed in errors.
+            hashes = command_args.get('hashes')
+            if not isinstance(hashes, list):
+                status = False
+                message = _("Missing hashes.")
+                return self.build_response(status, message)
+            binary_data = None
+            try:
+                blocks = self.backup_handler.retrieve_blocks(hashes)
+            except Exception as e:
+                status = False
+                message = f"{command}: {e}"
+                return self.build_response(status, message)
+            lengths = []
+            errors = {}
+            blobs = []
+            for i, (blob, error) in enumerate(blocks):
+                if error is not None:
+                    lengths.append(None)
+                    errors[str(i)] = error
+                    continue
+                lengths.append(len(blob))
+                blobs.append(blob)
+            binary_data = b"".join(blobs)
+            message = {'lengths': lengths, 'errors': errors}
             return self.build_response(status, message, binary_data=binary_data)
 
         elif command == "set_entry_metadata":
@@ -1260,6 +1377,41 @@ class OTPmeBackupP1(OTPmeFsServer1):
                 binary_data = None
             return self.build_response(status, message, binary_data=binary_data)
 
+        # What a backup needs of the snapshot before, instead of the whole
+        # snap-index (get_snap_index_chunk), see BackupServer.next_ctimes().
+        elif command == "open_ctime_cursor":
+            try:
+                snap_name = command_args['snap_name']
+            except KeyError:
+                status = False
+                message = _("Missing snap_name.")
+                return self.build_response(status, message)
+            try:
+                self.backup_handler.open_ctime_cursor(snap_name)
+                message = "Cursor opened."
+            except Exception as e:
+                status = False
+                message = f"{command}: {e}"
+            return self.build_response(status, message)
+
+        elif command == "next_ctimes":
+            try:
+                count = int(command_args.get('count', 50000))
+            except (TypeError, ValueError):
+                count = 0
+            if count <= 0 or count > 1000000:
+                status = False
+                message = _("Invalid count.")
+                return self.build_response(status, message)
+            try:
+                binary_data = self.backup_handler.next_ctimes(count)
+                message = "Ctimes."
+            except Exception as e:
+                status = False
+                message = f"{command}: {e}"
+                binary_data = None
+            return self.build_response(status, message, binary_data=binary_data)
+
         elif command == "open_entry_cursor":
             try:
                 snap_name = command_args['snap_name']
@@ -1345,11 +1497,20 @@ class OTPmeBackupP1(OTPmeFsServer1):
                 status = False
                 message = _("Missing name.")
                 return self.build_response(status, message)
-            total_bytes = command_args.get('total_bytes', 0)
-            stored_bytes = command_args.get('stored_bytes', 0)
+            # Numbers only: they go into the complete marker, one
+            # "key=value" per line.
+            try:
+                total_bytes = int(command_args.get('total_bytes', 0))
+                stored_bytes = int(command_args.get('stored_bytes', 0))
+                not_backed_up = int(command_args.get('not_backed_up', 0))
+            except (TypeError, ValueError):
+                status = False
+                message = _("Invalid snapshot stats.")
+                return self.build_response(status, message)
             try:
                 message = self.backup_handler.finalize_snapshot(
-                    name, total_bytes=total_bytes, stored_bytes=stored_bytes)
+                    name, total_bytes=total_bytes, stored_bytes=stored_bytes,
+                    not_backed_up=not_backed_up)
             except Exception as e:
                 status = False
                 message = f"{command}: {e}"
@@ -1431,8 +1592,8 @@ class OTPmeBackupP1(OTPmeFsServer1):
             msg = _("Not logname.")
             raise OTPmeException(msg)
         file_path = f"{path}/{name}"
-        name = re.sub('(.*).longname$', r'\1', name)
-        if not name.endswith(self.snapshot):
+        name = name.removesuffix(".longname")
+        if not name.endswith(f"-{self.snapshot}"):
             msg = _("Not from this snapshot.")
             raise OTPmeException(msg)
         file_path = self.load_longname(file_path)
@@ -1852,9 +2013,12 @@ class OTPmeBackupP1(OTPmeFsServer1):
                 # so we have to strip the snapshot suffix. For a longname entry
                 # resolve_longname() took the name from the entry file's first
                 # line (the original rel path), which never carries a suffix.
-                if not x.endswith(self.snapshot):
+                # Not a regex: a snapshot name may have "[", "+" and the
+                # like (_safe_snap_name() lets them through).
+                suffix = f"-{self.snapshot}"
+                if not x.endswith(suffix):
                     continue
-                entry = re.sub(f'(.*)-{self.snapshot}$', r'\1', x)
+                entry = x.removesuffix(suffix)
             readdir_result.append(entry)
         result['readdir'] = readdir_result
         for x_path in dict(result['getattr']):
@@ -1873,10 +2037,10 @@ class OTPmeBackupP1(OTPmeFsServer1):
                 continue
             if x_path.endswith(".longname"):
                 longname = x_path
-                x_path = re.sub('(.*).longname$', r'\1', x_path)
+                x_path = x_path.removesuffix(".longname")
             else:
                 longname = False
-            if not x_path.endswith(self.snapshot):
+            if not x_path.endswith(f"-{self.snapshot}"):
                 continue
             if longname:
                 # load_longname() returns the entries complete rel path. We
@@ -1897,16 +2061,16 @@ class OTPmeBackupP1(OTPmeFsServer1):
                 # from the entry file's first line (the original rel path):
                 # stripping there would mangle files that are themselves named
                 # like "<something>-<snapshot>".
-                x_path = re.sub(f'(.*)-{self.snapshot}$', r'\1', x_path)
+                x_path = x_path.removesuffix(f"-{self.snapshot}")
             result['getattr'][x_path] = x_data
         for x_path in dict(result['getxattr']):
             x_data = result['getxattr'].pop(x_path)
             if x_path.endswith(".longname"):
                 longname = x_path
-                x_path = re.sub('(.*).longname$', r'\1', x_path)
+                x_path = x_path.removesuffix(".longname")
             else:
                 longname = False
-            if not x_path.endswith(self.snapshot):
+            if not x_path.endswith(f"-{self.snapshot}"):
                 continue
             if longname:
                 longname = self.load_longname(longname)
@@ -1920,7 +2084,7 @@ class OTPmeBackupP1(OTPmeFsServer1):
             if not longname:
                 # See the getattr loop above: the snapshot suffix only exists
                 # in the tree file name, not in a resolved longname.
-                x_path = re.sub(f'(.*)-{self.snapshot}$', r'\1', x_path)
+                x_path = x_path.removesuffix(f"-{self.snapshot}")
             result['getxattr'][x_path] = x_data
         # Update cache.
         if self.snapshot:
@@ -1964,14 +2128,15 @@ class OTPmeBackupP1(OTPmeFsServer1):
         return super().open(path, flags)
 
     @fix_snapshot_path()
-    def read(self, path: str, size: int, offset: int) -> bytes:
+    def read(self, path: str, size: int, offset: int, fh: Optional[int] = None) -> bytes:
+        # No handles here, see use_open_handles.
         return super().read(path, size, offset)
 
-    def write(self, path: str, data, offset: int) -> int:
+    def write(self, path: str, data, offset: int, fh: Optional[int] = None) -> int:
         raise PermissionError(errno.EROFS, "Permission denied")
 
     @fix_snapshot_path()
-    def release(self, path: str) -> int:
+    def release(self, path: str, fh: Optional[int] = None) -> int:
         return super().release(path)
 
     @fix_snapshot_path()

@@ -200,6 +200,12 @@ class HttpDaemon(OTPmeDaemon):
             WTF_CSRF_ENABLED = True,
             CSRF_SESSION_KEY = own_site.sso_csrf_secret,
             SECRET_KEY = own_site.sso_secret,
+            # The CSRF token is good as long as the Flask session is.
+            # The default of one hour broke every login page or
+            # settings page left open longer. The token stays bound to
+            # the session; who is logged in is checked by the login
+            # cookies, not by the token's age.
+            WTF_CSRF_TIME_LIMIT = None,
             # The Flask session cookie gets what the login cookies get
             # (otpme_jwt, otpme_slp, ..., see views.login): only over
             # HTTPS, not for scripts, not with requests another site
@@ -267,6 +273,16 @@ class HttpDaemon(OTPmeDaemon):
         httpd_workers = own_host.get_config_parameter("httpd_ssl_workers")
         if not httpd_workers:
             httpd_workers = 4
+        # gunicorn writes an access line only with "accesslog" set; the
+        # "-" is not used, CustomLogger sends the line to our log. %(h)s
+        # is the peer of the connection, behind a reverse proxy that is
+        # the proxy, so X-Forwarded-For is logged next to it.
+        access_options = {}
+        if own_host.get_config_parameter("httpd_access_log"):
+            access_options = {
+                'accesslog': '-',
+                'access_log_format': '%(h)s "%({x-forwarded-for}i)s" %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"',
+                }
         options = {
           # Dual-stack: '[::]' binds both IPv6 and IPv4 (V6ONLY=0 default
           # on Linux). One socket accepts traffic from both families.
@@ -300,6 +316,7 @@ class HttpDaemon(OTPmeDaemon):
           'group': self.group,
           'proc_name': 'otpme-httpd-https',
           'logger_class': CustomLogger,
+          **access_options,
         }
 
         # Wrapper to fix "ggevent.py:38: MonkeyPatchWarning: Monkey-patching ssl after ssl has already been imported may lead to errors, including..."
@@ -350,6 +367,7 @@ class HttpDaemon(OTPmeDaemon):
                 'group': self.group,
                 'proc_name': 'otpme-httpd-http',
                 'logger_class': CustomLogger,
+                **access_options,
             }
 
             def start_http_gunicorn():

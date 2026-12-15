@@ -2,6 +2,7 @@
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
 import time
+import ujson
 import signal
 import functools
 import setproctitle
@@ -19,14 +20,14 @@ from otpme.lib import log
 from otpme.lib import net
 from otpme.lib import jwt
 from otpme.lib import oid
-from otpme.lib import json
 from otpme.lib import stuff
 from otpme.lib import config
 from otpme.lib import backend
 from otpme.lib import encryption
 from otpme.lib import multiprocessing
 from otpme.lib.pki.utils import check_crl
-from otpme.lib.encryption.ec import ECKey
+from otpme.lib.encryption import kex
+from otpme.lib.encryption import session_cipher
 from otpme.lib.encoding.base import decode
 from otpme.lib.protocols import status_codes
 #from otpme.lib.protocols.utils import scauth
@@ -240,6 +241,9 @@ class OTPmeServer1(object):
 
         # Client infos.
         self._peer = None
+        # The peer was looked for by the certificate of this connection,
+        # found or not (see process()).
+        self._peer_searched = False
         self.client = client
         self.client_name = client
         # Get process infos from unix socket client.
@@ -298,18 +302,13 @@ class OTPmeServer1(object):
         self.authenticated = False
         self.username = None
         self.peer_challenge = None
+        # What challenges are bound to (bind_challenge()), from the key
+        # exchange of the preauth.
         self.session_key = None
-        self.can_encrypt = False
-        self.ecdh_curve = "SECP384R1"
-        # Try to load encryption module.
-        try:
-            self.session_enc_mod = config.get_encryption_module("FERNET")
-        except Exception as e:
-            msg = _("Failed to load session encryption: {error}")
-            msg = msg.format(error=e)
-            raise OTPmeException(msg) from e
-        self.session_key_hash_type = "HKDF"
-        self.session_key_hash_algo = "SHA256"
+        # The encryption of the connection, once the preauth is done
+        # (encryption/session_cipher.py). From then on every message in
+        # both directions is encrypted.
+        self.session_cipher = None
         self.smartcard_handlers = {}
         self.compresss_response = True
 
@@ -719,18 +718,18 @@ class OTPmeServer1(object):
                         if current_master_node != config.host_data['name']:
                             message = "Please connect to master node."
                             status = status_codes.CLUSTER_NOT_READY
-                            return self.build_response(status, message, encrypt=False)
+                            return self.build_response(status, message)
                     if self.require_cluster_status:
                         try:
                             self.check_cluster_status()
                         except MasterFailover as e:
                             message = str(e)
                             status = status_codes.MASTER_FAILOVER
-                            return self.build_response(status, message, encrypt=False)
+                            return self.build_response(status, message)
                         except Exception as e:
                             message = str(e)
                             status = status_codes.CLUSTER_NOT_READY
-                            return self.build_response(status, message, encrypt=False)
+                            return self.build_response(status, message)
                     # Check if host is enabled.
                     result = backend.search(object_type="node",
                                             attribute="uuid",
@@ -740,14 +739,19 @@ class OTPmeServer1(object):
                     if not enabled:
                         status = status_codes.NO_CLUSTER_SERVICE
                         message = "No cluster serivce on this node."
-                        return self.build_response(status, message, encrypt=False)
+                        return self.build_response(status, message)
                     self.new_connection = False
 
-            # Try to get peer object from client cert.
-            if not self.peer:
+            # Try to get peer object from client cert. Once per
+            # connection, also when none is found: a backup server knows
+            # the nodes but not the other hosts, and for a host as its
+            # client it searched again with every request -- two index
+            # searches per block, 40% of a restore.
+            if not self.peer and not self._peer_searched:
                 if self.client.startswith("socket://"):
                     self.peer = backend.get_object(uuid=config.uuid)
                 elif self.client_cn:
+                    self._peer_searched = True
                     try:
                         self.peer = self.get_peer_from_cert()
                     except Exception as e:
@@ -785,7 +789,7 @@ class OTPmeServer1(object):
                 status = False
                 message = _("Auth user is disabled: {auth_user}")
                 message = message.format(auth_user=config.auth_user.name)
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
 
         # Make sure auth token is enabled.
         if self.check_token_disabled:
@@ -793,26 +797,14 @@ class OTPmeServer1(object):
                 status = False
                 message = _("Auth token is disabled: {auth_token}")
                 message = message.format(auth_token=config.auth_token.rel_path)
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
 
-        enc_key = None
-        enc_mod = None
-
-        need_encryption = self.encrypt_session
-        if config.use_api:
-            need_encryption = False
-
-        if need_encryption:
-            enc_key = self.session_key
-            enc_mod = self.session_enc_mod
-
-        # Decode request.
+        # Decode request. Once the connection is encrypted, a request
+        # that is not is refused (protocols/message.py).
         try:
             command, \
             command_args, \
-            binary_data = self.decode_request(data,
-                                        encryption=enc_mod,
-                                        enc_key=enc_key)
+            binary_data = self.decode_request(data, cipher=self.session_cipher)
         except Exception as e:
             config.raise_exception()
             msg, log_msg = _("Received invalid request: {error}", log=True)
@@ -831,18 +823,18 @@ class OTPmeServer1(object):
                 status = status_codes.HOST_DISABLED
                 message = _("{peer_type} is disabled: {peer_fqdn}")
                 message = message.format(peer_type=self.peer.type, peer_fqdn=self.peer.fqdn)
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
 
         if command == 'get_proto':
             message = _("Using protocol: {protocol}")
             message = message.format(protocol=self.protocol)
             status = True
-            return self.build_response(status, message, encrypt=False)
+            return self.build_response(status, message)
 
         if command == "ping":
             message = "pong"
             status = True
-            return self.build_response(status, message, encrypt=False)
+            return self.build_response(status, message)
 
         if command == "ident":
             try:
@@ -863,8 +855,8 @@ class OTPmeServer1(object):
                 log_msg = log_msg.format(error=e)
                 self.logger.critical(log_msg)
                 status = False
-                return self.build_response(status, message, encrypt=False)
-            return self.build_response(ident_status, ident_response, encrypt=False)
+                return self.build_response(status, message)
+            return self.build_response(ident_status, ident_response)
 
         if command == "preauth_check":
             # Reject preauth if already authenticated to prevent
@@ -872,7 +864,7 @@ class OTPmeServer1(object):
             if self.authenticated:
                 status = False
                 message = _("Already authenticated.")
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             if config.debug_level("protocol") > 0:
                 log_msg = _("Processing 'preauth_check' command for client: {client}", log=True)[1]
                 log_msg = log_msg.format(client=self.client_name)
@@ -915,7 +907,7 @@ class OTPmeServer1(object):
                 log_msg = _("Error in OTPmeServer1.handle_preauth(): {error}", log=True)[1]
                 log_msg = log_msg.format(error=e)
                 self.logger.critical(log_msg)
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
 
             # Notify protocol handler about the preauth end.
             try:
@@ -1044,7 +1036,7 @@ class OTPmeServer1(object):
             if config.host_type != "node":
                 message = "bNo auth on hosts."
                 status = False
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Notify protocol handler about the auth start.
             try:
                 self._start_user_auth(command, command_args)
@@ -1064,7 +1056,7 @@ class OTPmeServer1(object):
                 message = _("AUTH_FAILED", log=True)[1]
                 status = False
                 config.raise_exception()
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             except Exception as e:
                 config.raise_exception()
                 log_msg = _("Error in authenticate_user(): {error}", log=True)[1]
@@ -1112,14 +1104,17 @@ class OTPmeServer1(object):
 
     def handle_preauth(self, preauth_request, enc_key=None):
         """ Handle preauth request. """
-        enc_mod = None
+        if self.session_cipher is not None:
+            # One key exchange per connection: a second one would start
+            # the counters of the new keys at zero on an encrypted
+            # connection.
+            msg = _("Protocol violation: Connection is already encrypted.")
+            raise ServerQuit(msg)
         if self.encrypt_session:
             if enc_key is None:
                 status = False
                 message = (_("Preauth request misses encryption key."))
-                return self.build_response(status, message, encrypt=False)
-            # Set encryption mod for response.
-            enc_mod = self.session_enc_mod
+                return self.build_response(status, message)
             if config.debug_level("protocol") > 0:
                 log_msg = _("Decrypting preauth request key...", log=True)[1]
                 self.logger.debug(log_msg)
@@ -1136,7 +1131,7 @@ class OTPmeServer1(object):
                 message = _("Failed to decrypt preauth key: {peer}")
                 message = message.format(peer=self.peer)
                 config.raise_exception()
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
 
         # Decode/decrypt preauth request.
         if self.encrypt_session:
@@ -1146,9 +1141,10 @@ class OTPmeServer1(object):
         if config.debug_level("protocol") > 0:
             self.logger.debug(log_msg)
         try:
-            request = json.decode(preauth_request,
-                                encryption=enc_mod,
-                                enc_key=enc_key)
+            if self.encrypt_session:
+                preauth_request = session_cipher.preauth_decrypt(enc_key,
+                                                            preauth_request)
+            request = ujson.loads(preauth_request)
         except Exception as e:
             config.raise_exception()
             message, log_msg = _("Unable to decode preauth request: {error}", log=True)
@@ -1156,7 +1152,7 @@ class OTPmeServer1(object):
             log_msg = log_msg.format(error=e)
             self.logger.warning(log_msg)
             status = False
-            return self.build_response(status, message, encrypt=False)
+            return self.build_response(status, message)
         try:
             preauth_args = request['command_args']
         except Exception:
@@ -1172,17 +1168,38 @@ class OTPmeServer1(object):
             log_msg = log_msg.format(error=e)
             self.logger.warning(log_msg)
             status = False
-            return self.build_response(status, message, encrypt=False)
+            return self.build_response(status, message)
 
-        # Get session DH parameter.
-        ecdh_client_pub = None
+        # Key exchange of the session (encryption/kex.py). Done here,
+        # before the preauth response is built: that binds smartcard
+        # challenges to the session key. The connection is encrypted
+        # only after the (unencrypted) preauth response is sent.
+        kex_method = None
+        kex_reply = None
+        pending_cipher = None
         if self.encrypt_session:
             try:
-                ecdh_client_pub = preauth_args['ecdh_client_pub']
+                kex_offer = preauth_args['kex_offer']
             except Exception:
                 status = False
-                message = (_("Invalid preauth request: Missing DH parameters."))
-                return self.build_response(status, message, encrypt=False)
+                message = (_("Invalid preauth request: Missing key exchange offer."))
+                return self.build_response(status, message)
+            try:
+                kex_method, \
+                kex_reply, \
+                kex_secret, \
+                kex_transcript = kex.respond(kex_offer)
+            except Exception as e:
+                message, log_msg = _("Key exchange failed: {error}", log=True)
+                message = message.format(error=e)
+                log_msg = log_msg.format(error=e)
+                self.logger.warning(log_msg)
+                status = False
+                return self.build_response(status, message)
+            pending_cipher = session_cipher.SessionCipher(kex_secret,
+                                                        kex_transcript,
+                                                        "server")
+            self.session_key = pending_cipher.binding
 
         # Try to get username.
         try:
@@ -1193,12 +1210,12 @@ class OTPmeServer1(object):
         if not username and self.require_auth == "user":
             status = False
             message = "User authentication required."
-            return self.build_response(status, message, encrypt=False)
+            return self.build_response(status, message)
 
         if username and self.require_auth == "host":
             status = False
             message = "User authentication not allowed."
-            return self.build_response(status, message, encrypt=False)
+            return self.build_response(status, message)
 
         # Try to get client name.
         try:
@@ -1224,7 +1241,7 @@ class OTPmeServer1(object):
                 log_msg = _("Unknown user: {username}", log=True)[1]
                 log_msg = log_msg.format(username=username)
                 self.logger.warning(log_msg)
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
 
             if not self.user.enabled:
                 status = False
@@ -1232,7 +1249,7 @@ class OTPmeServer1(object):
                 log_msg = _("User disabled: {username}", log=True)[1]
                 log_msg = log_msg.format(username=username)
                 self.logger.warning(log_msg)
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
 
         # Get accessgroup to auth with.
         if not self.access_group:
@@ -1246,7 +1263,7 @@ class OTPmeServer1(object):
                     message = _("Unable to get client accessgroup: {client}")
                     message = message.format(client=client)
                     status = False
-                    return self.build_response(status, message, encrypt=False)
+                    return self.build_response(status, message)
             elif client_ip:
                 try:
                     self.access_group = self.get_access_group(client_ip=client_ip)
@@ -1257,7 +1274,7 @@ class OTPmeServer1(object):
                     message = _("Unable to get client accessgroup: {client}")
                     message = message.format(client=client)
                     status = False
-                    return self.build_response(status, message, encrypt=False)
+                    return self.build_response(status, message)
             elif self.peer:
                 try:
                     self.access_group = self.get_access_group(host=self.peer.name)
@@ -1268,7 +1285,7 @@ class OTPmeServer1(object):
                     message = _("Unable to get host accessgroup: {client}")
                     message = message.format(client=client)
                     status = False
-                    return self.build_response(status, message, encrypt=False)
+                    return self.build_response(status, message)
             else:
                 self.access_group = config.realm_access_group
 
@@ -1327,7 +1344,6 @@ class OTPmeServer1(object):
         # Build preauth response.
         try:
             preauth_response = self.build_preauth_response(challenge=challenge,
-                                ecdh_client_pub=ecdh_client_pub,
                                 username=username,
                                 need_token=need_token,
                                 redirect=redirect,
@@ -1340,14 +1356,22 @@ class OTPmeServer1(object):
             config.raise_exception()
             status = False
             message = (_("Failed to build preauth response."))
-            return self.build_response(status, message, encrypt=False)
+            return self.build_response(status, message)
+
+        # The answer to the key exchange. Inside the encrypted preauth
+        # response: the client takes it only from the server that could
+        # read its preauth key.
+        if kex_method is not None:
+            preauth_response['kex'] = kex_method
+            preauth_response['kex_reply'] = kex_reply
 
         # Encode/encrypt preauth response.
         try:
-            preauth_response = json.encode(preauth_response,
-                                        encryption=enc_mod,
-                                        enc_key=enc_key,
-                                        encoding="base64")
+            preauth_response = ujson.dumps(preauth_response)
+            if self.encrypt_session:
+                preauth_response = session_cipher.preauth_encrypt(enc_key,
+                                                        preauth_response,
+                                                        response=True)
         except Exception as e:
             config.raise_exception()
             msg = (_("Failed to encrypt preauth response."))
@@ -1363,8 +1387,11 @@ class OTPmeServer1(object):
             log_msg = _("Sending preauth response.", log=True)[1]
             self.logger.debug(log_msg)
 
-        # The outer request is sent unencrypted!
-        return self.build_response(status, response, encrypt=False)
+        # The outer response is sent unencrypted: the client has the
+        # keys only once it read it. Every message after it is encrypted.
+        response = self.build_response(status, response)
+        self.session_cipher = pending_cipher
+        return response
 
     def get_share_instance(self, share):
         """ Get share instance by share ID (<realm>/<site>/<share>). """
@@ -1440,9 +1467,9 @@ class OTPmeServer1(object):
         self.sotp_signing = True
         self.sotp_sign_object = ag_instance
 
-    def build_preauth_response(self, challenge=None, ecdh_client_pub=None,
-        username=None, login=False, logout=False, redirect=True,
-        share=None, jwt_auth=False, need_token=False):
+    def build_preauth_response(self, challenge=None, username=None,
+        login=False, logout=False, redirect=True, share=None,
+        jwt_auth=False, need_token=False):
         """ Build preauth response. """
         # Sign preauth challenge.
         preauth_response = None
@@ -1457,32 +1484,6 @@ class OTPmeServer1(object):
             except Exception as e:
                 config.raise_exception()
                 msg = _("Failed to sign preauth challenge: {error}")
-                msg = msg.format(error=e)
-                raise OTPmeException(msg) from e
-
-        ecdh_server_pub_pem =   None
-        if self.encrypt_session:
-            # Generate session key via DH.
-            if config.debug_level("protocol") > 0:
-                log_msg = _("Generating session key via DH.", log=True)[1]
-                self.logger.debug(log_msg)
-            try:
-                ecdh_key = ECKey()
-                ecdh_key.gen_key(curve=self.ecdh_curve)
-                ecdh_server_pub_pem = ecdh_key.export_public_key()
-                ecdh_client_pub = ecdh_key.load_public_key(ecdh_client_pub)
-                ecdh_shared_secret = ecdh_key.dhexchange(ecdh_client_pub)
-                # FIXME: Do we get any implications using the server DH public
-                #       key as salt?
-                session_key = self.session_enc_mod.derive_key(ecdh_shared_secret,
-                                                    salt=ecdh_server_pub_pem,
-                                                    hash_type=self.session_key_hash_type,
-                                                    hash_algo=self.session_key_hash_algo)
-                self.session_key = session_key['key']
-                self.can_encrypt = True
-            except Exception as e:
-                config.raise_exception()
-                msg = _("Failed to generate session key via DH: {error}")
                 msg = msg.format(error=e)
                 raise OTPmeException(msg) from e
 
@@ -1515,7 +1516,6 @@ class OTPmeServer1(object):
                     'status'                : self.preauth_status,
                     'status_message'        : "Host preauth",
                     'preauth_response'      : preauth_response,
-                    'ecdh_server_pub'       : ecdh_server_pub_pem,
                     }
             return preauth_response
 
@@ -1535,7 +1535,6 @@ class OTPmeServer1(object):
                         preauth_response = self.gen_jwt_auth_response(self.user,
                                                         login,
                                                         preauth_response,
-                                                        ecdh_server_pub_pem,
                                                         redirect=True)
                         return preauth_response
 
@@ -1549,7 +1548,6 @@ class OTPmeServer1(object):
                     'status'                : self.preauth_status,
                     'status_message'        : "Login failed",
                     'preauth_response'      : preauth_response,
-                    'ecdh_server_pub'       : ecdh_server_pub_pem,
                     }
             log_msg = _("Unknown user: {username}", log=True)[1]
             log_msg = log_msg.format(username=username)
@@ -1566,7 +1564,6 @@ class OTPmeServer1(object):
                     'status'                : self.preauth_status,
                     'status_message'        : message,
                     'preauth_response'      : preauth_response,
-                    'ecdh_server_pub'       : ecdh_server_pub_pem,
                     }
             return preauth_response
 
@@ -1608,7 +1605,6 @@ class OTPmeServer1(object):
                         'status'                : self.preauth_status,
                         'status_message'        : status_message,
                         'preauth_response'      : preauth_response,
-                        'ecdh_server_pub'       : ecdh_server_pub_pem,
                         }
                 log_msg = status_message
                 self.logger.warning(log_msg)
@@ -1621,8 +1617,7 @@ class OTPmeServer1(object):
             self.logger.debug(log_msg)
             preauth_response = self.gen_jwt_auth_response(self.user,
                                                     login,
-                                                    preauth_response,
-                                                    ecdh_server_pub_pem)
+                                                    preauth_response)
             return preauth_response
 
         self.set_sotp_signing(share)
@@ -1637,7 +1632,6 @@ class OTPmeServer1(object):
                     'status'                : self.preauth_status,
                     'status_message'        : "Ready for user authentication",
                     'preauth_response'      : preauth_response,
-                    'ecdh_server_pub'       : ecdh_server_pub_pem,
                     'sotp_signing'          : self.sotp_signing,
                     'valid_auth_types'      : [],
                     }
@@ -1772,7 +1766,6 @@ class OTPmeServer1(object):
                     'status_message'        : "Valid user tokens found",
                     'preauth_response'      : preauth_response,
                     'sotp_signing'          : self.sotp_signing,
-                    'ecdh_server_pub'       : ecdh_server_pub_pem,
                     'token_options'         : token_options,
                     'ssh_public_keys'       : ssh_public_keys,
                     'clear_text_token_found': clear_text_token_found,
@@ -1793,13 +1786,12 @@ class OTPmeServer1(object):
                     'status'                : self.preauth_status,
                     'status_message'        : message,
                     'preauth_response'      : preauth_response,
-                    'ecdh_server_pub'       : ecdh_server_pub_pem,
                     }
             self.logger.warning(log_msg)
 
         return preauth_response
 
-    def gen_jwt_auth_response(self, user, login, preauth_response, ecdh_server_pub_pem, redirect=False):
+    def gen_jwt_auth_response(self, user, login, preauth_response, redirect=False):
         # Generate JWT challenge. We use a signed JWT with the username
         # of the authenticating user and our realm/site as payload. This way
         # we can make sure that OTPmeClient() send a JWT only to the site
@@ -1839,7 +1831,6 @@ class OTPmeServer1(object):
                 'auth_challenge'        : self.redirect_challenge,
                 'status_message'        : "Authentication redirect",
                 'preauth_response'      : preauth_response,
-                'ecdh_server_pub'       : ecdh_server_pub_pem,
                 }
         return preauth_response
 
@@ -2289,9 +2280,9 @@ class OTPmeServer1(object):
             rsp_hash_type = None
 
         try:
-            rsp_ecdh_client_pub = command_args.pop('rsp_ecdh_client_pub')
+            rsp_kex_offer = command_args.pop('rsp_kex_offer')
         except KeyError:
-            rsp_ecdh_client_pub = None
+            rsp_kex_offer = None
 
         # The config versions the code of the login host reads, for the
         # offline tokens (see get_offline_tokens_config()). A host from
@@ -2551,7 +2542,7 @@ class OTPmeServer1(object):
                                         redirect_challenge=self.redirect_challenge,
                                         jwt_challenge=jwt_challenge,
                                         redirect_response=redirect_response,
-                                        rsp_ecdh_client_pub=rsp_ecdh_client_pub,
+                                        rsp_kex_offer=rsp_kex_offer,
                                         rsp_hash_type=rsp_hash_type,
                                         allow_sotp_reuse=self.allow_sotp_reuse,
                                         reneg=reneg,
@@ -2559,7 +2550,6 @@ class OTPmeServer1(object):
                                         replace_sessions=replace_sessions,
                                         login_interface=login_interface,
                                         reneg_salt=reneg_salt,
-                                        ecdh_curve=self.ecdh_curve,
                                         password=password,
                                         verify_host=self.verify_host)
             except OTPmeException:
@@ -2600,10 +2590,9 @@ class OTPmeServer1(object):
                                         host_type=login_host_type,
                                         host=login_host,
                                         host_ip=login_host_ip,
-                                        ecdh_curve=self.ecdh_curve,
                                         verify_host=self.verify_host,
                                         jwt_challenge=jwt_challenge,
-                                        rsp_ecdh_client_pub=rsp_ecdh_client_pub,
+                                        rsp_kex_offer=rsp_kex_offer,
                                         rsp_hash_type=rsp_hash_type,
                                         reneg=reneg,
                                         allow_sotp_reuse=self.allow_sotp_reuse,
@@ -2762,36 +2751,16 @@ class OTPmeServer1(object):
         response = self.build_response(status_codes.KEEPALIVE, "working")
         self.connection.send(response, timeout=config.connection_timeout)
 
-    def build_response(self, status, message, binary_data=None, encrypt=None,
-        compress=None, encoding="base64"):
-        """ Build response. """
-        enc_key = None
-        enc_mod = None
-
-        if encrypt is None:
-            need_encryption = self.encrypt_session
-        else:
-            need_encryption = encrypt
-
-        if config.use_api:
-            need_encryption = False
-
-        if need_encryption and self.can_encrypt:
-            if not self.session_key:
-                msg = (_("Session key missing."))
-                raise OTPmeException(msg)
-            enc_key = self.session_key
-            enc_mod = self.session_enc_mod
-
+    def build_response(self, status, message, binary_data=None, compress=None):
+        """ Build response. Encrypted once the preauth made the keys:
+        from then on the client takes nothing else. """
         if compress is None:
             compress = self.compresss_response
 
         response = build_response(status, message,
                             binary_data=binary_data,
-                            encoding=encoding,
                             compress=compress,
-                            encryption=enc_mod,
-                            enc_key=enc_key)
+                            cipher=self.session_cipher)
         if config.use_api:
             self.last_response = response
 
@@ -2805,6 +2774,7 @@ class OTPmeServer1(object):
         self.src_token = None
         self.peer_challenge = None
         self.peer = None
+        self._peer_searched = False
         self.peer_cert = None
         self.disabled_peer_session = False
         self.redirect_challenge = None

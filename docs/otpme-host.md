@@ -909,8 +909,8 @@ Each parameter is described with the thing it is about: **vlans** under
 A host also carries the settings its own daemons read:
 **socket_backlog** and **max_decompressed_size** always,
 **backupd_max_conn** where it takes backups, and **httpd_workers**,
-**httpd_socket_uri**, **httpd_ssl_workers** and **httpd_ssl_socket_uri**
-where it serves the SSO portal.
+**httpd_socket_uri**, **httpd_ssl_workers**, **httpd_ssl_socket_uri**
+and **httpd_access_log** where it serves the SSO portal.
 
 What each of them does is in **otpme**(7).
 

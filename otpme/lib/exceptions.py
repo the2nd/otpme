@@ -35,6 +35,11 @@ class JobNotReady(OTPmeException):
 class AlreadyExists(OTPmeException):
     pass
 
+class OTPAlreadyUsed(OTPmeException):
+    """ The OTP was used by another request in the meantime, see
+    Token._add_used_otp(). """
+    pass
+
 class AlreadyRunning(OTPmeException):
     pass
 

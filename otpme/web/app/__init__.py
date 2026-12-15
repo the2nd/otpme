@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
+from urllib.parse import urlsplit
 from flask import Flask
+from flask import flash
 from flask import jsonify
 from flask import redirect
 from flask import request
 from flask import session as flask_session
 from flask import url_for
-from flask_babel import Babel, get_locale, gettext as _gettext
+from flask_babel import Babel, get_locale, gettext
 from flask_login import LoginManager
 from flask_wtf.csrf import CSRFProtect, CSRFError
 from flask_limiter import Limiter
@@ -174,8 +176,7 @@ def _handle_unauthorized():
                or request.headers.get('X-Requested-With') == 'XMLHttpRequest')
     if is_ajax:
         return jsonify({
-            'error': _gettext(
-                "Your session expired. Please log in again."),
+            'error': gettext("Your session expired. Please log in again."),
             'redirect': url_for('login', _external=True, _scheme='https'),
             'session_expired': True,
         }), 401
@@ -201,19 +202,35 @@ def _handle_csrf_error(e):
     expire. We sniff the ``X-CSRFToken`` request header -- always
     attached by ``fetchJSON`` for state-mutating requests -- and serve
     a JSON body the frontend's ``readJsonResponse`` helper can
-    surface as a readable message ("Your session expired..."). HTML
-    form posts (no ``X-CSRFToken`` header, just a hidden field) keep
-    the original 400 HTML behaviour. """
+    surface as a readable message ("Your session expired...").
+    ``csrf_expired`` tells ``fetchJSON`` to get a new token from
+    /csrf_token and send the request once more, so the user sees this
+    message only if that fails too.
+
+    HTML form posts (no ``X-CSRFToken`` header, just a hidden field)
+    go back to the page the form was on, with a message. The new page
+    has a new token, so a second try works without a reload. """
     if request.headers.get('X-CSRFToken') is not None \
             or 'application/json' in request.headers.get('Accept', ''):
         payload = {
-            'error': _gettext(
-                "Your session expired. Please reload the page "
-                "and try again."),
+            'error': gettext("Your session expired. Please reload the page and try again."),
             'session_expired': True,
+            'csrf_expired': True,
         }
         return jsonify(payload), 400
-    return e.description, 400
+    # Lazy import: views is loaded after this module body.
+    from otpme.web.app.views import _safe_next_url
+    target = None
+    if request.referrer:
+        ref = urlsplit(request.referrer)
+        path = ref.path
+        if ref.query:
+            path = f"{path}?{ref.query}"
+        target = _safe_next_url(path)
+    if not target:
+        target = url_for('index', _external=True, _scheme='https')
+    flash(gettext("The page was open too long. Please try again."))
+    return redirect(target)
 
 
 def _ratelimit_key():

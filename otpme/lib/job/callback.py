@@ -239,8 +239,12 @@ class JobCallback(object):
         else:
             error = None
             if start_transaction:
-                if backend.end_transaction() is False:
-                    error = _("Failed to commit the transaction.")
+                # Raises if the transaction could not be saved or
+                # committed (in the log already).
+                try:
+                    backend.end_transaction()
+                except Exception as e:
+                    error = e
 
         if error is not None:
             msg, log_msg = _("Modified objects not written: {error}", log=True)

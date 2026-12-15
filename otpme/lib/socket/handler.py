@@ -125,6 +125,36 @@ class SocketProtoHandler(object):
                     raise ConnectionQuit(msg)
         return data
 
+    def raw_recv_into(self, view):
+        """ Receive into <view> (a memoryview), as much as there is up to
+        its size. Returns how much, 0 when the peer closed.
+
+        For the body of a message, see send_recv1.recv(): raw_recv(n)
+        allocates n each time and TLS gives one record of 16 KB at most,
+        so the rest of a message of 16 MB was allocated a thousand
+        times, and what came was copied once more. Measured with Python
+        TLS from the backup server to a host: 65 MiB/s with recv(n),
+        111 MiB/s with recv_into(), the speed of the link (2026-12-12).
+
+        No "quit" here: that is a message of its own, the 4 bytes come
+        where a header would, see raw_recv(). Four bytes of a body that
+        read "quit" were taken for one.
+        """
+        try:
+            return self.connection.recv_into(view)
+        except socket.timeout as e:
+            raise ConnectionTimeout(_("Connection timed out.")) from e
+        except ssl.SSLError as e:
+            if e.errno != errno.EINTR:
+                msg = _("SSL error: {error}")
+                msg = msg.format(error=e)
+                raise OTPmeException(msg) from e
+            return self.connection.recv_into(view)
+        except socket.error as e:
+            if e.errno != errno.EINTR:
+                raise
+            return self.connection.recv_into(view)
+
     def raw_sendall(self, data):
         """ Actually send all data. """
         data = self.encode_data_for_sending(data)

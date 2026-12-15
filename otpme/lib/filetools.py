@@ -987,6 +987,30 @@ def set_fs_permissions(path, mode, user_acls=None, group_acls=None, recursive=Fa
                 continue
             new_acl.applyto(object_path)
 
+def _ensure_owner_and_mode(path, user, group, mode):
+    """ Set owner, group and mode of <path> where they are not what they
+    should be.
+
+    Only there: a chown or chmod sets the ctime of the file, also when
+    it changes nothing. Done on every start of an OTPme command as root
+    (otpme_config.create_paths()), every backup took otpme.key and
+    otpme.uuid for changed and read them again, and so did everything
+    else that goes by the ctime.
+    """
+    from otpme.lib import stuff
+    st = os.stat(path)
+    uid = stuff.cached_getpwnam(user).pw_uid
+    if group is True:
+        gid = stuff.cached_getpwnam(user).pw_gid
+    elif not group:
+        gid = st.st_gid
+    else:
+        gid = stuff.cached_getgrnam(group).gr_gid
+    if st.st_uid != uid or st.st_gid != gid:
+        set_fs_ownership(path=path, user=user, group=group, recursive=False)
+    if stat.S_IMODE(st.st_mode) != mode:
+        set_fs_permissions(path=path, mode=mode, recursive=False)
+
 def ensure_fs_permissions(directories=None, files=None,
     files_create=None, user=None, group=None):
     """
@@ -1001,14 +1025,12 @@ def ensure_fs_permissions(directories=None, files=None,
         for d in directories:
             if not os.path.exists(d):
                 create_dir(d, user=user, group=group)
-            set_fs_ownership(path=d, user=user, group=group, recursive=False)
-            set_fs_permissions(path=d, mode=directories[d], recursive=False)
+            _ensure_owner_and_mode(d, user, group, directories[d])
 
     if files:
         for f in files:
             if os.path.exists(f):
-                set_fs_ownership(path=f, user=user, group=group)
-                set_fs_permissions(path=f, mode=files[f])
+                _ensure_owner_and_mode(f, user, group, files[f])
 
     if files_create:
         for f in files_create:
@@ -1021,8 +1043,7 @@ def ensure_fs_permissions(directories=None, files=None,
             if not os.path.exists(f):
                 touch(f, user=user, group=group)
             # Set ownership and permissions.
-            set_fs_ownership(path=f, user=user, group=group)
-            set_fs_permissions(path=f, mode=files_create[f])
+            _ensure_owner_and_mode(f, user, group, files_create[f])
 
 def read_data_file(filename, *args, **kwargs):
     _file = JsonFile(filename)

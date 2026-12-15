@@ -171,6 +171,35 @@ def register():
     # their commands now.
     register_protocol_commands(PROTOCOL_VERSION)
 
+def auth_session_valid(session_uuid):
+    """ Check that the session of a connection exists and is not expired.
+
+    authd removes expired sessions, but only once a minute (or later,
+    see AuthDaemon.outdate_sessions()). Until then the session still
+    exists and must be refused here. Read only: removing it is left
+    to authd, not done in the middle of some command.
+
+    last_used is read from the backend on each access, so a session
+    from the cache does not have an old one.
+    """
+    try:
+        session = backend.get_object(object_type="session",
+                                    uuid=session_uuid)
+    except Exception as e:
+        log_msg = _("Failed to load session: {session_uuid}: {error}", log=True)[1]
+        log_msg = log_msg.format(session_uuid=session_uuid, error=e)
+        logger.warning(log_msg)
+        return False
+    if not session:
+        return False
+    now = time.time()
+    if now > session.expire_time():
+        return False
+    unused_expire_time = session.unused_expire_time()
+    if unused_expire_time and now > unused_expire_time:
+        return False
+    return True
+
 class OTPmeMgmtP1(OTPmeServer1):
     """ Class that implements OTPme-mgmt-1.0 """
     def __init__(self, **kwargs):
@@ -520,7 +549,7 @@ class OTPmeMgmtP1(OTPmeServer1):
             if current_master_node != config.host_data['name']:
                 message = _("Please connect to master node.")
                 status = status_codes.CLUSTER_NOT_READY
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
 
         if thread or process:
             # Start job
@@ -2474,7 +2503,9 @@ class OTPmeMgmtP1(OTPmeServer1):
                 job_process = True
                 job_thread = False
             elif job_type is None:
+                # No thread nor process of its own: start_job() runs it here.
                 job_process = False
+                job_thread = False
             else:
                 msg = _("Unknown job type: {type}")
                 msg = msg.format(type=job_type)
@@ -2705,7 +2736,7 @@ class OTPmeMgmtP1(OTPmeServer1):
         status = False
         response = ""
 
-        valid_trash_commnads = [  "show",
+        valid_trash_commands = [  "show",
                                     "restore",
                                     "empty",
                                     "dump",
@@ -2714,12 +2745,12 @@ class OTPmeMgmtP1(OTPmeServer1):
 
         if len(trash_command) < 2:
             status = False
-            message = _("Missing backend sub command: {command}")
+            message = _("Missing trash sub command: {command}")
             message = message.format(command=trash_command)
             return self.build_response(status, message)
 
         # Check if we got a valid command
-        if not trash_command in valid_trash_commnads:
+        if not trash_command in valid_trash_commands:
             status = False
             message = _("Unknown command: {command}")
             message = message.format(command=trash_command)
@@ -2747,7 +2778,9 @@ class OTPmeMgmtP1(OTPmeServer1):
             job_process = True
             job_thread = False
         elif job_type is None:
+            # No thread nor process of its own: start_job() runs it here.
             job_process = False
+            job_thread = False
         else:
             msg = _("Unknown job type: {type}")
             msg = msg.format(type=job_type)
@@ -2766,7 +2799,7 @@ class OTPmeMgmtP1(OTPmeServer1):
             except Exception as e:
                 config.raise_exception()
                 response = _("Error running command: {command}: {error}")
-                response = response.format(command=backend_command, error=e)
+                response = response.format(command=trash_command, error=e)
 
         if trash_command == "restore":
             try:
@@ -2789,7 +2822,7 @@ class OTPmeMgmtP1(OTPmeServer1):
             except Exception as e:
                 config.raise_exception()
                 response = _("Error running command: {command}: {error}")
-                response = response.format(command=backend_command, error=e)
+                response = response.format(command=trash_command, error=e)
 
         if trash_command == "dump":
             try:
@@ -2819,7 +2852,7 @@ class OTPmeMgmtP1(OTPmeServer1):
             except Exception as e:
                 config.raise_exception()
                 response = _("Error running command: {command}: {error}")
-                response = response.format(command=backend_command, error=e)
+                response = response.format(command=trash_command, error=e)
 
         if trash_command == "del":
             try:
@@ -2852,7 +2885,7 @@ class OTPmeMgmtP1(OTPmeServer1):
             except Exception as e:
                 config.raise_exception()
                 response = _("Error running command: {command}: {error}")
-                response = response.format(command=backend_command, error=e)
+                response = response.format(command=trash_command, error=e)
 
         if trash_command == "empty":
             full = False
@@ -2883,7 +2916,7 @@ class OTPmeMgmtP1(OTPmeServer1):
             except Exception as e:
                 config.raise_exception()
                 response = _("Error running command: {command}: {error}")
-                response = response.format(command=backend_command, error=e)
+                response = response.format(command=trash_command, error=e)
 
         return self.build_response(status, response)
 
@@ -3786,12 +3819,9 @@ class OTPmeMgmtP1(OTPmeServer1):
                 message = _("Please auth first.")
                 return self.build_response(status, message)
 
-        # Check if user session exists.
+        # Check if user session exists and is not expired.
         if config.auth_session:
-            session_oid = backend.get_oid(object_type="session",
-                                        uuid=config.auth_session,
-                                        instance=True)
-            if not session_oid:
+            if not auth_session_valid(config.auth_session):
                 status = False
                 message = "AUTH_FAILED"
                 return self.build_response(status, message)

@@ -38,9 +38,9 @@ HPKE_INFO_DEFAULT = b"otpme-hpke-x25519-v1"
 
 
 def register():
-    from otpme.lib import config
-    # X25519 is DH-only (ECDH/HPKE-KEM). Lives in the ECDH-curve registry.
-    config.register_ecdh_curve("X25519")
+    # X25519 is DH-only (ECDH/HPKE-KEM): nothing to register. The key
+    # exchange of the protocol is in kex.py.
+    pass
 
 
 class X25519Key(AsymmetricKeyHandler):

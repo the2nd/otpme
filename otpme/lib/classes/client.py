@@ -148,6 +148,9 @@ write_value_acls = {
                                 "oidc_id_token_alg",
                                 "oidc_subject_type",
                                 "oidc_sector_identifier_uri",
+                                # Set it without fetching it, see
+                                # change_oidc_sector_identifier_uri().
+                                "unchecked_oidc_sector_identifier_uri",
                                 "oidc_backchannel_logout_uri",
                                 "oidc_backchannel_ca_cert",
                                 ],
@@ -675,7 +678,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'change_oidc_sector_identifier_uri',
-                    'oargs'             : ['uri', 'validate', 'clear'],
+                    'oargs'             : ['uri', 'no_validate', 'clear'],
                     'job_type'          : 'process',
                     },
                 },
@@ -1320,6 +1323,9 @@ class Client(OTPmeClientObject):
         self.oidc_id_token_signed_response_alg = "RS256"
         self.oidc_subject_type = "public"
         self.oidc_sector_identifier_uri = None
+        # Set with no_validate: not fetched, and not when a redirect URI
+        # is added either.
+        self.oidc_sector_identifier_unchecked = False
         self.oidc_backchannel_logout_uri = None
         self.oidc_backchannel_tls_verify = True
         self.oidc_backchannel_ca_cert = None
@@ -1427,6 +1433,11 @@ class Client(OTPmeClientObject):
                         'OIDC_SECTOR_IDENTIFIER_URI' : {
                                                         'var_name'  : 'oidc_sector_identifier_uri',
                                                         'type'      : str,
+                                                        'required'  : False,
+                                                    },
+                        'OIDC_SECTOR_IDENTIFIER_UNCHECKED' : {
+                                                        'var_name'  : 'oidc_sector_identifier_unchecked',
+                                                        'type'      : bool,
                                                         'required'  : False,
                                                     },
                         'OIDC_BACKCHANNEL_LOGOUT_URI' : {
@@ -1688,6 +1699,15 @@ class Client(OTPmeClientObject):
             msg = _("Redirect URI '{uri}' already added to this client.")
             msg = msg.format(uri=uri)
             return callback.error(msg)
+        # The sector file has to list the new one as well: a client in a
+        # sector could otherwise take any redirect URI into it.
+        if self.oidc_sector_identifier_uri \
+        and not self.oidc_sector_identifier_unchecked:
+            err = self._validate_sector_identifier_uri(
+                                self.oidc_sector_identifier_uri,
+                                redirect_uris=list(self.oidc_redirect_uris) + [uri])
+            if err:
+                return callback.error(err)
 
         msg = _("Add OIDC redirect URI '{uri}' to client '{client_name}'?: ")
         msg = msg.format(uri=uri, client_name=self.name)
@@ -1982,6 +2002,7 @@ class Client(OTPmeClientObject):
 
         msg = _("Change OIDC subject type of client '{client_name}' to '{subject_type}'?: ")
         msg = msg.format(client_name=self.name, subject_type=subject_type)
+        msg = f"{self._new_sub_warning()} {msg}"
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
 
@@ -2005,7 +2026,8 @@ class Client(OTPmeClientObject):
     def change_oidc_sector_identifier_uri(
         self,
         uri: Union[str,None]=None,
-        validate: bool=False,
+        validate: bool=True,
+        no_validate: bool=False,
         clear: bool=False,
         force: bool=False,
         run_policies: bool=True,
@@ -2018,14 +2040,27 @@ class Client(OTPmeClientObject):
         Required only for ``subject_type=pairwise`` when the RP spans
         multiple hosts and wants the same ``sub`` across them.
 
-        With ``validate=True`` the URI is fetched immediately and
-        every registered redirect URI must appear in the JSON array
-        it returns (per OIDC Core 8.1). Default is lazy: stored
-        without round-trip, validation deferred to sign-time.
+        The URI is fetched, and every registered redirect URI must
+        appear in the JSON array it returns (OIDC Core 8.1). Clients
+        with the same URI get the same ``sub``: without the check
+        anybody who may edit one client could put it into the sector of
+        another, whose users it could then match with its own. It was
+        checked only with validate=True, and said it was checked later,
+        when a token is signed; nothing did.
+
+        ``no_validate`` stores it unchecked, e.g. where the node cannot
+        reach it, and needs edit:unchecked_oidc_sector_identifier_uri.
+        ``validate`` is what it is anyway now, for old callers of the
+        API; the command line has no --validate any more.
         """
         from urllib.parse import urlparse
+        if no_validate:
+            if not self.verify_acl("edit:unchecked_oidc_sector_identifier_uri"):
+                msg = denied_msg(self, "edit:unchecked_oidc_sector_identifier_uri")
+                return callback.error(msg, exception=PermissionDenied)
         if clear:
             new_value = None
+            no_validate = False
         else:
             if not uri:
                 msg = _("Either provide a URI or use --clear.")
@@ -2044,19 +2079,26 @@ class Client(OTPmeClientObject):
                 msg = _("Sector identifier URI must include a host: {uri}")
                 msg = msg.format(uri=uri)
                 return callback.error(msg)
-            if validate:
+            if not no_validate:
                 err = self._validate_sector_identifier_uri(uri)
                 if err:
                     return callback.error(err)
             new_value = uri
 
-        if new_value == self.oidc_sector_identifier_uri:
+        # The same URI, but checked now or unchecked now: that is a change.
+        if new_value == self.oidc_sector_identifier_uri \
+        and no_validate == self.oidc_sector_identifier_unchecked:
             msg = _("Sector identifier URI already set to '{uri}'.")
             msg = msg.format(uri=new_value)
             return callback.error(msg)
 
         msg = _("Change OIDC sector identifier URI of client '{client_name}' to '{uri}'?: ")
         msg = msg.format(client_name=self.name, uri=new_value)
+        # The URI is the sector, without one the name. Checked or not
+        # changes nothing of it.
+        if self.oidc_subject_type == "pairwise" \
+        and new_value != self.oidc_sector_identifier_uri:
+            msg = f"{self._new_sub_warning()} {msg}"
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
 
@@ -2071,6 +2113,7 @@ class Client(OTPmeClientObject):
             except Exception as e:
                 return callback.error()
         self.oidc_sector_identifier_uri = new_value
+        self.oidc_sector_identifier_unchecked = no_validate
         return self._cache(callback=callback)
 
     @check_acls(['edit:oidc_backchannel_logout_uri'])
@@ -2544,10 +2587,19 @@ class Client(OTPmeClientObject):
         """ Return the list of allowed OIDC response types. """
         return callback.ok(list(self.oidc_response_types))
 
-    def _validate_sector_identifier_uri(self, uri: str):
+    def _new_sub_warning(self):
+        """ What a change of the sector or the subject type does: the
+        sub of a pairwise client is HMAC(secret, sector | user UUID),
+        the sector its sector identifier URI or else its name; a public
+        one gets the user UUID. """
+        return _("The application of this client gets a new 'sub' for every user and will no longer know its users.")
+
+    def _validate_sector_identifier_uri(self, uri: str, redirect_uris=None):
         """ Fetch the sector identifier URI and check inclusion of all
-        registered redirect URIs. Returns None on success or an error
-        message string on failure. """
+        registered redirect URIs, or of <redirect_uris>. Returns None on
+        success or an error message string on failure. """
+        if redirect_uris is None:
+            redirect_uris = self.oidc_redirect_uris
         import json
         from urllib.request import Request, urlopen
         try:
@@ -2563,7 +2615,7 @@ class Client(OTPmeClientObject):
         if not isinstance(published, list):
             return _("Sector identifier URI must return a JSON array of redirect URIs.")
         published_set = {str(x) for x in published}
-        missing = [u for u in self.oidc_redirect_uris if u not in published_set]
+        missing = [u for u in redirect_uris if u not in published_set]
         if missing:
             return _("Sector identifier URI is missing these registered redirect URIs: {missing}").format(
                 missing=", ".join(missing))
@@ -3308,6 +3360,10 @@ class Client(OTPmeClientObject):
 
         msg = _("Rename client '{client_name}' to '{new_name}'?: ")
         msg = msg.format(client_name=self.name, new_name=new_name)
+        # Without a sector identifier URI the name is the sector.
+        if self.oidc_subject_type == "pairwise" \
+        and not self.oidc_sector_identifier_uri:
+            msg = f"{self._new_sub_warning()} {msg}"
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
 
@@ -3651,10 +3707,13 @@ class Client(OTPmeClientObject):
         lines.append(f'OIDC_SUBJECT_TYPE="{oidc_subject_type}"')
 
         oidc_sector_identifier_uri = ""
+        oidc_sector_identifier_unchecked = ""
         if self.verify_acl("view:oidc_sector_identifier_uri") \
         or self.verify_acl("edit:oidc_sector_identifier_uri"):
             oidc_sector_identifier_uri = self.oidc_sector_identifier_uri or ""
+            oidc_sector_identifier_unchecked = self.oidc_sector_identifier_unchecked
         lines.append(f'OIDC_SECTOR_IDENTIFIER_URI="{oidc_sector_identifier_uri}"')
+        lines.append(f'OIDC_SECTOR_IDENTIFIER_UNCHECKED="{oidc_sector_identifier_unchecked}"')
 
         oidc_backchannel_logout_uri = ""
         if self.verify_acl("view:oidc_backchannel_logout_uri") \

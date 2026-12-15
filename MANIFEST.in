@@ -4,6 +4,8 @@
 #
 # Include the license file.
 include LICENSE
+# What changed in each version.
+include CHANGELOG.md
 
 include deploy/otpme.conf.dist
 include bash_completion/otpme

@@ -789,9 +789,9 @@ Then the settings the daemons of the node read: **authd_workers**,
 **syncd_workers**, **syncd_max_workers**, **syncd_worker_threads**,
 **ldapd_processes**, **ldap_cache**, **ldap_shared_cache**,
 **ldap_shared_cache_time**, **httpd_workers**, **httpd_ssl_workers**,
-**httpd_socket_uri**, **httpd_ssl_socket_uri**, **socket_backlog**,
-**max_decompressed_size** and one \***\_max_conn** per daemon:
-**mgmtd_max_conn**, **syncd_max_conn**, **joind_max_conn**,
+**httpd_socket_uri**, **httpd_ssl_socket_uri**, **httpd_access_log**,
+**socket_backlog**, **max_decompressed_size** and one \***\_max_conn**
+per daemon: **mgmtd_max_conn**, **syncd_max_conn**, **joind_max_conn**,
 **clusterd_max_conn**, **fsd_max_conn**, **racd_max_conn**,
 **idled_max_conn**, **ssod_max_conn** and **backupd_max_conn**.
 

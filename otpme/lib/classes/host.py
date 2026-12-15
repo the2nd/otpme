@@ -1322,6 +1322,7 @@ class Host(OTPmeHost, OTPmeDevice):
                                 "CONFIG_PARAMS:httpd_socket_uri",
                                 "CONFIG_PARAMS:httpd_ssl_workers",
                                 "CONFIG_PARAMS:httpd_ssl_socket_uri",
+                                "CONFIG_PARAMS:httpd_access_log",
                                 ],
                         },
 

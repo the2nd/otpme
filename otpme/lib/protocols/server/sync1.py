@@ -58,6 +58,9 @@ MAINTENANCE_REFUSED_COMMANDS = [
 REGISTER_BEFORE = []
 REGISTER_AFTER = ['otpme.lib.protocols.otpme_server']
 PROTOCOL_VERSION = "OTPme-sync-1.0"
+# How far the sync time of a token counter or used OTP a host sends may
+# be ahead of ours, in seconds: clocks differ a little.
+MAX_SYNC_TIME_AHEAD = 300
 
 def register():
     config.register_otpme_protocol("syncd", PROTOCOL_VERSION, server=True)
@@ -1461,6 +1464,22 @@ class OTPmeSyncP1(OTPmeServer1):
                 log_msg = log_msg.format(x_oid=x_oid, e=e)
                 self.logger.critical(log_msg)
                 continue
+            # The OID is checked above, the content as well: it is what
+            # the index is built from below.
+            if x_object.token_uuid != x_oid.token_uuid:
+                log_msg = _("Rejecting object for unrelated token from peer: {peer_fqdn}: {x_oid}", log=True)[1]
+                log_msg = log_msg.format(peer_fqdn=self.peer.fqdn, x_oid=x_oid)
+                self.logger.critical(log_msg)
+                continue
+            # The highest sync time wins in get_token_counter(), also
+            # over a resync: one far ahead kept the counter of the token
+            # for good.
+            if x_object.sync_time is not None \
+            and x_object.sync_time > time.time() + MAX_SYNC_TIME_AHEAD:
+                log_msg = _("Rejecting object with a sync time in the future from peer: {peer_fqdn}: {x_oid}", log=True)[1]
+                log_msg = log_msg.format(peer_fqdn=self.peer.fqdn, x_oid=x_oid)
+                self.logger.critical(log_msg)
+                continue
             # Make sure we got a valid token counter.
             if sync_counter:
                 try:
@@ -1483,6 +1502,16 @@ class OTPmeSyncP1(OTPmeServer1):
                     continue
 
             if x_oid in local_objects:
+                continue
+
+            # Not the INDEX the host sent, see UsedHash.rebuild_index().
+            try:
+                x_object.rebuild_index()
+                x_object.object_config.update_checksums(force=True)
+            except Exception as e:
+                log_msg = _("Failed to build index of object from peer: {peer_fqdn}: {x_oid}: {e}", log=True)[1]
+                log_msg = log_msg.format(peer_fqdn=self.peer.fqdn, x_oid=x_oid, e=e)
+                self.logger.critical(log_msg)
                 continue
 
             # Write object to backend.
@@ -1715,7 +1744,7 @@ class OTPmeSyncP1(OTPmeServer1):
                         #status = status_codes.NO_CLUSTER_QUORUM
                         status = False
                         response = _("No cluster quorum.")
-                        return self.build_response(status, response, encrypt=False)
+                        return self.build_response(status, response)
 
         if command != "get_object":
             if config.debug_level("protocol") > 0:

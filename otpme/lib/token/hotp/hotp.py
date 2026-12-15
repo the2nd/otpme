@@ -1009,6 +1009,9 @@ class HotpToken(OathToken):
                             session_uuid=session_uuid,
                             sync_time=self.counter_sync_time,
                             quiet=quiet)
+        except OTPAlreadyUsed:
+            # As it is, authd makes it a failed verify.
+            raise
         except Exception as e:
             msg = _("Failed to add used OTP: {e}")
             msg = msg.format(e=e)

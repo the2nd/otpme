@@ -845,7 +845,10 @@ class OtppushToken(Token):
         OTPs or of OTPs sent, and the same OTP could be used twice.
 
         A login must not stop for a master failover: with no master that
-        gives locks, the lock holds on this node only (fallback). """
+        gives locks, the lock holds on this node only (fallback). Then,
+        for up to cluster_lock.MAX_TTL seconds after a failover or while
+        the master cannot be reached, two logins on two nodes may both
+        use the same OTP. Known and accepted, see otpme-cluster(1). """
         _lock = ClusterLock(f"otp_push:{self.uuid}",
                             ttl=LOCK_TTL,
                             fallback=True)
@@ -953,9 +956,20 @@ class OtppushToken(Token):
             log_msg = log_msg.format(token_path=self.rel_path)
             logger.warning(log_msg)
             return None
-        self._add_used_otp(otp=used_id,
-                        expiry=state['otp_expires'],
-                        session_uuid=session_uuid)
+        # Under the push lock of this token, which every login of it
+        # takes: no second cluster lock for it. With the lock on this
+        # node only (fallback), a login on another node may have used it
+        # since: not the error of a caller, a used OTP as above.
+        try:
+            self._add_used_otp(otp=used_id,
+                            expiry=state['otp_expires'],
+                            session_uuid=session_uuid,
+                            locked=True)
+        except OTPAlreadyUsed:
+            log_msg = _("Pushed OTP of token '{token_path}' was used already.", log=True)[1]
+            log_msg = log_msg.format(token_path=self.rel_path)
+            logger.warning(log_msg)
+            return None
         return True
 
     def verify_static(self, password: str, **kwargs):

@@ -48,6 +48,7 @@
       <input type="hidden" name="code_challenge"        value="{{ params.code_challenge or '' }}">
       <input type="hidden" name="code_challenge_method" value="{{ params.code_challenge_method or '' }}">
       <input type="hidden" name="prompt"                value="{{ params.prompt or '' }}">
+      <input type="hidden" name="max_age"               value="{{ params.max_age or '' }}">
       <input type="hidden" name="_oidc_consent_nonce"   value="{{ consent_nonce }}">
       <div class="login-buttons mt-18">
         <button type="submit" name="_oidc_consent_grant" value="1"

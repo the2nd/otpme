@@ -49,15 +49,14 @@ def recv(socket_handler, recv_buffer=None, **kwargs):
         msg = _("Message size {data_len} exceeds maximum {max_len}")
         msg = msg.format(data_len=data_len, max_len=max_len)
         raise OTPmeException(msg)
-    # Receive into pre-allocated buffer to avoid copies.
+    # Receive into pre-allocated buffer to avoid copies: straight into
+    # it, see raw_recv_into().
     buf = memoryview(bytearray(data_len))
     bytes_recvd = 0
     while bytes_recvd < data_len:
-        chunk = socket_handler.raw_recv(data_len - bytes_recvd)
-        if not chunk:
+        chunk_len = socket_handler.raw_recv_into(buf[bytes_recvd:])
+        if not chunk_len:
             msg = ("Broken connection while receiving data.")
             raise OTPmeException(msg)
-        chunk_len = len(chunk)
-        buf[bytes_recvd:bytes_recvd + chunk_len] = chunk
         bytes_recvd += chunk_len
     return bytes(buf)

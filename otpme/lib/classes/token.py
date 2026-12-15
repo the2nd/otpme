@@ -32,6 +32,7 @@ from otpme.lib.idle import notify
 from otpme.lib.humanize import units
 from otpme.lib.audit import audit_log
 from otpme.lib.changelog import object_changelog
+from otpme.lib import locking
 from otpme.lib.locking import object_lock
 from otpme.lib.otpme_acl import check_acls
 from otpme.lib.otpme_acl import denied_msg
@@ -63,6 +64,10 @@ from otpme.lib.exceptions import *
 logger = config.logger
 
 default_callback = config.get_callback()
+
+# Looking for a used OTP and writing it, offline, see _add_used_otp().
+USED_OTP_LOCK_TYPE = "used_otp"
+locking.register_lock_type(USED_OTP_LOCK_TYPE, module=__file__)
 
 write_acls =  [
             "set_temp_password",
@@ -2289,13 +2294,13 @@ class Token(OTPmeObject):
             except KeyError as err:
                 msg = _("Unable to get offline used OTPs method.")
                 raise OTPmeException(msg) from err
+            # Not known which OTPs were used, each would be new: no login.
             try:
                 used_otps = get_method(self.oid)
             except Exception as e:
-                log_msg = _("Failed to get used OTPs (offline): {e}", log=True)[1]
-                log_msg = log_msg.format(e=e)
-                logger.critical(log_msg)
-                used_otps = []
+                msg, log_msg = _("Failed to get used OTPs (offline): {e}", log=True)
+                logger.critical(log_msg.format(e=e))
+                raise OTPmeException(msg.format(e=e)) from e
         else:
             used_otps = backend.search(object_type="used_otp",
                                         attribute="token_uuid",
@@ -2361,48 +2366,10 @@ class Token(OTPmeObject):
         used_otps = self._get_used_otps()
         # Check if we got a already used OTP.
         for used_otp in used_otps:
-            # Check if used OTP is expired.
-            if time.time() > used_otp.expiry:
-                log_msg = _("Removing expired used OTP from backend: {token_path}", log=True)[1]
-                log_msg = log_msg.format(token_path=self.rel_path)
-                logger.debug(log_msg)
-                try:
-                    if self.offline:
-                        delete_method(used_otp.oid)
-                    else:
-                        used_otp.delete()
-                except Exception as e:
-                    log_msg = _("Error removing used OTP '{used_otp}' from backend: {e}", log=True)[1]
-                    log_msg = log_msg.format(used_otp=used_otp, e=e)
-                    logger.critical(log_msg)
-                # Continue to next used OTP if this one has expired.
+            # Continue to next used OTP if this one has expired or was
+            # outdated by a resync.
+            if not self._used_otp_counts(used_otp, delete_method):
                 continue
-
-            # Check if token is outdated by token counter sync time (e.g. the
-            # used OTP was used before the last token counter resync).
-            if self.counter_sync_time:
-                remove_otp = False
-                # Used OTP may not have a sync time. This may happen e.g.
-                # if the token was replaced by a new one and the previous one
-                # did not support a sync time.
-                if used_otp.sync_time is not None:
-                    if used_otp.sync_time < self.counter_sync_time:
-                        log_msg = _("Removing outdated (by token sync time) used OTP from backend: {token_path}", log=True)[1]
-                        log_msg = log_msg.format(token_path=self.rel_path)
-                        logger.debug(log_msg)
-                        remove_otp = True
-                if remove_otp:
-                    try:
-                        if self.offline:
-                            delete_method(used_otp.oid)
-                        else:
-                            used_otp.delete()
-                    except Exception as e:
-                        log_msg = _("Error removing used OTP '{used_otp}' from backend: {e}", log=True)[1]
-                        log_msg = log_msg.format(used_otp=used_otp, e=e)
-                        logger.critical(log_msg)
-                    # Continue to next used OTP if this one was outdated.
-                    continue
 
             # Check if used OTP sum matches OTP checksum.
             if otp_hash == used_otp.object_hash:
@@ -2414,6 +2381,42 @@ class Token(OTPmeObject):
 
         return otp_was_used
 
+    def _used_otp_counts(self, used_otp, delete_method):
+        """ Whether a used OTP still counts. One that has expired, or
+        was used before the last token counter resync, is removed and
+        does not. """
+        remove_otp = False
+        # Check if used OTP is expired.
+        if time.time() > used_otp.expiry:
+            log_msg = _("Removing expired used OTP from backend: {token_path}", log=True)[1]
+            log_msg = log_msg.format(token_path=self.rel_path)
+            logger.debug(log_msg)
+            remove_otp = True
+        # Check if token is outdated by token counter sync time (e.g. the
+        # used OTP was used before the last token counter resync). Used
+        # OTP may not have a sync time. This may happen e.g. if the token
+        # was replaced by a new one and the previous one did not support
+        # a sync time.
+        elif self.counter_sync_time \
+        and used_otp.sync_time is not None \
+        and used_otp.sync_time < self.counter_sync_time:
+            log_msg = _("Removing outdated (by token sync time) used OTP from backend: {token_path}", log=True)[1]
+            log_msg = log_msg.format(token_path=self.rel_path)
+            logger.debug(log_msg)
+            remove_otp = True
+        if not remove_otp:
+            return True
+        try:
+            if self.offline:
+                delete_method(used_otp.oid)
+            else:
+                used_otp.delete()
+        except Exception as e:
+            log_msg = _("Error removing used OTP '{used_otp}' from backend: {e}", log=True)[1]
+            log_msg = log_msg.format(used_otp=used_otp, e=e)
+            logger.critical(log_msg)
+        return False
+
     def _add_used_otp(
         self,
         otp: str,
@@ -2421,8 +2424,27 @@ class Token(OTPmeObject):
         sync_time: Union[float,None]=None,
         session_uuid: Union[str,None]=None,
         quiet: bool=True,
+        locked: bool=False,
         ):
-        """ Add OTP to list of already used OTPs for this token. """
+        """ Add OTP to list of already used OTPs for this token.
+
+        This is what decides whether the OTP is used up, not
+        is_used_otp() at the start of a verify: two requests with the
+        same OTP both got past that before either wrote it, and both
+        logged in. Looking and writing are one step under a lock now,
+        held on the master node (ClusterLock) across the nodes of the
+        site, on this host only when offline. The second one gets
+        OTPAlreadyUsed.
+
+        The lock falls back to this node for up to cluster_lock.MAX_TTL
+        seconds after a master failover, and while the master cannot be
+        reached: then two requests on two nodes may both log in. Known
+        and accepted, a login must not stop for a failover, see
+        otpme-cluster(1).
+
+        <locked>: the caller holds a cluster lock of this token already
+        (OTP push).
+        """
         if not quiet:
             log_msg = _("Adding OTP to list of used OTPs.", log=True)[1]
             logger.debug(log_msg)
@@ -2439,24 +2461,66 @@ class Token(OTPmeObject):
                             site=config.site,
                             no_transaction=True)
         if self.offline:
+            # One host: a flock is enough, and there is no master to ask.
+            _lock = None
+            if not locked:
+                _lock = locking.acquire_lock(lock_type=USED_OTP_LOCK_TYPE,
+                                            lock_id=self.uuid)
             try:
-                add_method = config.offline_methods['add_used_otp'][self.oid.read_oid]
-            except Exception:
-                msg = _("Unable to get offline add used OTP method.")
-                raise OTPmeException(msg) from None
-            try:
-                add_method(used_otp)
-            except Exception as e:
-                log_msg = _("Failed to add used OTP (offline): {e}", log=True)[1]
-                log_msg = log_msg.format(e=e)
+                if self.is_used_otp(otp):
+                    raise OTPAlreadyUsed(_("OTP already used."))
+                self._add_used_otp_offline(used_otp)
+            finally:
+                if _lock is not None:
+                    _lock.release_lock()
+            return
+        # With fallback: a login does not wait for a master failover, it
+        # locks on this node then (see cluster_lock.py).
+        from otpme.lib.cluster_lock import ClusterLock
+        _lock = None
+        if not locked:
+            _lock = ClusterLock(f"used_otp:{self.uuid}", fallback=True)
+            _lock.acquire()
+        try:
+            # By its OID, read from disk: not a search, an answer of the
+            # search cache may be from before another node wrote it.
+            existing = backend.get_object(object_id=used_otp.oid,
+                                        use_cache=False)
+            if existing is not None \
+            and self._used_otp_counts(existing, backend.delete_object):
+                log_msg = _("Found already used OTP: {token_path}", log=True)[1]
+                log_msg = log_msg.format(token_path=self.rel_path)
                 logger.warning(log_msg)
-        else:
-            try:
-                used_otp.add()
-            except Exception as e:
-                log_msg = _("Failed to add used OTP: {e}", log=True)[1]
-                log_msg = log_msg.format(e=e)
-                logger.warning(log_msg)
+                raise OTPAlreadyUsed(_("OTP already used."))
+            self._add_used_otp_online(used_otp)
+        finally:
+            if _lock is not None:
+                _lock.release()
+
+    def _add_used_otp_offline(self, used_otp):
+        try:
+            add_method = config.offline_methods['add_used_otp'][self.oid.read_oid]
+        except Exception:
+            msg = _("Unable to get offline add used OTP method.")
+            raise OTPmeException(msg) from None
+        try:
+            add_method(used_otp)
+        except Exception as e:
+            msg, log_msg = _("Failed to add used OTP (offline): {e}", log=True)
+            logger.warning(log_msg.format(e=e))
+            raise OTPmeException(msg.format(e=e)) from e
+
+    def _add_used_otp_online(self, used_otp):
+        # Not written, the OTP would be good again: no login with it. In
+        # daemon mode add() gives back False on a backend error, it does
+        # not raise.
+        try:
+            if used_otp.add() is False:
+                raise OTPmeException("write returned no success")
+        except Exception as e:
+            msg, log_msg = _("Failed to add used OTP: {e}", log=True)
+            logger.warning(log_msg.format(e=e))
+            raise OTPmeException(msg.format(e=e)) from e
 
     def _add_token_counter(
         self,
@@ -2501,10 +2565,18 @@ class Token(OTPmeObject):
                 msg = msg.format(e=e)
                 raise OTPmeException(msg) from e
         else:
+            # Not written, the counter stays where it was: no login. In
+            # daemon mode add() gives back False on a backend error, it
+            # does not raise.
             try:
-                _token_counter.add()
+                if _token_counter.add() is False:
+                    raise OTPmeException("write returned no success")
             except AlreadyExists:
                 pass
+            except Exception as e:
+                msg, log_msg = _("Failed to add token counter: {e}", log=True)
+                logger.warning(log_msg.format(e=e))
+                raise OTPmeException(msg.format(e=e)) from e
 
     def _get_token_counter(self):
         """ Get all token counters. """

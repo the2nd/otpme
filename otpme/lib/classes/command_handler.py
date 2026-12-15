@@ -2002,7 +2002,8 @@ class CommandHandler(object):
                 pidfile.remove_pidfile(pid_file)
         if not apply_retention:
             if not return_result:
-                return
+                self._raise_not_backed_up(result)
+                return self._backup_summary(result)
             return result
         log_lines = []
         log_msg = _("Applying retention: {backup_object}", log=True)[1]
@@ -2030,12 +2031,34 @@ class CommandHandler(object):
             self.logger.info(line)
 
         if not return_result:
-            return
+            self._raise_not_backed_up(result)
+            return self._backup_summary(result)
 
         backup_log = result['log']
         backup_log += log_lines
         result['log'] = backup_log
         return result
+
+    @staticmethod
+    def _backup_summary(result):
+        """ What a backup run by hand says at the end: files, size, time
+        and how fast, as a restore does. Nothing for a dry run, which
+        lists the entries. """
+        if not isinstance(result, dict):
+            return None
+        return result.get('summary')
+
+    def _raise_not_backed_up(self, result):
+        """ A backup run by hand ends with an error if entries of the
+        source could not be read. Its snapshot is there all the same. """
+        if not isinstance(result, dict):
+            # A dry run.
+            return
+        if not result.get('not_backed_up'):
+            return
+        # The first one: files that changed while they were read are a
+        # warning after it, and no error.
+        raise OTPmeException(result['warnings'][0])
 
     def list_running_backups(self):
         import re
@@ -2101,6 +2124,8 @@ class CommandHandler(object):
                     status = f"RUNNING since {since}"
                 elif s["complete"]:
                     status = "ok"
+                    if s.get("not_backed_up"):
+                        status = f"ok ({s['not_backed_up']} not backed up)"
                 else:
                     status = "INCOMPLETE"
                 start = s.get("start_time", "") or ""

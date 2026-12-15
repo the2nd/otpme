@@ -224,11 +224,16 @@ def main():
             client = BackupClient(server, password=password, compress=not args.no_compress)
 
     if args.command == "backup":
-        client.backup(args.source, args.name,
+        result = client.backup(args.source, args.name,
                        special_files=getattr(args, 'special_files', False),
                        excludes=args.exclude or None,
                        includes=args.include or None,
                        dry_run=getattr(args, 'dry_run', False))
+        # The snapshot is there, but entries of the source are missing.
+        if isinstance(result, dict) and result.get('not_backed_up'):
+            # The first one; files that changed while read come after.
+            print(result['warnings'][0], file=sys.stderr)
+            sys.exit(1)
     elif args.command == "restore":
         summary = client.restore(args.snapshot, args.dest, args.path,
                                 dry_run=getattr(args, 'dry_run', False))
@@ -250,6 +255,8 @@ def main():
                     status = f"RUNNING since {since}"
                 elif s["complete"]:
                     status = "ok"
+                    if s.get("not_backed_up"):
+                        status = f"ok ({s['not_backed_up']} not backed up)"
                 else:
                     status = "INCOMPLETE"
                 start = s.get("start_time", "") or ""

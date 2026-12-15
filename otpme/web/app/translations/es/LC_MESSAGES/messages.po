@@ -18,6 +18,18 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "Generated-By: Babel 2.18.0\n"
 
+#: __init__.py:179
+msgid "Your session expired. Please log in again."
+msgstr "Su sesión ha caducado. Por favor, inicie sesión de nuevo."
+
+#: __init__.py:216
+msgid "Your session expired. Please reload the page and try again."
+msgstr "Su sesión ha caducado. Por favor, recargue la página e inténtelo de nuevo."
+
+#: __init__.py:232
+msgid "The page was open too long. Please try again."
+msgstr "La página estuvo abierta demasiado tiempo. Por favor, inténtelo de nuevo."
+
 #: templates/deploy.html:32 templates/recover_complete.html:38 views.py:188
 msgid "Please accept the terms of use first."
 msgstr "Acepta primero las condiciones de uso."

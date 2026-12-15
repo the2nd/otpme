@@ -147,6 +147,16 @@ def _extract_client_credentials():
                     # client_id and client_secret in Basic must be
                     # form-urlencoded per RFC 6749 §2.3.1.
                     #   https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1
+                    #
+                    # unquote(), not unquote_plus(), on purpose. The
+                    # one thing unquote_plus() does on top is "+" ->
+                    # space, and a secret has no spaces: change_secret()
+                    # takes them out, and a client name cannot have one.
+                    # A "+" it can have, and many clients send the
+                    # secret in Basic as it is, not encoded --
+                    # unquote_plus() would turn their "+" into a space
+                    # and the secret into a wrong one. A client that
+                    # encodes sends %2B, which is "+" either way.
                     basic_id = unquote(cid)
                     basic_secret = unquote(csec)
             except Exception:
@@ -359,8 +369,11 @@ def avatar(client_uuid, user_uuid, signature):
         return make_response('', 404)
     resp = make_response(photo_bytes, 200)
     resp.headers['Content-Type'] = 'image/jpeg'
-    # Private: the URL is for whoever got the claim.
-    resp.headers['Cache-Control'] = 'private, max-age=86400'
+    # Private: the URL is for whoever got the claim. An hour, not a day:
+    # a user who was disabled or took back the consent gives no photo
+    # any more, see _avatar_still_given() in ssod, and a cache should
+    # not keep showing it for long.
+    resp.headers['Cache-Control'] = 'private, max-age=3600'
     return resp
 
 
@@ -451,6 +464,10 @@ def token():
         # RFC 6749 §5.2: invalid_client => 401, others => 400.
         #   https://datatracker.ietf.org/doc/html/rfc6749#section-5.2
         http_status = 401 if err == 'invalid_client' else 400
+        # Not one of the errors of §5.2: the server failed, not the
+        # request. A 400 tells the client its grant is bad.
+        if err == 'server_error':
+            http_status = 500
         www_auth = 'Basic realm="oidc"' if err == 'invalid_client' else None
         return _oidc_error(err, desc, http_status=http_status,
                            www_auth=www_auth)
@@ -573,6 +590,9 @@ def introspect():
         err = (response or {}).get('error', 'invalid_request')
         desc = (response or {}).get('error_description')
         http_status = 401 if err == 'invalid_client' else 400
+        # ssod could not check the session: no answer about the token.
+        if err == 'server_error':
+            http_status = 500
         www_auth = 'Basic realm="oidc"' if err == 'invalid_client' else None
         return _oidc_error(err, desc, http_status=http_status,
                            www_auth=www_auth)
@@ -634,6 +654,12 @@ def revoke():
         err = (response or {}).get('error', 'invalid_request')
         desc = (response or {}).get('error_description')
         http_status = 401 if err == 'invalid_client' else 400
+        if err == 'server_error':
+            # ssod could not revoke the token. RFC 7009 §2.2.1: with
+            # 503 the client has to assume the token still exists and
+            # may try again.
+            #   https://datatracker.ietf.org/doc/html/rfc7009#section-2.2.1
+            http_status = 503
         www_auth = 'Basic realm="oidc"' if err == 'invalid_client' else None
         return _oidc_error(err, desc, http_status=http_status,
                            www_auth=www_auth)
@@ -682,11 +708,14 @@ def _logged_out_page(error_notice=None):
     return _no_store(resp)
 
 
-def _logout_confirm_page(client_id=None, state=None):
-    """ Ask the user before a logout without id_token_hint. Anyone can
-    send a browser to /end_session, the question is what keeps another
-    site from logging the user out. The answer comes back by POST to
-    /end_session with confirm=yes, see end_session().
+def _logout_confirm_page(client_id=None, state=None, id_token_hint=None,
+                        post_logout_redirect_uri=None):
+    """ Ask the user before a logout without id_token_hint, or with
+    one of another session than the browser's. Anyone can send a
+    browser to /end_session, the question is what keeps another site
+    from logging the user out. The answer comes back by POST to
+    /end_session with confirm=yes, see end_session(), with the hint
+    and the redirect URI of the request.
 
     Spec: OIDC RP-Initiated Logout 1.0 §2 "RP-Initiated Logout"
       (the OP MUST ask the End-User if no id_token_hint was provided)
@@ -696,7 +725,9 @@ def _logout_confirm_page(client_id=None, state=None):
       https://openid.net/specs/openid-connect-rpinitiated-1_0.html#Security
     """
     html = render_template('oidc_logout.html', confirm=True,
-                           client_id=client_id, state=state)
+                           client_id=client_id, state=state,
+                           id_token_hint=id_token_hint,
+                           post_logout_redirect_uri=post_logout_redirect_uri)
     resp = make_response(html, 200)
     resp.headers['Content-Type'] = 'text/html; charset=utf-8'
     return _no_store(resp)
@@ -773,6 +804,10 @@ def end_session():
         'client_id':                client_id_q,
         'post_logout_redirect_uri': post_logout_redirect_uri,
         'username':                 hintless_username,
+        # ssod asks for a confirmation if the hint is not of this
+        # browser's session (action "confirm" below).
+        'session_uuid':             request.cookies.get('otpme_sso_session'),
+        'confirmed':                _logout_confirmed(),
     }
     status, response = _send_oidc_command('oidc_end_session', args)
     if status is None:
@@ -785,10 +820,20 @@ def end_session():
     if not status:
         err = (response or {}).get('error', 'invalid_request')
         desc = (response or {}).get('error_description')
+        # server_error: ssod could not end the session. Shown here and
+        # not sent back to the RP as if the logout had worked.
+        http_status = 500 if err == 'server_error' else 400
         return _oidc_html_error_page(err, desc,
-                                      title=gettext("Logout error"))
+                                      title=gettext("Logout error"),
+                                      http_status=http_status)
 
     action = (response or {}).get('action')
+    if action == 'confirm':
+        # A valid id_token_hint, but of another session than the one
+        # of this browser: ask before it is logged out.
+        return _logout_confirm_page(client_id=client_id_q, state=state,
+                    id_token_hint=id_token_hint,
+                    post_logout_redirect_uri=post_logout_redirect_uri)
     validated_uri = (response or {}).get('post_logout_redirect_uri')
     initiating_client_uuid = (response or {}).get('initiating_client_uuid')
     target = _append_state(validated_uri, state)
@@ -1115,8 +1160,10 @@ def authorize():
     # gets a fresh auth_time without losing the SSO session or peer
     # RP sessions. We strip ``login`` from the prompt before sending
     # the user back, otherwise we'd loop indefinitely.
+    # Not with ``none``: that forbids the dialog /reauth is. ssod
+    # answers the pair with invalid_request (OIDC Core §3.1.2.1).
     prompt_values = prompt_param.split()
-    if 'login' in prompt_values:
+    if 'login' in prompt_values and 'none' not in prompt_values:
         remaining = [v for v in prompt_values if v != 'login']
         next_url = _self_url(prompt_override=' '.join(remaining))
         return redirect(url_for('reauth', next=next_url,
@@ -1266,6 +1313,9 @@ def authorize():
                 'code_challenge':         code_challenge or '',
                 'code_challenge_method':  code_challenge_method or '',
                 'prompt':                 prompt_param or '',
+                # Checked again when the user allows: the consent
+                # screen may stay open longer than the client allows.
+                'max_age':                max_age_param or '',
             },
         )
 

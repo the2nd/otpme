@@ -1092,93 +1092,93 @@ class OTPmeHostP1(OTPmeServer1):
             except Exception:
                 message = {'message':"INCOMPLETE_COMMAND", 'try_other_node':False}
                 status = True
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             try:
                 share_uuid = command_args['share_uuid']
             except Exception:
                 message = {'message':"INCOMPLETE_COMMAND", 'try_other_node':False}
                 status = True
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             try:
                 token_uuid = command_args['token_uuid']
             except Exception:
                 message = {'message':"INCOMPLETE_COMMAND", 'try_other_node':False}
                 status = True
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             try:
                 user_uuid = command_args['user_uuid']
             except Exception:
                 message = {'message':"INCOMPLETE_COMMAND", 'try_other_node':False}
                 status = True
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Check realm auth status.
             this_realm = backend.get_object(object_type="realm",
                                             uuid=config.realm_uuid)
             if not this_realm.auth_enabled:
                 status = True
                 message = {'message':"Realm auth disabled.", 'try_other_node':False}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Check site auth status.
             this_site = backend.get_object(object_type="site",
                                         uuid=config.site_uuid)
             if not this_site.auth_enabled:
                 status = True
                 message = {'message':"Site auth disabled.", 'try_other_node':False}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Check user status.
             auth_user = backend.get_object(uuid=user_uuid)
             if not auth_user:
                 status = True
                 message = {'message':"User missing.", 'try_other_node':False}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             if not auth_user.enabled:
                 status = True
                 message = {'message':"User disabled.", 'try_other_node':True}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Check token status.
             auth_token = backend.get_object(uuid=token_uuid)
             if not auth_token:
                 status = True
                 message = {'message':"Token missing.", 'try_other_node':False}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             if not auth_token.enabled:
                 status = True
                 message = {'message':"Token disabled.", 'try_other_node':True}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Check host status.
             peer = backend.get_object(uuid=host_uuid)
             if not peer:
                 status = True
                 message = {'message':"Peer missing.", 'try_other_node':False}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             if not peer.enabled:
                 status = True
                 message = {'message':"Peer disabled.", 'try_other_node':False}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Check node status.
             this_node = backend.get_object(uuid=config.uuid)
             if not this_node.enabled:
                 status = True
                 message = {'message':"Node disabled.", 'try_other_node':True}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Load share
             share = backend.get_object(uuid=share_uuid)
             if not share:
                 status = True
                 message = {'message':"Unknown share.", 'try_other_node':False}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Block access on disabled share.
             if not share.enabled:
                 status = True
                 message = {'message':"Share disabled.", 'try_other_node':False}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Only a node of the share serves it.
             share_node_uuids = share.get_nodes(include_pools=True,
                                             return_type="uuid")
             if config.uuid not in share_node_uuids:
                 status = True
                 message = {'message':"Share not served by this node.", 'try_other_node':True}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Check token assignment.
             if not share.is_assigned_token(token_uuid=token_uuid):
                 if not share.is_master_password_token(token_uuid=token_uuid):
@@ -1186,7 +1186,7 @@ class OTPmeHostP1(OTPmeServer1):
                         if not share.is_no_mount_token(token_uuid=token_uuid):
                             status = True
                             message = {'message':"Share access denied.", 'try_other_node':False}
-                            return self.build_response(status, message, encrypt=False)
+                            return self.build_response(status, message)
             # Check host limitations.
             if share.limit_by_hosts:
                 if not share.is_assigned_host(host_uuid=host_uuid,
@@ -1194,12 +1194,12 @@ class OTPmeHostP1(OTPmeServer1):
                                             include_roles=True):
                     status = True
                     message = {'message':"Share host access denied.", 'try_other_node':False}
-                    return self.build_response(status, message, encrypt=False)
+                    return self.build_response(status, message)
             # Nothing more to do for restore shares.
             if share.restore_share:
                 status = False
                 message = {'message':"Share access allowed."}
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Get share settings.
             if share.directory_mode == "0o000":
                 directory_mode = None
@@ -1220,7 +1220,7 @@ class OTPmeHostP1(OTPmeServer1):
                 if not result:
                     status = True
                     message = {'message':"Unknown force group.", 'try_other_node':False}
-                    return self.build_response(status, message, encrypt=False)
+                    return self.build_response(status, message)
                 force_group = result[0]
             status = False
             message = {
@@ -1230,7 +1230,7 @@ class OTPmeHostP1(OTPmeServer1):
                         'create_mode'       : create_mode,
                         'message'           : "Share access allowed.",
                     }
-            return self.build_response(status, message, encrypt=False)
+            return self.build_response(status, message)
 
         # NOTE: Currently not in use. Was intended to be used with otpme-agent but
         #       we now use ~/.otpme/locks as lock dir. May be used in the future for
@@ -1309,7 +1309,7 @@ class OTPmeHostP1(OTPmeServer1):
             message = _("Please auth first.")
             status = status_codes.NEED_HOST_AUTH
 
-        response = self.build_response(status, message, encrypt=False)
+        response = self.build_response(status, message)
         return response
 
     def _close(self):

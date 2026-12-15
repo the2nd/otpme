@@ -17,6 +17,18 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.18.0\n"
 
+#: __init__.py:179
+msgid "Your session expired. Please log in again."
+msgstr ""
+
+#: __init__.py:216
+msgid "Your session expired. Please reload the page and try again."
+msgstr ""
+
+#: __init__.py:232
+msgid "The page was open too long. Please try again."
+msgstr ""
+
 #: templates/deploy.html:32 templates/recover_complete.html:38 views.py:188
 msgid "Please accept the terms of use first."
 msgstr ""

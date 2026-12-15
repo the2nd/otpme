@@ -6,6 +6,7 @@ import zlib
 import time
 import errno
 import setproctitle
+from typing import Optional
 
 try:
     if os.environ['OTPME_DEBUG_MODULE_LOADING'] == "True":
@@ -1978,10 +1979,10 @@ class OTPmeFsP1(OTPmeFsServer1):
         chunk_offset = offset - (first_chunk * CHUNK_SIZE)
         return True, buf[chunk_offset:chunk_offset + size]
 
-    def release(self, path: str) -> int:
+    def release(self, path: str, fh: Optional[int] = None) -> int:
         global blob_cache
         if not self.restore_share:
-            return super().release(path)
+            return super().release(path, fh=fh)
         try:
             blob_cache.pop(path)
         except KeyError:

@@ -12,6 +12,7 @@
     <meta name="description" content="otpme-sso">
     <meta name="author" content="the2nd">
     <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="csrf-token-url" content="{{ url_for('csrf_token', _external=True, _scheme='https') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='otpme.css', _external=True, _scheme='https') }}">
     <link rel="shortcut icon" href="{{ url_for('static', filename='favicon.ico') }}">
     <script src="{{ url_for('static', filename='csrf.js') }}"></script>

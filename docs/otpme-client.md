@@ -361,7 +361,9 @@ Register a URI the user may be sent back to after signing in.
 A request that names another one is refused, so this is what keeps an
 authorization code from being delivered anywhere else.  
 It has to be **https**, or **http** with **localhost**, **127.0.0.1** or
-**::1**; it has to name a host; and it must carry no fragment.  
+**::1**; it has to name a host; and it must carry no fragment. With a
+sector identifier URI it must also be in the list that URI returns, see
+**oidc_sector_identifier_uri**.  
 Needs the ACL **add:oidc_redirect_uri**.
 
 **del_oidc_redirect_uri *client* *uri***  
@@ -428,18 +430,41 @@ talking about the same person. This only helps without the scopes
 **profile**, **email**, **phone** and **address**. They give the
 application the username, the mail address and so on, which are the same
 everywhere.  
-Without **profile** the answer of */introspect* has no *username*. A
-mail server that takes the name from there has to be **public**.
+  
+This setting also counts for */introspect*, for the client that asks
+there. A **pairwise** client gets a *username* there only for a token
+with the scope **profile**. A client of the same access group may ask
+about the tokens of another client, e.g. a mail server about the tokens
+of a mail program. Its own **oidc_subject_type** counts then, not the
+one of the mail program. So a mail server that takes the username from
+*/introspect* needs a client with **oidc_subject_type** **public**. The
+*client_id* in the answer is the client the token was issued to.
 
 For **pairwise** the site needs that secret, see **otpme-site**(1).  
+The pairwise identifier is made from the secret, the sector and the
+user. The sector is the **oidc_sector_identifier_uri**, or the name of
+the client when it has none. So each of these gives every user a new
+*sub*, and the application no longer knows its users: changing the
+subject type, from or to **pairwise**; and for a **pairwise** client:
+setting, changing or clearing the sector identifier URI, renaming a
+client without one, and a new pairwise secret of the site. The question
+before the change says so.  
 Needs the ACL **edit:oidc_subject_type**.
 
-**oidc_sector_identifier_uri** \[**--validate**\] \[**--clear**\] *client* \[*uri*\]  
+**oidc_sector_identifier_uri** \[**--no-validate**\] \[**--clear**\] *client* \[*uri*\]  
 The URI that groups several applications into one sector, so they get
 the same pairwise identifiers.  
-It has to be **https** and name a host. **--validate** fetches it right
-away and checks that every registered redirect URI is in it; without
-that the check waits until a token is signed. **--clear** removes it.  
+It has to be **https** and name a host. The node fetches it right away.
+It must return a JSON list that has every redirect URI of the client in
+it. Later, **add_oidc_redirect_uri** fetches it again and refuses a URI
+that is not in the list. So only who runs the web server of the URI
+decides which clients share a sector. Without that check, anybody who
+may edit one client could put it into the sector of another client, and
+match its users with their own.  
+**--no-validate** stores the URI without fetching it, e.g. when the node
+cannot reach it. Redirect URIs added later are not checked either. This
+needs the ACL **edit:unchecked_oidc_sector_identifier_uri** as well.
+**--clear** removes it.  
 Needs the ACL **edit:oidc_sector_identifier_uri**.
 
 **oidc_backchannel_logout_uri** \[**--clear**\] *client* \[*uri*\]  
@@ -900,6 +925,15 @@ So with a one time password the cache is what makes the same OTP work
 again for that many seconds, which is what a supplicant that retries
 needs. Keep the timeout short for that reason: it is the window in which
 a password that was seen once is enough.
+
+An answer from the cache does not ask whether the user or the token is
+still enabled. So disabling a user or a token, changing a password and
+locking a user after failed logins only take effect when the entry is
+older than the timeout. When the login created a session, the cache of
+the RADIUS module and of LDAP checks that the session is still there:
+deleting it ends the entry at once. An access group without sessions has
+nothing to check, so there only the timeout ends it. The same holds for
+the cache of **otpme-auth** below: it does not look at the session.
 
 The cache lives in the RADIUS worker that answered, not in the cluster,
 and it is gone when that process is. Without the Python module of

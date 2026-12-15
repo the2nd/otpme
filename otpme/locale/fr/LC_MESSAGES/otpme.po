@@ -3367,6 +3367,10 @@ msgstr ""
 msgid "Duration: {duration}"
 msgstr "Durée : {duration}"
 
+#: otpme/lib/classes/backup.py
+msgid "Backed up {file_count} files, {size} in {duration} ({files_rate} files/s): read {read} ({rate}), stored {stored}"
+msgstr "{file_count} fichiers sauvegardés, {size} en {duration} ({files_rate} fichiers/s) : {read} lus ({rate}), {stored} stockés"
+
 #: otpme/lib/classes/backup.py:4110
 #, python-brace-format
 msgid "Snapshot: {snap_name}"
@@ -4012,6 +4016,10 @@ msgstr "Désactiver la popup SSO pour le client '{client_name}' ?: "
 #, python-brace-format
 msgid "Rename client '{client_name}' to '{new_name}'?: "
 msgstr "Renommer le client '{client_name}' en '{new_name}' ?: "
+
+#: otpme/lib/classes/client.py
+msgid "The application of this client gets a new 'sub' for every user and will no longer know its users."
+msgstr "L'application de ce client reçoit un nouveau 'sub' pour chaque utilisateur et ne reconnaîtra plus ses utilisateurs."
 
 #: otpme/lib/classes/client.py:3342
 msgid "Failed to add client."
@@ -13040,6 +13048,10 @@ msgstr ""
 #, python-brace-format
 msgid "Found already used OTP: {token_path}"
 msgstr "OTP déjà utilisé trouvé : {token_path}"
+
+#: otpme/lib/classes/token.py
+msgid "OTP already used."
+msgstr "OTP déjà utilisé."
 
 #: otpme/lib/classes/token.py:2372
 msgid "Adding OTP to list of used OTPs."
@@ -23089,27 +23101,28 @@ msgstr "Définir le type de sujet OIDC (public ou pairwise)."
 #: otpme/lib/help/client.py:694
 #, python-brace-format
 msgid ""
-"Usage: otpme-client oidc_sector_identifier_uri [--validate] [--clear] "
+"Usage: otpme-client oidc_sector_identifier_uri [--no-validate] [--clear] "
 "{client} [uri]"
 msgstr ""
-"Usage: otpme-client oidc_sector_identifier_uri [--validate] [--clear] "
+"Usage: otpme-client oidc_sector_identifier_uri [--no-validate] [--clear] "
 "{client} [uri]"
 
 #: otpme/lib/help/client.py:697
 msgid ""
 "Set or clear the OIDC sector identifier URI (only relevant for pairwise "
-"subjects)."
+"subjects). The URI is fetched and must list all redirect URIs of the client."
 msgstr ""
 "Définir ou effacer l'URI d'identifiant de secteur OIDC (pertinent uniquement "
-"pour les sujets pairwise)."
+"pour les sujets pairwise). L'URI est récupérée et doit lister tous les URI "
+"de redirection du client."
 
 #: otpme/lib/help/client.py:698
 msgid ""
-"Fetch URI and verify all registered redirect URIs are listed (default: lazy, "
-"deferred to sign-time)."
+"Do not fetch the URI, also not when a redirect URI is added. Needs edit:"
+"unchecked_oidc_sector_identifier_uri."
 msgstr ""
-"Récupérer l'URI et vérifier que tous les URI de redirection enregistrés sont "
-"listés (par défaut : lazy, différé jusqu'au moment de la signature)."
+"Ne pas récupérer l'URI, pas non plus lors de l'ajout d'un URI de "
+"redirection. Nécessite edit:unchecked_oidc_sector_identifier_uri."
 
 #: otpme/lib/help/client.py:699
 msgid "Remove the sector identifier URI."
@@ -41888,8 +41901,8 @@ msgstr "Échec de la demande de basculement du maître : {response}"
 
 #: otpme/lib/protocols/client/fs.py:74
 #, python-brace-format
-msgid "Failed to decode orjson response: {e}"
-msgstr "Échec du décodage de la réponse orjson : {e}"
+msgid "Failed to decode json response: {e}"
+msgstr "Échec du décodage de la réponse JSON : {e}"
 
 #: otpme/lib/protocols/client/fs.py:83
 #, python-brace-format
@@ -45522,6 +45535,46 @@ msgstr "Métadonnées manquantes."
 msgid "Missing h."
 msgstr "h manquant."
 
+#: otpme/lib/protocols/server/backup1.py
+msgid "Missing hashes."
+msgstr "Hachages manquants."
+
+#: otpme/lib/classes/backup.py
+msgid "Too many blocks asked for: {count}, {max} at most"
+msgstr "Trop de blocs demandés : {count}, {max} au maximum"
+
+#: otpme/lib/protocols/server/backup1.py
+msgid "Missing items."
+msgstr "Éléments manquants."
+
+#: otpme/lib/classes/backup.py
+msgid "Invalid store_items request: {error}"
+msgstr "Requête store_items invalide : {error}"
+
+#: otpme/lib/classes/backup.py
+msgid "Invalid response to blocks_exist: {count} answers for {asked}"
+msgstr "Réponse invalide à blocks_exist : {count} réponses pour {asked}"
+
+#: otpme/lib/protocols/client/backup1.py
+msgid "Invalid response to retrieve_blocks: {error}"
+msgstr "Réponse invalide à retrieve_blocks : {error}"
+
+#: otpme/lib/protocols/client/backup1.py
+msgid "Invalid response to retrieve_blocks: {count} blocks for {asked}"
+msgstr "Réponse invalide à retrieve_blocks : {count} blocs pour {asked}"
+
+#: otpme/lib/protocols/client/backup1.py
+msgid "Block not sent."
+msgstr "Bloc non envoyé."
+
+#: otpme/lib/protocols/client/backup1.py
+msgid "Invalid response to retrieve_blocks: data ends before block {index}"
+msgstr "Réponse invalide à retrieve_blocks : les données se terminent avant le bloc {index}"
+
+#: otpme/lib/protocols/client/backup1.py
+msgid "Invalid response to retrieve_blocks: {count} bytes left over"
+msgstr "Réponse invalide à retrieve_blocks : {count} octets en trop"
+
 #: otpme/lib/protocols/server/backup1.py:1137
 msgid "Missing dir_entries."
 msgstr "dir_entries manquants."
@@ -46634,8 +46687,8 @@ msgstr "{command} refusé sur un fichier du partage lui-même : {path}"
 
 #: otpme/lib/protocols/server/fs.py:1257
 #, python-brace-format
-msgid "Failed to decode orjson request: {error}"
-msgstr "Échec du décodage de la requête orjson : {error}"
+msgid "Failed to decode json request: {error}"
+msgstr "Échec du décodage de la requête JSON : {error}"
 
 #: otpme/lib/protocols/server/fs.py:1264
 msgid "Received invalid request: Command is missing"
@@ -48853,10 +48906,72 @@ msgstr ""
 
 #: otpme/lib/protocols/server/sso1.py:6722
 #, python-brace-format
-msgid "Recovery deploy: failed to clear recovery slot for '{u}': {e}"
+msgid "Recovery deploy: failed to close the recovery link of '{u}', it stays valid until it expires: {e}"
 msgstr ""
-"Déploiement de récupération : échec de la suppression du slot de "
-"récupération pour '{u}' : {e}"
+"Déploiement de récupération : impossible de fermer le lien de récupération "
+"de '{u}', il reste valide jusqu'à son expiration : {e}"
+
+#: otpme/lib/classes/session.py
+msgid "Failed to write OIDC session."
+msgstr "Impossible d'écrire la session OIDC."
+
+#: otpme/lib/classes/session.py
+msgid "Failed to add OIDC session to its parent session."
+msgstr "Impossible d'ajouter la session OIDC à sa session parente."
+
+#: otpme/lib/classes/session.py
+#, python-brace-format
+msgid "Failed to remove OIDC session '{sid}': {err}"
+msgstr "Impossible de supprimer la session OIDC '{sid}' : {err}"
+
+#: otpme/lib/protocols/server/backup1.py
+msgid "Invalid count."
+msgstr "Nombre non valide."
+
+#: otpme/lib/classes/backup.py
+#, python-brace-format
+msgid "Invalid ctimes from server: {size} bytes"
+msgstr "ctimes non valides du serveur : {size} octets"
+
+#: otpme/lib/classes/session.py
+#, python-brace-format
+msgid "Error removing child session '{session_name}': {error}"
+msgstr "Erreur lors de la suppression de la session enfant '{session_name}' : {error}"
+
+#: otpme/lib/classes/session.py
+#, python-brace-format
+msgid "Session '{session_name}' removed, but not its child sessions: {child_sessions}"
+msgstr "Session '{session_name}' supprimée, mais pas ses sessions enfants : {child_sessions}"
+
+#: otpme/lib/classes/session.py
+#, python-brace-format
+msgid "Failed to write session '{session_name}'."
+msgstr "Impossible d'écrire la session '{session_name}'."
+
+#: otpme/lib/classes/session.py
+#, python-brace-format
+msgid "Failed to write child session '{session_name}'."
+msgstr "Impossible d'écrire la session enfant '{session_name}'."
+
+#: otpme/lib/classes/session.py
+#, python-brace-format
+msgid "Failed to add child session '{session_name}' to its parent session."
+msgstr "Impossible d'ajouter la session enfant '{session_name}' à sa session parente."
+
+#: otpme/lib/classes/auth_handler.py
+#, python-brace-format
+msgid "Login of user '{user_name}' refused: its session could not be written."
+msgstr "Connexion de l'utilisateur '{user_name}' refusée : sa session n'a pas pu être écrite."
+
+#: otpme/lib/protocols/server/sso1.py
+#, python-brace-format
+msgid "TOTP enrollment: failed to mark the first code used: {token}: {e}"
+msgstr "Enrôlement TOTP : impossible de marquer le premier code comme utilisé : {token} : {e}"
+
+#: otpme/lib/classes/token.py
+#, python-brace-format
+msgid "Failed to add token counter: {e}"
+msgstr "Impossible d'ajouter le compteur du jeton : {e}"
 
 #: otpme/lib/protocols/server/sso1.py:6728
 #, python-brace-format
@@ -49843,6 +49958,16 @@ msgstr ""
 #, python-brace-format
 msgid "Reading {name}s: {oid}"
 msgstr "Lecture des {name}s : {oid}"
+
+#: otpme/lib/protocols/server/sync1.py
+#, python-brace-format
+msgid "Rejecting object with a sync time in the future from peer: {peer_fqdn}: {x_oid}"
+msgstr "Rejet d'un objet avec une heure de synchronisation dans le futur du pair : {peer_fqdn} : {x_oid}"
+
+#: otpme/lib/protocols/server/sync1.py
+#, python-brace-format
+msgid "Failed to build index of object from peer: {peer_fqdn}: {x_oid}: {e}"
+msgstr "Impossible de construire l'index de l'objet du pair : {peer_fqdn} : {x_oid} : {e}"
 
 #: otpme/lib/protocols/server/sync1.py:1421
 #, python-brace-format

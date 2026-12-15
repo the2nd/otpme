@@ -487,16 +487,24 @@ class IdrangePolicy(Policy):
     @_lock_idrange_attribute
     def get_free_ids(self, object_type, attribute,
         count=3, callback=default_callback, **kwargs):
-        """ Return free IDs for given attribute """
+        """ Return free IDs for given attribute.
+
+        The numbers are handed out long before the objects that get them
+        are written. What was free is only what no object has yet: a
+        second mass add got the same numbers, and two users or groups
+        the same uidNumber or gidNumber. In a sequential range the last
+        number handed out is what marks them, as for get_next_free_id():
+        the numbers come from after it, and from before it only where
+        get_next_free_id() goes there as well, with a re-check or at the
+        end of the range. A random range has no such mark.
+        """
         if not attribute in self.id_ranges:
             msg = _("No range configured for attribute: {attribute}")
             msg = msg.format(attribute=attribute)
             return callback.error(msg, exception=self.policy_exception)
 
-        free_ids = []
-        last_assigned_id = None
-        id_ranges = self.id_ranges[attribute]
-        for x in id_ranges:
+        id_ranges = []
+        for x in self.id_ranges[attribute]:
             try:
                 r = x.split(":")[1]
                 range_type = x.split(":")[0]
@@ -507,51 +515,68 @@ class IdrangePolicy(Policy):
                 log_msg = log_msg.format(self_name=self.name, x=x)
                 logger.warning(log_msg)
                 continue
+            id_ranges.append((range_type == "r", range_start, range_end))
 
-            random_range = False
-            if range_type == "r":
-                random_range = True
+        # As stored, not as loaded: mass_object_add() has this policy
+        # from before the lock, and acquire_lock() does not load it anew.
+        # Another mass add may have handed out numbers since.
+        stored = backend.get_object(object_id=self.oid, use_cache=False)
+        if stored is not None:
+            self.last_assigned_ids = dict(stored.last_assigned_ids or {})
+        last_id = self.last_assigned_ids.get(attribute)
+        # Nothing after the last one, or it is in no sequential range any
+        # more: get_next_free_id() starts over at the start of the range.
+        start_over = self.recheck_id_ranges
+        if last_id is not None \
+        and not any(start <= last_id + 1 <= end
+                    for random_range, start, end in id_ranges
+                    if not random_range):
+            start_over = True
 
-            # Get all used IDs.
-            ldif_attribute = f"ldif:{attribute}"
-            used_ids = backend.search(object_type=object_type,
-                                        attribute=ldif_attribute,
-                                        greater_than=-1,
-                                        return_attributes=[ldif_attribute])
-            used_ids += backend.search(object_type=object_type,
-                                        attribute=ldif_attribute,
-                                        greater_than=-1,
-                                        return_attributes=[ldif_attribute],
-                                        template=True)
-            # Make sure IDs are int.
-            used_ids = [int(x) for x in used_ids]
-            # Get IDs of range. Sorted: a set of large numbers does not
-            # come out in order, and type s hands them out in order.
-            x_range = list(range(range_start, range_end+1))
-            unused_ids = sorted(set(x_range) - set(used_ids) - set(free_ids))
+        # Get all used IDs.
+        ldif_attribute = f"ldif:{attribute}"
+        used_ids = backend.search(object_type=object_type,
+                                    attribute=ldif_attribute,
+                                    greater_than=-1,
+                                    return_attributes=[ldif_attribute])
+        used_ids += backend.search(object_type=object_type,
+                                    attribute=ldif_attribute,
+                                    greater_than=-1,
+                                    return_attributes=[ldif_attribute],
+                                    template=True)
+        # Make sure IDs are int.
+        used_ids = set(int(x) for x in used_ids)
 
-            if random_range:
-                # Out of the free ones, not the whole range.
-                while unused_ids:
-                    free_id = secrets.choice(unused_ids)
-                    unused_ids.remove(free_id)
-                    free_ids.append(free_id)
-                    if len(free_ids) == count:
-                        break
-            else:
-                need_ids = count - len(free_ids)
-                free_ids += unused_ids[0:need_ids]
-                try:
-                    x_last_id = sorted(free_ids)[-1]
-                except IndexError:
-                    x_last_id = None
-                if x_last_id:
-                    if last_assigned_id:
-                        if x_last_id > last_assigned_id:
-                            last_assigned_id = x_last_id
-                    else:
-                        last_assigned_id = x_last_id
-
+        free_ids = []
+        sequential_ids = []
+        # After the last number handed out, then (start_over) before it.
+        for after_last in (True, False):
+            if not after_last and (last_id is None or not start_over):
+                break
+            for random_range, range_start, range_end in id_ranges:
+                if random_range and not after_last:
+                    continue
+                # Sorted: a set of large numbers does not come out in
+                # order, and type s hands them out in order.
+                x_range = range(range_start, range_end+1)
+                unused_ids = sorted(set(x_range) - used_ids - set(free_ids))
+                if random_range:
+                    # Out of the free ones, not the whole range.
+                    while unused_ids and len(free_ids) < count:
+                        free_id = secrets.choice(unused_ids)
+                        unused_ids.remove(free_id)
+                        free_ids.append(free_id)
+                else:
+                    if last_id is not None:
+                        if after_last:
+                            unused_ids = [x for x in unused_ids if x > last_id]
+                        else:
+                            unused_ids = [x for x in unused_ids if x <= last_id]
+                    need_ids = count - len(free_ids)
+                    free_ids += unused_ids[0:need_ids]
+                    sequential_ids += unused_ids[0:need_ids]
+                if len(free_ids) == count:
+                    break
             if len(free_ids) == count:
                 break
 
@@ -561,9 +586,10 @@ class IdrangePolicy(Policy):
             raise OTPmeException(msg)
 
         # For sequential ID ranges we need to remember the last
-        # assigned ID.
-        if last_assigned_id:
-            self.last_assigned_ids[attribute] = last_assigned_id
+        # assigned ID. Before the lock is given back: the next one starts
+        # after it.
+        if sequential_ids:
+            self.last_assigned_ids[attribute] = max(sequential_ids)
             self._write(no_transaction=True, callback=callback)
 
         return free_ids

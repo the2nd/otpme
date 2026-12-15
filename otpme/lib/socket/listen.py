@@ -82,6 +82,21 @@ ACCEPT_TIMEOUT = 1
 # that worker for this long.
 HANDSHAKE_TIMEOUT = 1
 
+
+def socket_client_name(proc_name, pid, user, client_id):
+    """ The name of a client on our unix socket:
+    socket://<process>:<pid>:<user>:<id>.
+
+    The daemons read it back by its colons (OTPmeServer: client_user,
+    which the SSO portal check of authd and hostd's checks go by). The
+    process name is the only part a process chooses itself, so it gets
+    no colon: gunicorn names its workers "gunicorn: worker [...]", and
+    "gunicorn:" made the user part the whole name -- authd then refused
+    the portal on a node ("not the SSO portal"). """
+    proc_name = proc_name.split()[0].replace(":", "")
+    return f"socket://{proc_name}:{pid}:{user}:{client_id}"
+
+
 class ListenSocket(object):
     """ Class to start and stop TCP or unix socket. """
     def __init__(self, socket_uri, connection_handler, name,
@@ -848,9 +863,9 @@ class ListenSocket(object):
             if client_proc is None:
                 new_connection.close()
                 return None, None
-            client_proc = client_proc.split()[0]
             client_id = stuff.gen_secret(len=32)
-            client = f"socket://{client_proc}:{client_pid}:{client_user}:{client_id}"
+            client = socket_client_name(client_proc, client_pid,
+                                        client_user, client_id)
         else:
             # v4 accept() yields a 2-tuple, v6 yields a 4-tuple.
             client_address, client_port = new_client_socket[:2]
@@ -1367,11 +1382,13 @@ class ListenSocket(object):
             # Check if we need to verify client certficates.
             if self.ssl_verify_client:
                 ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-                # FIXME: Is this all we need to enable PFS with python 2.7??
-                # Enable PFS.
-                # http://jderose.blogspot.de/2014/01/how-to-enable-perfect-forward-secrecy.html
-                #ctx.set_ecdh_curve('prime256v1')
-                ctx.set_ecdh_curve('secp384r1')
+                # No set_ecdh_curve(): the key exchange groups are those
+                # OpenSSL offers by default. A fixed secp384r1 made every
+                # handshake a HelloRetryRequest (the client sends an
+                # X25519 key share first), and on OpenSSL >= 3.5 it kept
+                # out the hybrid post-quantum X25519MLKEM768 that client
+                # and server would otherwise agree on. TLS 1.3 has
+                # forward secrecy with any of them.
                 ctx.load_cert_chain(certfile=self.cert_file,
                                     keyfile=self.key_file,
                                     password=passphrase)
@@ -1381,12 +1398,8 @@ class ListenSocket(object):
                 ctx.verify_flags = ssl.VERIFY_CRL_CHECK_CHAIN
             else:
                 #ctx = ssl.create_default_context()
+                # Key exchange groups: those of OpenSSL, see above.
                 ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-                # FIXME: Is this all we need to enable PFS with python 2.7??
-                # Enable PFS.
-                # http://jderose.blogspot.de/2014/01/how-to-enable-perfect-forward-secrecy.html
-                #ctx.set_ecdh_curve('prime256v1')
-                ctx.set_ecdh_curve('secp384r1')
                 ctx.check_hostname = False
                 ctx.load_cert_chain(certfile=self.cert_file,
                                     keyfile=self.key_file,

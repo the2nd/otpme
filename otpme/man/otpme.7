@@ -215,6 +215,32 @@ It also reports the system, the kernel, the packages and the hardware of the hos
 .BR otpme\-inventory (1).
 .br
 Runs on: nodes and hosts.
+.SS Connections
+The daemons talk over TLS.
+Inside TLS each connection is encrypted a second time, from the client to the daemon.
+So a machine that ends TLS on the way can not read or change what the two ends send.
+Smartcard, FIDO2 and SSH logins are bound to this inner encryption.
+A login can not be passed on to another connection.
+.PP
+The key of the inner encryption comes from a key exchange at the start of the connection.
+The client offers the methods it knows, and the daemon picks one.
+Both sides check that they saw the same offer.
+So nobody on the way can make them pick a weaker method.
+The only method now is \fBX25519MLKEM768\fR: X25519 together with ML\-KEM\-768, which is safe against quantum computers.
+It holds as long as one of the two holds.
+.PP
+The messages are encrypted with AES\-256\-GCM.
+Each message has a number.
+A message that is sent again, left out or put in another place ends the connection.
+.PP
+The realm session password (RSP) of a realm login comes from the same kind of key exchange.
+.PP
+The connections of share mounts to fsd are encrypted the same way.
+.PP
+The encryption needs a CPU with AES instructions (AES\-NI) to be fast.
+Without them a node can read a share at half speed or less.
+A node or host without them logs a warning when it starts.
+Give a virtual machine the CPU type of the host, not a generic one.
 .SS External Integrations
 .TP
 .B FreeRADIUS
@@ -3323,6 +3349,24 @@ Object types: site, unit, node, host
 Number of preforked worker processes for the plain\-HTTP CA\-publish listener bound on
 .BR httpd_socket_uri .
 Set to 0 to disable the listener entirely (e.g. when port 80 is owned by a reverse proxy or ACME http\-01 responder).
+.br
+Object types: site, unit, node, host
+.TP
+.B httpd_access_log \fR(bool, default: false)
+Whether
+.B httpd
+writes one line for each request to its log.
+This is for the HTTPS and the plain HTTP listener.
+The line has the address of the peer, the
+.B X\-Forwarded\-For
+header, the time, the request, the status, the size, the referer and the user agent.
+Behind a reverse proxy the peer is the proxy, and the client is in
+.BR X\-Forwarded\-For .
+.br
+Off by default, because it logs the IP of every visitor.
+An SSO host gets the value with its sync.
+.B httpd
+reads it when it starts.
 .br
 Object types: site, unit, node, host
 .TP

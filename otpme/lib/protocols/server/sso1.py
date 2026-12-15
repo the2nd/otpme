@@ -680,13 +680,17 @@ class OTPmeSsoP1(OTPmeServer1):
         if not auth_token.enabled:
             msg = "AUTH_TOKEN_DISABLED"
             raise OTPmeException(msg)
+        # The session the request names has to be the one of this JWT.
+        # _request_session_refused() checked only that it is alive.
+        if self._set_auth_session(user, jwt_data) is False:
+            msg = "AUTH_SESSION_MISMATCH"
+            raise OTPmeException(msg)
         # Set auth token.
         config.auth_token = auth_token
-        self._set_auth_session(user, jwt_data)
         return user
 
     def _set_auth_session(self, user, jwt_data):
-        """ Take over the SSO session the request names, for the audit log.
+        """ Take over the SSO session the request names.
 
         The JWT cannot carry it: for a user of an untrusted site it is
         signed by the home site before this site has opened the session.
@@ -694,30 +698,38 @@ class OTPmeSsoP1(OTPmeServer1):
         browser supplies -- and it counts only when the session exists
         here, belongs to this user and was opened with the token of this
         JWT: the login token, the link it came through, or a link whose
-        destination it is. Otherwise nothing is set; a wrong session in
-        the audit log is worse than none. Nothing is refused here. """
+        destination it is.
+
+        Returns None if the request names no session (a request from a
+        node of another site, see _request_session_refused()), True if
+        the session is the one of this JWT and False if it is not. The
+        caller refuses the request then: the session is what ends the
+        JWT (logout, a password change, an admin deleting it), and any
+        other session that is alive, e.g. one of the one who sends the
+        JWT, must not keep it going. """
         session_uuid = getattr(self, '_request_session_uuid', None)
         if not session_uuid:
-            return
+            return None
         try:
             session = backend.get_object(object_type="session",
                                         uuid=session_uuid)
         except Exception:
             session = None
         if session is None:
-            return
+            return False
         if session.user_uuid != user.uuid:
-            return
+            return False
         login_token_uuid = jwt_data.get('login_token')
         jwt_tokens = (login_token_uuid, jwt_data.get('src_token'))
         if session.auth_token not in jwt_tokens:
             session_token = backend.get_object(uuid=session.auth_token)
             if session_token is None:
-                return
+                return False
             if session_token.destination_token != login_token_uuid:
-                return
+                return False
         config.auth_session = session.uuid
         config.auth_session_id = session.session_id
+        return True
 
     def get_apps(self, username, sso_jwt, command_args):
         # Verify SSO jwt.
@@ -934,8 +946,7 @@ class OTPmeSsoP1(OTPmeServer1):
         # Unknown token_type falls through here and is rejected later by
         # add_token(), which is where the list of real types lives.
         if not self._deploy_type_allowed(user, token_type):
-            msg = _("Deploy of token type '{tt}' is not allowed.")
-            msg = msg.format(tt=token_type)
+            msg = self._deploy_type_not_allowed(token_type)
             return self.build_response(False, {'message': msg, 'status': False})
         # Prepare deploy.
         login_token = config.auth_token
@@ -1476,6 +1487,11 @@ class OTPmeSsoP1(OTPmeServer1):
             response['sso_terms'] = pending
         return self.build_response(True, response)
 
+    def _deploy_type_not_allowed(self, token_type):
+        """ The answer for a type _deploy_type_allowed() refuses. """
+        msg = _("Deploy of token type '{tt}' is not allowed.")
+        return msg.format(tt=token_type)
+
     def _deploy_refused(self, user, message, waiting=False):
         """ Refuse a deploy_verify() and say why in the log. The page
         polls it for a tiqr phone and swallows the answer, so the log is
@@ -1547,6 +1563,12 @@ class OTPmeSsoP1(OTPmeServer1):
         # surface to the user.
         token_type_hint = token_data.get('token_type')
         if token_type_hint == "password":
+            # Asked here and not only at deploy_begin: for a password
+            # nothing is made there, so this step can be called without
+            # it.
+            if not self._deploy_type_allowed(user, "password"):
+                return self._deploy_refused(user,
+                            self._deploy_type_not_allowed("password"))
             new_password = token_data.get('password')
             confirm = token_data.get('password_confirm')
             if not isinstance(new_password, str) or not new_password:
@@ -1595,6 +1617,10 @@ class OTPmeSsoP1(OTPmeServer1):
             # Also what the polling of a tiqr deploy hits until the
             # phone is done: it sends no type.
             return self._deploy_refused(user, 'UNKNOWN_TOKEN', waiting=True)
+        # Again: the type may have been turned off since deploy_begin.
+        if not self._deploy_type_allowed(user, deploy_token.token_type):
+            return self._deploy_refused(user,
+                        self._deploy_type_not_allowed(deploy_token.token_type))
         callback = self.get_callback()
         callback.raise_exception = True
         # The PIN the user chose, asked before the token is checked.
@@ -5086,8 +5112,15 @@ class OTPmeSsoP1(OTPmeServer1):
                                 callback=callback)
         token._write(callback=callback)
         # The code that proved the app works is not good for a login.
-        token.add_used_otp(otp=f"{pin}{otp}")
-        token.add_used_otp(otp=otp)
+        # Not marked, it is good for the rest of its time window: the
+        # token is there already, the enrollment is not undone for it.
+        try:
+            token.add_used_otp(otp=f"{pin}{otp}")
+            token.add_used_otp(otp=otp)
+        except Exception as e:
+            log_msg = _("TOTP enrollment: failed to mark the first code used: {token}: {e}", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, e=e)
+            self.logger.warning(log_msg)
         self._mirror_login_token_memberships(user, token,
                                             config.auth_token,
                                             callback,
@@ -7300,6 +7333,20 @@ class OTPmeSsoP1(OTPmeServer1):
         allowed = user.get_config_parameter("allow_sso_token_recovery") or []
         return token_type in allowed
 
+    def _recovery_deploy_type_ok(self, user, token_type):
+        """ May a recovery set up a token of this type, whatever the type
+        of the SSO token it replaces? One the recovery implements
+        (SSO_RECOVERY_DEPLOY_TYPES) and the admin allows to deploy
+        (_deploy_type_allowed()).
+
+        Asked by recovery_deploy_begin() and again by
+        recovery_deploy_verify(): for a password begin makes nothing,
+        so verify can be called without it, and any other type may have
+        been turned off in between. """
+        if token_type not in SSO_RECOVERY_DEPLOY_TYPES:
+            return False
+        return self._deploy_type_allowed(user, token_type)
+
     def _sso_token_deploy_trusts(self):
         """ Our sso_token_deploy_trusts, as stored: "<site uuid>" and
         "<site uuid>:<object uuid>". An unreadable list grants nothing. """
@@ -7763,9 +7810,7 @@ class OTPmeSsoP1(OTPmeServer1):
         # policy allows it. Unlike deploy_begin an unknown type is
         # refused here rather than left to add_token: this path is
         # unauthenticated, and it answers everything the same way.
-        if token_type not in SSO_RECOVERY_DEPLOY_TYPES:
-            return self._recovery_invalid()
-        if not self._deploy_type_allowed(user, token_type):
+        if not self._recovery_deploy_type_ok(user, token_type):
             return self._recovery_invalid()
         # No SSO token: the one to be created, of the type asked about.
         if sso_token is None:
@@ -7955,6 +8000,28 @@ class OTPmeSsoP1(OTPmeServer1):
         self.logger.info(log_msg)
         return self.build_response(True, response)
 
+    def _recovery_fido2_staging(self, user, token, command_args):
+        """ Is <token> the staging token of this portal for the FIDO2
+        key of a recovery, and still without one?
+
+        The exact name, not only its shape as in the regular deploy:
+        recovery_deploy_verify() takes the token of this name and no
+        other, so filling another one can never finish the recovery. """
+        if not token:
+            return False
+        if token.name != self._deploy_token_name(command_args):
+            return False
+        if token.owner_uuid != user.uuid:
+            return False
+        if token.token_type != "fido2":
+            return False
+        if token.credential_data:
+            return False
+        # Not one the portal may not touch, see _portal_mgmt_refused().
+        if token.portal_mgmt is False:
+            return False
+        return True
+
     def recovery_fido2_register_begin(self, username, sso_jwt, command_args):
         """ Unauth FIDO2 register-begin variant for the recovery flow.
         Analogous to ``fido2_register_begin`` with ``is_deploy=True``:
@@ -7981,18 +8048,12 @@ class OTPmeSsoP1(OTPmeServer1):
         if err is not None:
             return err
         del sso_token  # metadata not needed on the fido2 register path
-        # Locate the empty FIDO2 sso-deploy token for this user.
-        user_tokens = backend.search(object_type="token",
-                                    attribute="owner_uuid",
-                                    value=user.uuid,
-                                    return_type="instance")
-        fido2_token = None
-        for token in user_tokens:
-            if token.token_type != "fido2":
-                continue
-            if not token.credential_data and fido2_token is None:
-                fido2_token = token
-        if not fido2_token:
+        # The staging token recovery_deploy_begin() made for this portal,
+        # by its name. Not the first empty FIDO2 token of the user: one an
+        # admin added and did not deploy yet would take the key, with the
+        # access groups it is in, and the staging token stay empty.
+        fido2_token = user.token(self._deploy_token_name(command_args))
+        if not self._recovery_fido2_staging(user, fido2_token, command_args):
             return self._recovery_invalid()
         rp_data = {"id": rp_id, "name": "OTPme RP"}
         fido2_server = Fido2Server(rp_data, attestation="direct")
@@ -8056,9 +8117,9 @@ class OTPmeSsoP1(OTPmeServer1):
         reg_state = state_data['state']
         token_uuid = state_data['token_uuid']
         fido2_token = backend.get_object(uuid=token_uuid)
-        if not fido2_token:
-            return self._recovery_invalid()
-        if fido2_token.owner_uuid != user.uuid:
+        # Again before the key is written, see
+        # recovery_fido2_register_begin().
+        if not self._recovery_fido2_staging(user, fido2_token, command_args):
             return self._recovery_invalid()
         rp_data = {"id": rp_id, "name": "OTPme RP"}
         fido2_server = Fido2Server(rp_data, attestation="direct")
@@ -8136,6 +8197,8 @@ class OTPmeSsoP1(OTPmeServer1):
                 return self._recovery_invalid()
             if confirm is not None and confirm != new_password:
                 return self._recovery_invalid()
+            if not self._recovery_deploy_type_ok(user, "password"):
+                return self._recovery_invalid()
             if sso_token is None:
                 if not self._recovery_type_allowed(user, "password"):
                     return self._recovery_invalid()
@@ -8167,6 +8230,8 @@ class OTPmeSsoP1(OTPmeServer1):
             deploy_name = self._deploy_token_name(command_args)
             deploy_token = user.token(deploy_name)
             if not deploy_token:
+                return self._recovery_invalid()
+            if not self._recovery_deploy_type_ok(user, deploy_token.token_type):
                 return self._recovery_invalid()
             if sso_token is None:
                 if not self._recovery_type_allowed(user, deploy_token.token_type):
@@ -8256,11 +8321,13 @@ class OTPmeSsoP1(OTPmeServer1):
             user.recovery_token_created = None
             user._write(callback=callback)
         except Exception as e:
-            log_msg = _("Recovery deploy: failed to clear recovery slot for '{u}': {e}", log=True)[1]
+            # Critical: until sso_recovery_link_ttl is over, whoever has
+            # the link can replace the token just set up once more. The
+            # user is not told: the new token works, and the link is
+            # nothing the user can close. The admin can.
+            log_msg = _("Recovery deploy: failed to close the recovery link of '{u}', it stays valid until it expires: {e}", log=True)[1]
             log_msg = log_msg.format(u=user.name, e=e)
-            self.logger.warning(log_msg)
-            # Don't fail the whole flow -- deploy succeeded, only the
-            # cleanup didn't. TTL will still expire the token.
+            self.logger.critical(log_msg)
         self._record_sso_terms(user, command_args)
         log_msg = _("Recovery deploy complete for user '{u}'.", log=True)[1]
         log_msg = log_msg.format(u=user.name)
@@ -9221,11 +9288,14 @@ class OTPmeSsoP1(OTPmeServer1):
         try:
             # Recursive: the child sessions (one per accessgroup) and
             # the OIDC sessions below it are what the login actually
-            # got the user, and the user asked for it to end.
-            session.delete(force=True,
+            # got the user, and the user asked for it to end. False
+            # when it or one of them is left (callback.error()).
+            deleted = session.delete(force=True,
                         recursive=True,
                         verify_acls=False,
                         callback=self.get_callback())
+            if not deleted:
+                raise OTPmeException("delete returned no success")
         except Exception as e:
             log_msg = _("Failed to delete session '{session}': {e}", log=True)[1]
             log_msg = log_msg.format(session=target_session, e=e)
@@ -9313,18 +9383,22 @@ class OTPmeSsoP1(OTPmeServer1):
                                               command_args=command_args,
                                               mgmt=True)
         removed = user.revoke_oidc_consent(client_uuid)
+        persisted = True
         if removed:
+            # In daemon mode _write() gives back False on a backend
+            # error, it does not raise. None is an unmodified object.
             try:
-                user._write(callback=self.get_callback())
+                if user._write(callback=self.get_callback()) is False:
+                    raise OTPmeException("write returned no success")
             except Exception as e:
                 log_msg = _("Failed to persist OIDC consent revocation for user '{user}': {err}", log=True)[1]
                 log_msg = log_msg.format(user=user.name, err=e)
                 self.logger.warning(log_msg)
-                return self.build_response(False, {
-                    'message': 'PERSIST_FAILED', 'status': False,
-                })
-        # Kill live OIDC sessions for this (user, client) tuple. The
-        # session.delete() override fires backchannel logout if the
+                persisted = False
+        # Kill live OIDC sessions for this (user, client) tuple, also
+        # when the consent could not be written: the user asked to
+        # disconnect the client, and its tokens should stop working.
+        # The session.delete() override fires backchannel logout if the
         # client is configured for it.
         sessions = backend.search(object_type="session",
                                   attributes={
@@ -9334,20 +9408,38 @@ class OTPmeSsoP1(OTPmeServer1):
                                   },
                                   return_type="instance") or []
         killed = 0
+        failed = 0
         for sess in sessions:
-            try:
-                sess.delete(force=True, verify_acls=False)
+            err = self._oidc_session_delete_failed(sess, force=True,
+                                                   verify_acls=False)
+            if err is None:
                 killed += 1
-            except Exception as e:
-                log_msg = _("Failed to terminate OIDC session '{sid}' during consent revocation: {err}",
-                            log=True)[1]
-                log_msg = log_msg.format(sid=sess.session_id, err=e)
-                self.logger.warning(log_msg)
+                continue
+            failed += 1
+            log_msg = _("Failed to terminate OIDC session '{sid}' during consent revocation: {err}", log=True)[1]
+            log_msg = log_msg.format(sid=sess.session_id, err=err)
+            self.logger.warning(log_msg)
+        audit_level = 'info'
+        if failed or not persisted:
+            audit_level = 'warning'
         emit_audit("OIDC", 'consent_revoked',
+                        level=audit_level,
                         user=user.name,
                         client=client_uuid,
                         was_present=removed,
-                        sessions_killed=killed)
+                        persisted=persisted,
+                        sessions_killed=killed,
+                        sessions_failed=failed)
+        if not persisted:
+            return self.build_response(False, {
+                'message': 'PERSIST_FAILED', 'status': False,
+                'sessions_killed': killed, 'sessions_failed': failed,
+            })
+        if failed:
+            return self.build_response(False, {
+                'message': 'SESSION_DELETE_FAILED', 'status': False,
+                'sessions_killed': killed, 'sessions_failed': failed,
+            })
         return self.build_response(True, {'status':          True,
                                           'was_present':     removed,
                                           'sessions_killed': killed})
@@ -10881,6 +10973,16 @@ class OTPmeSsoP1(OTPmeServer1):
 
         A master failover must not stop the exchanges: with no master
         that gives locks, the lock holds on this node only (fallback).
+        That is up to a minute after each failover, see MAX_TTL in
+        cluster_lock.py. Two calls with the same code or refresh token
+        on two nodes in the same moment then both get tokens, and the
+        replay is not seen. This is on purpose: without fallback each
+        failover fails the logins and refreshes of that minute, and no
+        client tries a code exchange again. The replay check is a second
+        line only. Whoever replays a code needs the client secret or the
+        PKCE verifier as well, and whoever replays a refresh token needs
+        the secret. A public client has no secret: there a refresh token
+        is enough, and so is a code if PKCE is turned off for it.
         """
         from otpme.lib.cluster_lock import ClusterLock
         result = backend.search(object_type="session",
@@ -11038,6 +11140,13 @@ class OTPmeSsoP1(OTPmeServer1):
         or not oidc_session.authcode_valid():
             return _fail('invalid_grant', GENERIC_INVALID_GRANT,
                          "code expired or session not pending")
+        try:
+            alive = self._oidc_session_alive(oidc_session)
+        except Exception as e:
+            return _fail('server_error', GENERIC_SERVER_ERROR, str(e))
+        if not alive:
+            return _fail('invalid_grant', GENERIC_INVALID_GRANT,
+                         "session expired")
 
         # Cross-client replay defense.
         if oidc_session.client != client.uuid:
@@ -11103,7 +11212,9 @@ class OTPmeSsoP1(OTPmeServer1):
             })
 
         # Persist + bump activity stamp.
-        oidc_session.write_config()
+        if not self._oidc_session_written(oidc_session):
+            return _fail('server_error', GENERIC_SERVER_ERROR,
+                         "failed to write session")
         try:
             oidc_session.update_last_used_time()
         except Exception:
@@ -11256,17 +11367,16 @@ class OTPmeSsoP1(OTPmeServer1):
             return _fail('invalid_grant', GENERIC_INVALID_GRANT,
                          f"refresh token belongs to a different client (got '{client_id}')")
 
-        # If the parent SSO session has expired, the OIDCSession may
-        # still linger until the next cleanup pass. Refuse refresh
-        # explicitly via outdate(): returns True if session is alive,
-        # False/None if it's expired/should be removed.
+        # An expired OIDCSession may still linger until the next
+        # cleanup pass. An error of that check is no refresh: it used
+        # to be passed over, and the tokens were issued all the same.
         try:
-            still_alive = oidc_session.outdate()
-            if still_alive is False:
-                return _fail('invalid_grant', GENERIC_INVALID_GRANT,
-                             "session expired")
-        except Exception:
-            pass
+            alive = self._oidc_session_alive(oidc_session)
+        except Exception as e:
+            return _fail('server_error', GENERIC_SERVER_ERROR, str(e))
+        if not alive:
+            return _fail('invalid_grant', GENERIC_INVALID_GRANT,
+                         "session expired")
 
         user, refused = self._oidc_session_owner(oidc_session)
         if user is None:
@@ -11303,7 +11413,9 @@ class OTPmeSsoP1(OTPmeServer1):
                 'error_description': GENERIC_SERVER_ERROR,
             })
 
-        oidc_session.write_config()
+        if not self._oidc_session_written(oidc_session):
+            return _fail('server_error', GENERIC_SERVER_ERROR,
+                         "failed to write session")
         try:
             oidc_session.update_last_used_time()
         except Exception:
@@ -11385,6 +11497,13 @@ class OTPmeSsoP1(OTPmeServer1):
         or not oidc_session.access_token_valid():
             return _fail('invalid_token', GENERIC_INVALID_TOKEN,
                          "access token expired or revoked")
+        try:
+            alive = self._oidc_session_alive(oidc_session)
+        except Exception as e:
+            return _fail('server_error', GENERIC_SERVER_ERROR, str(e))
+        if not alive:
+            return _fail('invalid_token', GENERIC_INVALID_TOKEN,
+                         "session expired")
 
         user, refused = self._oidc_session_owner(oidc_session)
         if user is None:
@@ -11515,6 +11634,17 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(True, {'active': False})
         if token_kind == 'access' and not oidc_session.access_token_valid():
             return self.build_response(True, {'active': False})
+        # The session itself: a refresh token has no time of its own,
+        # it lives as long as its session.
+        try:
+            alive = self._oidc_session_alive(oidc_session)
+        except Exception:
+            return self.build_response(False, {
+                'error': 'server_error',
+                'error_description': "internal server error",
+            })
+        if not alive:
+            return self.build_response(True, {'active': False})
 
         # Cross-client introspection defense: a token must be
         # introspected either by the client it was issued to, or by
@@ -11522,6 +11652,9 @@ class OTPmeSsoP1(OTPmeServer1):
         # covers the resource-server pattern (IMAP/POP/SMTP servers
         # validating tokens issued to mail clients) without forcing
         # callers to share a client_id.
+        # The client the token was issued to: its client_id is in the
+        # answer (RFC 7662 §2.2), not the one of the client that asks.
+        token_client = client
         if oidc_session.client != client.uuid:
             same_ag = (client.access_group_uuid
                        and oidc_session.access_group_uuid
@@ -11540,6 +11673,11 @@ class OTPmeSsoP1(OTPmeServer1):
                             token_kind=token_kind,
                             access_group=client.access_group,
                             ip=client_ip)
+            token_client = backend.get_object(object_type="client",
+                                            uuid=oidc_session.client)
+            if token_client is None:
+                # Removed since: its tokens are worth nothing.
+                return self.build_response(True, {'active': False})
 
         user, refused = self._oidc_session_owner(oidc_session)
         if user is None:
@@ -11556,12 +11694,19 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(True, {'active': False})
 
         issuer = f"https://{site.sso_fqdn}/oidc"
+        # sub, aud and username are for the client that asks, on
+        # purpose: a peer in the access group (a mail server) is put
+        # there by the admin to check these tokens, and its own
+        # oidc_subject_type says what it is told (see otpme-client(1)).
+        # With those of the client the token was issued to, a public
+        # mail server would get no name for a token of a pairwise mail
+        # client, and a sub it cannot do anything with.
         sub = self._compute_oidc_sub(user, client, site)
 
         response = {
             'active': True,
             'scope': oidc_session.scope or "",
-            'client_id': client.name,
+            'client_id': token_client.name,
             'token_type': 'Bearer',
             'sub': sub,
             'aud': client.name,
@@ -11581,6 +11726,49 @@ class OTPmeSsoP1(OTPmeServer1):
         # bounded by the parent SSO session, not a per-token stamp.
 
         return self.build_response(True, response)
+
+    def _oidc_session_written(self, oidc_session):
+        """ Write the OIDC session after a code exchange or refresh.
+
+        Without it the new tokens are not in the session -- /userinfo
+        and the next refresh refuse them -- and the code or the old
+        refresh token is not spent. So no tokens go out then.
+        write_config() logs its error and says False (or raises under
+        -de). """
+        return oidc_session.write_config() is True
+
+    def _oidc_session_alive(self, oidc_session):
+        """ Whether the OIDC session has not run out (timeout or unused
+        timeout), the way the token checks do not see it.
+
+        authd removes an expired session once a minute; until then it
+        is still found by its code or token. outdate() removes it here
+        and says False. An error of the check (e.g. the backend failed
+        to remove it) is raised, after it is logged: the caller answers
+        server_error, issues no token and says no "active". Not
+        invalid_grant -- a client throws its refresh token away on that,
+        and a short backend error would log the user out. """
+        try:
+            return oidc_session.outdate() is not False
+        except Exception as e:
+            log_msg = _("OIDC: cannot check session '{sid}': {err}", log=True)[1]
+            log_msg = log_msg.format(sid=oidc_session.session_id, err=e)
+            self.logger.warning(log_msg)
+            raise
+
+    def _oidc_session_delete_failed(self, oidc_session, **kwargs):
+        """ Delete an OIDC session. Returns why it failed, or None.
+
+        Session.delete() raises, or gives back what callback.error()
+        gives back: False with the default callback, and only that.
+        Both are a failed delete. """
+        try:
+            result = oidc_session.delete(**kwargs)
+        except Exception as e:
+            return str(e) or e.__class__.__name__
+        if not result:
+            return "delete returned no success"
+        return None
 
     def oidc_revoke(self, command_args):
         """ /revoke endpoint.
@@ -11685,28 +11873,33 @@ class OTPmeSsoP1(OTPmeServer1):
 
         # Delete the OIDCSession. The override fires backchannel
         # logout if the client has a backchannel_logout_uri set.
-        delete_failed = None
-        try:
-            oidc_session.delete(force=True, verify_acls=False)
-        except Exception as e:
-            log_msg = _("OIDC revoke: delete failed for session '{sid}': {err}", log=True)[1]
-            log_msg = log_msg.format(sid=oidc_session.session_id, err=e)
-            self.logger.warning(log_msg)
-            delete_failed = str(e)
-            # Per spec, still 200 to caller; internal failure logged.
-
+        delete_failed = self._oidc_session_delete_failed(oidc_session,
+                                            force=True, verify_acls=False)
         if delete_failed:
+            log_msg = _("OIDC revoke: delete failed for session '{sid}': {err}", log=True)[1]
+            log_msg = log_msg.format(sid=oidc_session.session_id,
+                                    err=delete_failed)
+            self.logger.warning(log_msg)
             emit_audit("OIDC", 'revoke_delete_failed',
                             level='warning',
                             client=client_id,
                             session=oidc_session.session_id,
                             reason=delete_failed,
                             ip=client_ip)
-        else:
-            emit_audit("OIDC", 'revoke_success',
-                            client=client_id,
-                            session=oidc_session.session_id,
-                            ip=client_ip)
+            # The token is still good. The 200 of RFC 7009 §2.2 is for
+            # a token that is revoked or invalid; a client that gets it
+            # takes the token as gone. The web layer answers 503, and
+            # the client has to assume the token still exists and may
+            # try again (§2.2.1).
+            #   https://datatracker.ietf.org/doc/html/rfc7009#section-2.2.1
+            return self.build_response(False, {
+                'error': 'server_error',
+                'error_description': 'token could not be revoked',
+            })
+        emit_audit("OIDC", 'revoke_success',
+                        client=client_id,
+                        session=oidc_session.session_id,
+                        ip=client_ip)
         log_msg = _("OIDC session '{sid}' revoked for client '{cid}'.", log=True)[1]
         log_msg = log_msg.format(sid=oidc_session.session_id, cid=client_id)
         self.logger.info(log_msg)
@@ -11885,6 +12078,33 @@ class OTPmeSsoP1(OTPmeServer1):
         if validated_post_uri:
             response['post_logout_redirect_uri'] = validated_post_uri
 
+        if scope_mode == "sso" and sid is not None \
+        and not command_args.get("confirmed"):
+            # The browser is logged out, not the session of the hint:
+            # that one has to be of the browser, or the user is asked
+            # first (RP-Initiated Logout 1.0 §2: the OP MUST ask if the
+            # ID Token does not belong to the current OP session).
+            # Else any valid ID token -- they are in URLs and logs --
+            # logs out whoever opens a link with it. No session in the
+            # browser: nothing to log out, nothing to ask.
+            session_uuid = command_args.get("session_uuid")
+            browser_session = None
+            if session_uuid:
+                browser_session = backend.get_object(object_type="session",
+                                                    uuid=session_uuid)
+            if browser_session is not None \
+            and sid not in (browser_session.child_sessions or []):
+                emit_audit("OIDC", 'end_session_hint_mismatch',
+                                level='warning',
+                                client=client_id,
+                                session=sid,
+                                user=browser_session.username,
+                                ip=client_ip)
+                return self.build_response(True, {
+                    'scope': 'sso',
+                    'action': 'confirm',
+                })
+
         if scope_mode == "sso":
             # Web layer hands off to /logout (SLP cascade).
             log_msg = _("OIDC end_session: scope=sso, deferring to /logout (client='{cid}').", log=True)[1]
@@ -11932,25 +12152,30 @@ class OTPmeSsoP1(OTPmeServer1):
             })
 
         session_id_for_audit = oidc_session.session_id
-        try:
-            # skip_backchannel: the RP itself triggered /end_session,
-            # so a back-channel logout POST to it would be redundant
-            # (and the RP typically answers HTTP 4xx because it has
-            # already cleaned up locally).
-            oidc_session.delete(force=True, verify_acls=False,
-                                skip_backchannel=True)
-        except Exception as e:
+        # skip_backchannel: the RP itself triggered /end_session,
+        # so a back-channel logout POST to it would be redundant
+        # (and the RP typically answers HTTP 4xx because it has
+        # already cleaned up locally).
+        delete_failed = self._oidc_session_delete_failed(oidc_session,
+                                            force=True, verify_acls=False,
+                                            skip_backchannel=True)
+        if delete_failed:
             log_msg = _("OIDC end_session: delete failed for session '{sid}': {err}", log=True)[1]
-            log_msg = log_msg.format(sid=oidc_session.session_id, err=e)
+            log_msg = log_msg.format(sid=oidc_session.session_id,
+                                    err=delete_failed)
             self.logger.warning(log_msg)
             emit_audit("OIDC", 'end_session_delete_failed',
                             level='warning',
                             client=client_id,
                             session=session_id_for_audit,
-                            reason=str(e),
+                            reason=delete_failed,
                             ip=client_ip)
-            response['action'] = 'redirect_post_logout'
-            return self.build_response(True, response)
+            # Not back to the RP as if it were logged out: its session
+            # and tokens are still good.
+            return self.build_response(False, {
+                'error': 'server_error',
+                'error_description': 'session could not be ended',
+            })
 
         log_msg = _("OIDC session '{sid}' ended for client '{cid}' (rp scope).", log=True)[1]
         log_msg = log_msg.format(sid=oidc_session.session_id, cid=client_id)
@@ -12056,41 +12281,7 @@ class OTPmeSsoP1(OTPmeServer1):
         # any user interaction, so any consent gap must be reported
         # as ``interaction_required``).
         prompt_values = set((command_args.get("prompt") or "").split())
-        # OIDC Core §3.1.2.1: ``max_age=N`` requires the End-User to
-        # have been authenticated within the last N seconds; otherwise
-        # the OP MUST actively re-authenticate. We signal the web
-        # layer via REAUTH_REQUIRED so it can route through /reauth
-        # (same mechanism as prompt=login).
         max_age_raw = command_args.get("max_age")
-        max_age = None
-        if max_age_raw not in (None, ""):
-            try:
-                max_age = int(max_age_raw)
-                if max_age < 0:
-                    raise ValueError("negative")
-            except (TypeError, ValueError):
-                return self.build_response(False, {
-                    'error':             'invalid_request',
-                    'error_description': f"max_age not a non-negative integer: {max_age_raw}",
-                    'can_redirect':      True,
-                })
-        if max_age is not None:
-            auth_time = (getattr(session, 'reauth_time', None)
-                         or getattr(session, 'creation_time', None))
-            now = time.time()
-            if auth_time is None or (now - int(auth_time)) > max_age:
-                log_msg = _("max_age={ma}s exceeded for session '{sid}' (age={age}s); requesting reauth.",
-                            log=True)[1]
-                log_msg = log_msg.format(
-                            ma=max_age,
-                            sid=session.session_id,
-                            age=(int(now - int(auth_time))
-                                 if auth_time else 'unknown'))
-                self.logger.info(log_msg)
-                return self.build_response(False, {
-                    'message': 'REAUTH_REQUIRED',
-                    'status':  False,
-                })
         # Set by the web layer after the user clicked Allow on the
         # consent screen. Without this flag, consent gaps return
         # ``consent_required`` to the web layer instead of issuing
@@ -12160,6 +12351,54 @@ class OTPmeSsoP1(OTPmeServer1):
 
         # Tier 2: from here on, redirect_uri is trusted -- errors go
         # back to the RP via redirect with state echo.
+
+        # OIDC Core §3.1.2.1: ``none`` must not come with another
+        # prompt value. ``login none`` asks for a login and forbids
+        # it in one go.
+        if "none" in prompt_values and len(prompt_values) > 1:
+            return _err('invalid_request',
+                        "prompt=none combined with other values",
+                        can_redirect=True)
+        # OIDC Core §3.1.2.1: ``max_age=N`` requires the End-User to
+        # have been authenticated within the last N seconds; otherwise
+        # the OP MUST actively re-authenticate. We signal the web
+        # layer via REAUTH_REQUIRED so it can route through /reauth
+        # (same mechanism as prompt=login). Checked only here: its
+        # errors go back to the RP, and that needs a redirect_uri
+        # that is known to be the client's.
+        max_age = None
+        if max_age_raw not in (None, ""):
+            try:
+                max_age = int(max_age_raw)
+                if max_age < 0:
+                    raise ValueError("negative")
+            except (TypeError, ValueError):
+                return _err('invalid_request',
+                            f"max_age not a non-negative integer: {max_age_raw}",
+                            can_redirect=True)
+        if max_age is not None:
+            auth_time = (getattr(session, 'reauth_time', None)
+                         or getattr(session, 'creation_time', None))
+            now = time.time()
+            if auth_time is None or (now - int(auth_time)) > max_age:
+                # prompt=none: the RP forbids any dialog, /reauth is
+                # one. It gets login_required back, as with no session
+                # at all (OIDC Core §3.1.2.6), and asks the user itself.
+                if "none" in prompt_values:
+                    return _err('login_required',
+                                "max_age exceeded and prompt=none",
+                                can_redirect=True)
+                log_msg = _("max_age={ma}s exceeded for session '{sid}' (age={age}s); requesting reauth.", log=True)[1]
+                log_msg = log_msg.format(
+                            ma=max_age,
+                            sid=session.session_id,
+                            age=(int(now - int(auth_time))
+                                 if auth_time else 'unknown'))
+                self.logger.info(log_msg)
+                return self.build_response(False, {
+                    'message': 'REAUTH_REQUIRED',
+                    'status':  False,
+                })
         # OIDC Core §6.1 / RFC 9101 (JAR): we don't implement the
         # ``request`` / ``request_uri`` parameters. Per OIDC Core
         # §3.1.2.6 reject with the dedicated error codes (not
@@ -12599,6 +12838,34 @@ class OTPmeSsoP1(OTPmeServer1):
 
         return self.build_response(True, render_jwks(keys))
 
+    def _avatar_still_given(self, client, user_uuid):
+        """ Whether the user would still give the photo to this client.
+
+        The user exists and is enabled. If the client asks for consent
+        (oidc_require_consent), the consent is still there and has the
+        profile scope, which the picture claim is part of. A client
+        that asks for none has no consent record to look at.
+
+        Whether the user may still log in to the client is not asked:
+        that is the tokens of the user in the access group of the
+        client, checked at the login, and not built again here.
+
+        The consent of a user of another site is read from our copy of
+        the user, as the photo is. """
+        user = backend.get_object(object_type="user", uuid=user_uuid)
+        if user is None:
+            return False
+        if not user.enabled:
+            return False
+        try:
+            require_consent = client.get_config_parameter("oidc_require_consent")
+        except Exception:
+            require_consent = False
+        if not require_consent:
+            return True
+        consent = user.get_oidc_consent(client.uuid) or {}
+        return "profile" in (consent.get('scopes') or [])
+
     def oidc_avatar(self, command_args):
         """ Serve a user's avatar (jpegPhoto) as base64 JPEG.
 
@@ -12631,8 +12898,16 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(False, {
                 'error': 'not_found',
             })
-        # Straight from the photo object, without loading the user: the
-        # UUID is all read_photo() needs, and it refuses anything else.
+        # The URL has no end: a client may keep it and put it into its
+        # pages long after the login (Grafana does). So it is not the
+        # URL that is checked for whether it is still good, it is the
+        # user: one that is disabled or gone, or that took back the
+        # consent of a client that asks for one, gives no photo. Said
+        # as not_found like a wrong signature.
+        if not self._avatar_still_given(client, user_uuid):
+            return self.build_response(False, {
+                'error': 'not_found',
+            })
         photo = read_photo(user_uuid)
         if not photo:
             return self.build_response(False, {
@@ -12841,7 +13116,10 @@ class OTPmeSsoP1(OTPmeServer1):
         that still exists; leaving the cookie out must not get round
         that. Cross-site ssod-to-ssod redirects strip it -- the
         originating ssod has already verified the session, and the
-        foreign backend wouldn't see it. """
+        foreign backend wouldn't see it.
+
+        Only whether it is alive: whose it is, verify_sso_jwt() checks
+        (see _set_auth_session()). """
         refused = self.build_response(False, {
             'message': 'UNKNOWN_SESSION', 'status': False,
         })
@@ -12853,6 +13131,10 @@ class OTPmeSsoP1(OTPmeServer1):
         session = backend.get_object(object_type="session",
                                     uuid=session_uuid)
         if not session:
+            return refused
+        # Expired, but authd has not removed it yet (it does so once a
+        # minute). outdate() removes it and says False.
+        if not session.outdate():
             return refused
         return None
 

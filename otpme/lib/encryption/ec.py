@@ -48,12 +48,9 @@ HPKE_AEAD_DEFAULT = hpke.AEAD.AES_256_GCM
 HPKE_INFO_DEFAULT = b"otpme-hpke-v1"
 
 def register():
-    # NIST curves are dual-use (ECDH + ECDSA), registered in both
-    # registries. Ed25519 / X25519 register themselves in their own
-    # modules (ed25519.py / x25519.py).
-    config.register_ecdh_curve("SECP256R1")
-    config.register_ecdh_curve("SECP384R1")
-    config.register_ecdh_curve("SECP521R1")
+    # The key exchange of the protocol is in kex.py, so only the
+    # signing curves are registered. Ed25519 registers itself in its own
+    # module (ed25519.py).
     config.register_ec_signing_curve("SECP256R1")
     config.register_ec_signing_curve("SECP384R1")
     config.register_ec_signing_curve("SECP521R1")

@@ -300,6 +300,10 @@ class OTPmeFS(fuse.Operations):
         # per path, until somebody is told. See write().
         self.pending_writes = []
         self.write_errors = {}
+        # The handles fsd gave our open files, with the connection each
+        # one came from and the path on the node it was opened on. See
+        # wire_fh().
+        self.open_handles = {}
         self.share_id = stuff.get_share_id(self.share_realm,
                                         self.share_site, self.share)
         config.daemon_mode = True
@@ -344,7 +348,7 @@ class OTPmeFS(fuse.Operations):
                                     use_ssh_agent=False,
                                     use_smartcard=False,
                                     request_token=False,
-                                    encrypt_session=False,
+                                    encrypt_session=True,
                                     connect_timeout=3,
                                     timeout=None)
         except SOTPSigningRequired as e:
@@ -1028,7 +1032,7 @@ class OTPmeFS(fuse.Operations):
             raise fuse.FuseOSError(response_code)
         if config.debug_enabled:
             self.logger.debug(f"create successful for path: {path}")
-        return response
+        return self.keep_handle(response, path)
 
     @fuse.overrides(fuse.Operations)
     def destroy(self, path: str) -> None:
@@ -1176,10 +1180,11 @@ class OTPmeFS(fuse.Operations):
             pending = self.pending_reads[0]
         if pending is not None \
         and pending['path'] == path \
+        and pending.get('fh') == fh \
         and pending['offset'] == offset \
         and pending['size'] == size:
             # The next one out before this answer is waited for.
-            self.send_read_ahead(path, size)
+            self.send_read_ahead(path, size, fh)
             result = self.fetch_read_ahead()
             if result is not None:
                 status, \
@@ -1187,23 +1192,23 @@ class OTPmeFS(fuse.Operations):
                 response, \
                 binary_data = result
                 if status is True:
-                    self.read_in_a_row(path, size, offset, binary_data)
+                    self.read_in_a_row(path, size, offset, binary_data, fh)
                     return binary_data
             # It did not work. The read itself says why, if it fails too.
-        data = self.read_from_node(path, size, offset)
-        self.read_in_a_row(path, size, offset, data)
+        data = self.read_from_node(path, size, offset, fh)
+        self.read_in_a_row(path, size, offset, data, fh)
         return data
 
-    def read_in_a_row(self, path, size, offset, data):
+    def read_in_a_row(self, path, size, offset, data, fh=None):
         """ Remember where this read ended, and where it went on from
         the last one, ask for the next block already. A short read is
         the end of the file. """
         in_a_row = self.last_read == (path, offset)
         self.last_read = (path, offset + len(data))
         if in_a_row and len(data) == size:
-            self.send_read_ahead(path, size)
+            self.send_read_ahead(path, size, fh)
 
-    def send_read_ahead(self, path, size):
+    def send_read_ahead(self, path, size, fh=None):
         """ Send reads of the blocks after the last one asked for, until
         READ_AHEAD_DEPTH are out, and do not wait for them. See read().
         Nothing is sent where we are not connected: connecting is
@@ -1219,7 +1224,8 @@ class OTPmeFS(fuse.Operations):
             method_data = encode_method_call(method_name="read",
                                             path=path,
                                             size=size,
-                                            offset=offset)
+                                            offset=offset,
+                                            fh=self.wire_fh(fh))
             command_args = {'method_data':method_data}
             try:
                 pending = self.fsd_conn.send_request(command="fsop_read",
@@ -1236,6 +1242,7 @@ class OTPmeFS(fuse.Operations):
             self.pending_reads.append({
                                 'conn'      : self.fsd_conn,
                                 'path'      : path,
+                                'fh'        : fh,
                                 'size'      : size,
                                 'offset'    : offset,
                                 'pending'   : pending,
@@ -1275,14 +1282,52 @@ class OTPmeFS(fuse.Operations):
             self.fsd_conn.close()
         self.fsd_conn = None
 
-    def read_from_node(self, path: str, size: int, offset: int) -> bytes:
+    def keep_handle(self, fh, path):
+        """ Remember the handle fsd answered an open or create of <path>
+        with, and the connection it came on. 0 is none: a fsd from before
+        handles answers that. """
+        if fh:
+            self.open_handles[fh] = (self.fsd_conn, path)
+        return fh
+
+    def handle_path(self, fh):
+        """ The path on the node handle <fh> was opened on, None for one
+        we do not have. """
+        try:
+            return self.open_handles[fh][1]
+        except KeyError:
+            return None
+
+    def wire_fh(self, fh):
+        """ The handle to send with a request on the connection we have,
+        None where it is not one of this connection.
+
+        fsd keeps the open files of a connection, and after a reconnect
+        -- to the same node or another one -- the new one knows none of
+        them, while the kernel still hands us their handles. Sent there,
+        one could be the handle of a file opened on the new connection.
+        Not sent, fsd goes by the path, as it did before handles. fsd
+        hands out random numbers, so even one that slips through hits
+        nothing. """
+        if not fh:
+            return None
+        try:
+            conn = self.open_handles[fh][0]
+        except KeyError:
+            return None
+        if conn is None or conn is not self.fsd_conn:
+            return None
+        return fh
+
+    def read_from_node(self, path: str, size: int, offset: int, fh=None) -> bytes:
         """ One read request to the node. """
         if config.debug_enabled:
             self.logger.debug(f"read method called for path: {path}")
         method_data = encode_method_call(method_name="read",
                                         path=path,
                                         size=size,
-                                        offset=offset)
+                                        offset=offset,
+                                        fh=self.wire_fh(fh))
         command_args = {'method_data':method_data}
         status, \
         response_code, \
@@ -1314,7 +1359,9 @@ class OTPmeFS(fuse.Operations):
             raise fuse.FuseOSError(response_code)
         if config.debug_enabled:
             self.logger.debug(f"open successful for path: {path}")
-        return response
+        # The handle of this open file, handed back by the kernel with
+        # each read, write, fsync and release of it, see wire_fh().
+        return self.keep_handle(response, path)
 
     @fuse.overrides(fuse.Operations)
     def fsync(self, path: str, datasync: int, fh: int=None) -> int:
@@ -1334,7 +1381,8 @@ class OTPmeFS(fuse.Operations):
         self.raise_write_error(path)
         method_data = encode_method_call(method_name="fsync",
                                         path=path,
-                                        datasync=datasync)
+                                        datasync=datasync,
+                                        fh=self.wire_fh(fh))
         command_args = {'method_data':method_data}
         status, \
         response_code, \
@@ -1356,7 +1404,13 @@ class OTPmeFS(fuse.Operations):
         next write, flush or fsync of the file has to tell. """
         if config.debug_enabled:
             self.logger.debug(f"release method called for path: {path}")
-        method_data = encode_method_call(method_name="release", path=path)
+        # Only this open file. The handle is ours to forget either way.
+        wire_fh = self.wire_fh(fh)
+        if fh:
+            self.open_handles.pop(fh, None)
+        method_data = encode_method_call(method_name="release",
+                                        path=path,
+                                        fh=wire_fh)
         command_args = {'method_data':method_data}
         status, \
         response_code, \
@@ -1632,10 +1686,10 @@ class OTPmeFS(fuse.Operations):
         told later would leave a directory nobody can read.
         """
         if self.encrypted:
-            return self.write_to_node(path, data, offset)
-        return self.write_behind(path, data, offset)
+            return self.write_to_node(path, data, offset, fh)
+        return self.write_behind(path, data, offset, fh)
 
-    def write_behind(self, path: str, data: bytes, offset: int) -> int:
+    def write_behind(self, path: str, data: bytes, offset: int, fh=None) -> int:
         """ The write of write(), sent without waiting for its answer. """
         self.raise_write_error(path)
         # Answers of reads sent ahead come before those of our writes.
@@ -1646,8 +1700,11 @@ class OTPmeFS(fuse.Operations):
         self.raise_write_error(path)
         if not self.connected():
             # Connecting is send()'s.
-            return self.write_to_node(path, data, offset)
-        method_data = encode_method_call(method_name="write", path=path, offset=offset)
+            return self.write_to_node(path, data, offset, fh)
+        method_data = encode_method_call(method_name="write",
+                                        path=path,
+                                        offset=offset,
+                                        fh=self.wire_fh(fh))
         command_args = {'method_data':method_data}
         try:
             pending = self.fsd_conn.send_request(command="fsop_write",
@@ -1661,10 +1718,11 @@ class OTPmeFS(fuse.Operations):
             log_msg = log_msg.format(share=self.share, e=e)
             self.logger.warning(log_msg)
             self.resend_writes()
-            return self.write_to_node(path, data, offset)
+            return self.write_to_node(path, data, offset, fh)
         self.pending_writes.append({
                             'conn'      : self.fsd_conn,
                             'path'      : path,
+                            'fh'        : fh,
                             'offset'    : offset,
                             'data'      : data,
                             'pending'   : pending,
@@ -1730,10 +1788,13 @@ class OTPmeFS(fuse.Operations):
                 self.fsd_conn.close()
             self.fsd_conn = None
         for pending in pending_writes:
+            # The handle goes along, wire_fh() leaves it out on the new
+            # connection: these go by the path, as before handles.
             try:
                 self.write_to_node(pending['path'],
                                 pending['data'],
-                                pending['offset'])
+                                pending['offset'],
+                                pending.get('fh'))
             except fuse.FuseOSError as e:
                 self.keep_write_error(pending['path'], e.errno)
             except OSError as e:
@@ -1752,11 +1813,14 @@ class OTPmeFS(fuse.Operations):
         self.raise_write_error(path)
         return 0
 
-    def write_to_node(self, path: str, data: bytes, offset: int) -> int:
+    def write_to_node(self, path: str, data: bytes, offset: int, fh=None) -> int:
         """ One write request to the node, waiting for its answer. """
         if config.debug_enabled:
             self.logger.debug(f"write method called for path: {path}")
-        method_data = encode_method_call(method_name="write", path=path, offset=offset)
+        method_data = encode_method_call(method_name="write",
+                                        path=path,
+                                        offset=offset,
+                                        fh=self.wire_fh(fh))
         command_args = {'method_data':method_data}
         status, \
         response_code, \
@@ -2161,6 +2225,12 @@ class EncryptedFS(OTPmeFS):
     def _diriv_path(self, enc_dir_path: str) -> str:
         return os.path.join(enc_dir_path, DIRIV_NAME)
 
+    def _release_handle(self, enc_path: str, fh) -> None:
+        """ Release the handle of a file we created for ourselves. A fsd
+        from before handles answers none. """
+        if fh:
+            OTPmeFS.release(self, enc_path, fh, keep_write_errors=True)
+
     def _create_diriv(self, enc_dir_path: str, iv: bytes=None) -> bytes:
         """ Write the diriv of a directory.
 
@@ -2173,7 +2243,10 @@ class EncryptedFS(OTPmeFS):
         if super().exists(diriv_file):
             return
         try:
-            super().create(diriv_file, 0o664, None)
+            # The handle of the create is not used: what follows goes by
+            # the path, and must not keep a descriptor open per directory.
+            self._release_handle(diriv_file,
+                                super().create(diriv_file, 0o664, None))
         except Exception as e:
             # Somebody else got there first, which the exists() above
             # cannot rule out. Only logged: a real reason to fail --
@@ -2250,7 +2323,8 @@ class EncryptedFS(OTPmeFS):
             return tag
         helper = self._long_helper_path(enc_dir_path, tag)
         try:
-            super().create(helper, 0o600, None)
+            # See _create_diriv().
+            self._release_handle(helper, super().create(helper, 0o600, None))
         except Exception:
             pass
         super().truncate(helper, 0, None)
@@ -2518,15 +2592,25 @@ class EncryptedFS(OTPmeFS):
         return 0
 
     def release(self, path: str, fh: int=None):
-        enc = self._map_plain_to_enc(path, use_diriv_cache=True)
+        try:
+            enc = self._map_plain_to_enc(path, use_diriv_cache=True)
+        except Exception:
+            # Its name cannot be found any more -- another client renamed
+            # or removed a directory above it. The descriptor must not
+            # stay open until the connection ends, so the path it was
+            # opened on goes with its handle: fsd closes it by the
+            # handle, and only checks the path to be in the share.
+            enc = self.handle_path(fh)
+            if enc is None or not self.wire_fh(fh):
+                raise
         #self._read_file_size_cache.pop(enc, None)
         try:
-            return super().release(enc, 0)
+            return super().release(enc, fh)
         except Exception as e:
             if e.errno != errno.ENOENT:
                 raise
             enc = self._map_plain_to_enc(path)
-            return super().release(enc, 0)
+            return super().release(enc, fh)
 
     def create(self, path: str, mode, fi=None):
         global last_create_cache
@@ -3092,7 +3176,8 @@ class EncryptedFS(OTPmeFS):
                 # Sent without waiting for the answer, see
                 # OTPmeFS.write(): a short write there comes back as an
                 # error of this file later.
-                count = self.write_behind(enc, chunk, write_offset + written)
+                count = self.write_behind(enc, chunk, write_offset + written,
+                                        fh)
                 if not count:
                     self.logger.error(f"Short write at offset {write_offset + written}: nothing written of {len(chunk)} bytes")
                     raise fuse.FuseOSError(errno.EIO)

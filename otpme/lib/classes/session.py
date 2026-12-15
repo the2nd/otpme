@@ -1289,6 +1289,28 @@ class Session(OTPmeLockObject):
         self.add_index("child_session", session_uuid)
         return self.write_config()
 
+    def _remove_unlinked_child(self, child_session):
+        """ Delete a child session that could not be added to our child
+        sessions: a logout of ours would not reach it. Logged, and left
+        to run out when that fails too. """
+        if child_session.uuid in self.child_sessions:
+            self.child_sessions.remove(child_session.uuid)
+        self.del_index("child_session", child_session.uuid)
+        log_msg = _("Failed to add child session '{session_name}' to its parent session.", log=True)[1]
+        log_msg = log_msg.format(session_name=child_session.name)
+        logger.warning(log_msg)
+        # Recursive: a new session of a SOTP login has its own children
+        # already. The default callback gives back False on an error, it
+        # does not raise.
+        try:
+            if not child_session.delete(force=True, recursive=True,
+                                        verify_acls=False):
+                raise OTPmeException("delete returned no success")
+        except Exception as e:
+            log_msg = _("Error removing child session '{session_name}': {error}", log=True)[1]
+            log_msg = log_msg.format(session_name=child_session.name, error=e)
+            logger.warning(log_msg)
+
     def add_oidc_child_session(
         self,
         client_uuid: str,
@@ -1337,8 +1359,29 @@ class Session(OTPmeLockObject):
             timeout = session_ag.session_timeout
             unused_timeout = session_ag.unused_session_timeout
         # add() ends in write_config() so no separate write needed.
-        oidc_session.add(timeout=timeout, unused_timeout=unused_timeout)
-        self.add_child_session(oidc_session.uuid)
+        # Both writes log their error and say False: without them there
+        # is no code to give out. authd gave it all the same, and the
+        # client found out at the exchange.
+        if not oidc_session.add(timeout=timeout,
+                                unused_timeout=unused_timeout):
+            msg = _("Failed to write OIDC session.")
+            raise OTPmeException(msg)
+        if not self.add_child_session(oidc_session.uuid):
+            # Not a child of ours, it would outlive our logout. The
+            # client got no code, it has nothing to log out of.
+            # The default callback gives back False on an error, it
+            # does not raise. Left, the session only runs out: no code
+            # was given out for it.
+            try:
+                if not oidc_session.delete(force=True, verify_acls=False,
+                                           skip_backchannel=True):
+                    raise OTPmeException("delete returned no success")
+            except Exception as e:
+                log_msg = _("Failed to remove OIDC session '{sid}': {err}", log=True)[1]
+                log_msg = log_msg.format(sid=oidc_session.session_id, err=e)
+                logger.warning(log_msg)
+            msg = _("Failed to add OIDC session to its parent session.")
+            raise OTPmeException(msg)
         emit_audit("OIDC", "session_attached",
                    parent_session=self.session_id,
                    child_session=oidc_session.session_id,
@@ -1382,21 +1425,29 @@ class Session(OTPmeLockObject):
                 log_msg = _("Adding session '{session_name}'", log=True)[1]
                 log_msg = log_msg.format(session_name=self.name)
                 logger.debug(log_msg)
-                self.add(offline_data_key=offline_data_key,
-                        timeout=timeout,
-                        unused_timeout=unused_timeout)
+                # False on a backend error. Without the session there is
+                # no login, and its child sessions would be in no
+                # session: no logout would reach them.
+                if not self.add(offline_data_key=offline_data_key,
+                                timeout=timeout,
+                                unused_timeout=unused_timeout):
+                    log_msg = _("Failed to write session '{session_name}'.", log=True)[1]
+                    log_msg = log_msg.format(session_name=self.name)
+                    logger.warning(log_msg)
+                    return False
                 # Reload session config.
                 self.exists()
             groups_processed = [ self.access_group ]
             access_group = self.access_group
 
+        # From here on the session is there: False is "no session".
         # Create accessgroup instance.
         ag = backend.get_object(object_type="accessgroup",
                                     name=access_group,
                                     realm=self.realm,
                                     site=self.site)
         if not ag:
-            return False
+            return True
 
         # Start accessgroup used to pass on timeout values.
         if not start_group:
@@ -1407,7 +1458,7 @@ class Session(OTPmeLockObject):
             log_msg = _("Group '{group_name}' is disabled, will not create sessions.", log=True)[1]
             log_msg = log_msg.format(group_name=ag.name)
             logger.debug(log_msg)
-            return False
+            return True
 
         # Walk through all child sessions of the current accessgroup.
         for c in ag.childs(sessions=True):
@@ -1442,7 +1493,13 @@ class Session(OTPmeLockObject):
                 log_msg = _("Adding child session '{session_name}'.", log=True)[1]
                 log_msg = log_msg.format(session_name=child_session.name)
                 logger.debug(log_msg)
-                child_session.add(timeout=timeout, unused_timeout=unused_timeout)
+                if not child_session.add(timeout=timeout,
+                                        unused_timeout=unused_timeout):
+                    # The login goes on without this accessgroup.
+                    log_msg = _("Failed to write child session '{session_name}'.", log=True)[1]
+                    log_msg = log_msg.format(session_name=child_session.name)
+                    logger.warning(log_msg)
+                    continue
 
                 # Only re-write the child config if the inherited timeouts
                 # changed it. Session.add() already persists the object, so
@@ -1452,8 +1509,13 @@ class Session(OTPmeLockObject):
                     child_session.timeout = start_group.session_timeout
                     child_session.unused_timeout = start_group.unused_session_timeout
                     child_session.write_config()
-                # Add session to child sessions.
-                self.add_child_session(child_session.uuid)
+                # Add session to child sessions. The write below is a
+                # second try: the link is in memory already.
+                if not self.add_child_session(child_session.uuid) \
+                and not self.write_config():
+                    # Not a child of ours, it would outlive our logout.
+                    self._remove_unlinked_child(child_session)
+                    continue
 
             # Write config.
             self.write_config()
@@ -1640,15 +1702,30 @@ class Session(OTPmeLockObject):
                 if answer.lower() != "y":
                     return callback.abort()
 
-        # Remove child sessions.
+        # Remove child sessions. One that is left does not keep this one:
+        # a session left after a logout is worse than a child left, and
+        # nobody would log it out again. The child runs out by its own
+        # timeout (authd), and the caller gets told about it below.
+        children_left = []
         if recursive:
             for x in child_sessions:
                 session = child_sessions[x]
-                session.delete(recursive=recursive,
+                # The default callback gives back False on an error, it
+                # does not raise.
+                try:
+                    child_deleted = session.delete(recursive=recursive,
                                 force=True,
                                 verify_acls=verify_acls,
                                 skip_backchannel_client=skip_backchannel_client,
                                 skip_backchannel=skip_backchannel)
+                except Exception as e:
+                    config.raise_exception()
+                    log_msg = _("Error removing child session '{session_name}': {error}", log=True)[1]
+                    log_msg = log_msg.format(session_name=x, error=e)
+                    logger.warning(log_msg)
+                    child_deleted = False
+                if not child_deleted:
+                    children_left.append(x)
 
         try:
             backend.delete_object(self.oid,
@@ -1678,4 +1755,9 @@ class Session(OTPmeLockObject):
                    recursive=recursive,
                    force=force,
                    actor=actor)
+        if children_left:
+            msg = _("Session '{session_name}' removed, but not its child sessions: {child_sessions}")
+            msg = msg.format(session_name=self.name,
+                            child_sessions=", ".join(children_left))
+            return callback.error(msg)
         return callback.ok()

@@ -10,6 +10,13 @@ theme:
     - navigation.top
     - search.highlight
 
+# The fenced_code of Python-Markdown finds a code block at the start of
+# a line only. One inside a list item became a paragraph with the word
+# "console" in front. superfences finds it there too; it comes with
+# mkdocs-material.
+markdown_extensions:
+  - pymdownx.superfences
+
 nav:
   - Home: index.md
   - Architecture & Config Parameters: otpme.7.md

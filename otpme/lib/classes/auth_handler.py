@@ -19,8 +19,9 @@ from otpme.lib import config
 from otpme.lib import backend
 from otpme.lib import otpme_pass
 from otpme.lib import connections
+from otpme.lib.audit import emit_audit
 from otpme.lib.humanize import units
-from otpme.lib.encryption.ec import ECKey
+from otpme.lib.encryption import kex
 from otpme.lib.encoding.base import decode
 from otpme.lib.classes.session import Session
 from otpme.lib.daemon.scriptd import run_script
@@ -842,14 +843,47 @@ class AuthHandler(object):
             request_type = verify_response['type']
             # Found SLP.
             if request_type == "logout":
-                # Delete session if it matches the given SLP.
-                session.delete(force=True, recursive=True, verify_acls=False,
-                               skip_backchannel_client=self.oidc_skip_backchannel_client,
-                               skip_backchannel=self.oidc_skip_backchannel)
-                log_msg = _("Logged out old user session: {session_name}", log=True)[1]
-                log_msg = log_msg.format(session_name=session.name)
-                self.logger.debug(log_msg)
+                # Delete session if it matches the given SLP. A failure
+                # is logged by delete_logout_session(); the new login
+                # is a session of its own and goes on.
+                delete_failed = self.delete_logout_session(session)
+                if not delete_failed:
+                    log_msg = _("Logged out old user session: {session_name}", log=True)[1]
+                    log_msg = log_msg.format(session_name=session.name)
+                    self.logger.debug(log_msg)
                 return session_status
+
+    def delete_logout_session(self, session):
+        """ Delete the session of a logout. Returns why it failed, or
+        None.
+
+        Session.delete() raises, or gives back what callback.error()
+        gives back: False with the default callback. Both are a session
+        that is still there -- with its OIDC sessions -- and are logged
+        and go to the audit log. """
+        try:
+            result = session.delete(force=True, recursive=True,
+                        verify_acls=False,
+                        skip_backchannel_client=self.oidc_skip_backchannel_client,
+                        skip_backchannel=self.oidc_skip_backchannel)
+        except Exception as e:
+            reason = str(e) or e.__class__.__name__
+        else:
+            if result:
+                return None
+            reason = "delete returned no success"
+        log_msg = _("Failed to remove session on logout: {session_name}: {error}", log=True)[1]
+        log_msg = log_msg.format(session_name=session.name, error=reason)
+        self.logger.warning(log_msg)
+        emit_audit("Session", "logout_failed",
+                   level='warning',
+                   type=session.session_type,
+                   session=session.session_id,
+                   user=session.username,
+                   ag=session.access_group,
+                   client=session.client,
+                   reason=reason)
+        return reason
 
     def check_used(self):
         """ Verify request password against already used SOTPs. """
@@ -1731,6 +1765,11 @@ class AuthHandler(object):
                                             session_uuid=self.new_session_uuid)
                         else:
                             verify_status = _verify_token.verify(**token_verify_parms)
+                    except OTPAlreadyUsed:
+                        # Used by another request since is_used_otp()
+                        # said it was not, see Token._add_used_otp(): a
+                        # replay, as one that is_used_otp() found.
+                        verify_status = False
                     except Exception as e:
                         log_msg = _("Verification of token '{token_name}' returned error: {error}", log=True)[1]
                         log_msg = log_msg.format(token_name=token.name, error=e)
@@ -2568,8 +2607,25 @@ class AuthHandler(object):
             log_msg = _("Deleting session '{session_name}' based on max_sessions/relogin_timeout configured for this group.", log=True)[1]
             log_msg = log_msg.format(session_name=session_x.name)
             self.logger.debug(log_msg)
-            session_x.delete(force=True, recursive=True,
-                            verify_acls=False)
+            # Whether the slot is free is whether the session is gone,
+            # not what delete() says: it gives back False when it failed
+            # (the default callback does not raise), and also when only
+            # a child session of it was left, in another accessgroup.
+            try:
+                session_x.delete(force=True, recursive=True,
+                                verify_acls=False)
+            except Exception as e:
+                config.raise_exception()
+                log_msg = _("Error removing session '{session_name}': {error}", log=True)[1]
+                log_msg = log_msg.format(session_name=session_x.name, error=e)
+                self.logger.warning(log_msg)
+            if backend.object_exists(session_x.oid):
+                log_msg = _("Error removing session '{session_name}': {error}", log=True)[1]
+                log_msg = log_msg.format(session_name=session_x.name,
+                                        error="still there")
+                self.logger.warning(log_msg)
+                # The next oldest one, if it may go.
+                continue
             deleted_count += 1
 
         if (len(session_data) - deleted_count + 1) > self.auth_group.max_sessions:
@@ -2715,6 +2771,10 @@ class AuthHandler(object):
                 # sessions are always created regardless if sessions are
                 # enabled for each child.
                 add_status = session.create_child_sessions(offline_data_key=self.offline_data_key)
+                if not add_status:
+                    # The session could not be written: no login.
+                    self.session_not_written = True
+                    return
                 if add_status:
                     # Call exists() to fill in all session variables.
                     session.exists()
@@ -2727,7 +2787,12 @@ class AuthHandler(object):
                        log_msg = _("Adding session '{session_name}' as child session of '{auth_session_name}'.", log=True)[1]
                        log_msg = log_msg.format(session_name=session.name, auth_session_name=self.auth_session.name)
                        self.logger.info(log_msg)
-                       self.auth_session.add_child_session(session.uuid)
+                       if not self.auth_session.add_child_session(session.uuid):
+                           # A logout of the REALM session would not
+                           # reach it: no login.
+                           self.auth_session._remove_unlinked_child(session)
+                           self.session_not_written = True
+                           return
                 # Set session created for this request.
                 self.auth_session = session
                 self.request_cacheable = True
@@ -2798,7 +2863,7 @@ class AuthHandler(object):
         log_message = f"{self.auth_message}: user={log_username} token={log_token_name} access_group={log_access_group} client={log_client} client_ip={log_client_ip} auth_type={log_auth_type} session={log_session_id} vlan={log_vlan}"
         return log_message
 
-    def authenticate(self, user, ecdh_curve=None, auth_type="clear-text",
+    def authenticate(self, user, auth_type="clear-text",
         auth_mode="auto", peer=None, realm_login=False, realm_logout=False,
         login_interface=None, reneg=None, reneg_salt=None, rsp_hash_type=None,
         unlock=False, session_logout=False, password=None, challenge=None,
@@ -2808,7 +2873,7 @@ class AuthHandler(object):
         allowed_token_types=None, require_pass_types=None, redirect_challenge=None,
         authorize_host=True, share=None, allow_sotp_reuse=False,
         redirect_response=None, gen_jwt=None, jwt_challenge=None, sotp_ag_auth=None,
-        rsp_ecdh_client_pub=None, verify_host=True, check_sotp=None, require_sotp_auth=False,
+        rsp_kex_offer=None, verify_host=True, check_sotp=None, require_sotp_auth=False,
         client_offline_enc_type=None, jwt_reason=None, verify_jwt_ag=True,
         auth_group=None, auth_client=None, oidc_context=False, oidc_scope="",
         oidc_nonce=None, oidc_redirect_uri=None, oidc_code_challenge=None,
@@ -2880,7 +2945,6 @@ class AuthHandler(object):
                 'host_type'                 : host_type,
                 'user_token'                : user_token,
                 'src_token'                 : src_token,
-                'rsp_ecdh_client_pub'       : rsp_ecdh_client_pub,
                 'client_offline_enc_type'   : client_offline_enc_type,
                 }
 
@@ -2933,6 +2997,9 @@ class AuthHandler(object):
         self.realm_logout = realm_logout
         self.unlock = unlock
         self.temp_password_auth = False
+        # The session of a login that worked could not be written or
+        # not be added to the REALM session, see create_user_sessions().
+        self.session_not_written = False
         self.login_interface = login_interface
         self.access_group = string_vars['access_group']
         self.client = string_vars['client']
@@ -3297,18 +3364,25 @@ class AuthHandler(object):
                 log_msg = _("Realm logout request. Removing session '{session_name}'", log=True)[1]
                 log_msg = log_msg.format(session_name=self.auth_session.name)
                 self.logger.info(log_msg)
-                self.auth_message = "REALM_LOGOUT_OK"
+                logout_ok = "REALM_LOGOUT_OK"
+                logout_failed = "REALM_LOGOUT_FAILED"
             else:
                 if self.auth_session:
                     log_msg = _("Logout request. Removing session '{session_name}'", log=True)[1]
                     log_msg = log_msg.format(session_name=self.auth_session.name)
                     self.logger.info(log_msg)
-                self.auth_message = "SESSION_LOGOUT_OK"
-            # Delete session if this is a logout request.
+                logout_ok = "SESSION_LOGOUT_OK"
+                logout_failed = "SESSION_LOGOUT_FAILED"
+            # Delete session if this is a logout request. OK only once
+            # it is gone: it was set before the delete, whose result
+            # nobody looked at, and a failed one was a logout that
+            # worked. No session for the SLP is a logout too -- the
+            # session is gone already.
+            self.auth_message = logout_ok
             if self.auth_session:
-                self.auth_session.delete(force=True, recursive=True, verify_acls=False,
-                                       skip_backchannel_client=self.oidc_skip_backchannel_client,
-                                       skip_backchannel=self.oidc_skip_backchannel)
+                delete_failed = self.delete_logout_session(self.auth_session)
+                if delete_failed:
+                    self.auth_message = logout_failed
             # On session logout authentication fails but the action was
             # successful. Thus loglevel INFO is sufficient.
             self.error_log_method = self.logger.info
@@ -3600,27 +3674,32 @@ class AuthHandler(object):
                         self.check_max_sessions()
 
         # If authentication was successful.
-        ecdh_server_pub_pem = None
+        rsp_kex = None
+        rsp_kex_reply = None
         if self.auth_status is True and self.auth_failed is False:
             # Handle realm logins.
             if self.realm_login:
-                if not rsp_ecdh_client_pub:
-                    msg = (_("Authentication request misses DH public key."))
+                if not rsp_kex_offer:
+                    msg = (_("Authentication request misses key exchange offer."))
                     raise AuthFailed(msg)
                 # Session creation must be enabled for realm logins.
                 self.create_sessions = True
                 log_msg = _("Generating RSP...", log=True)[1]
                 self.logger.debug(log_msg)
-                # Generate realm session password.
-                ecdh_key = ECKey()
-                ecdh_key.gen_key(curve=ecdh_curve)
-                ecdh_server_pub_pem = ecdh_key.export_public_key()
-                # Load ECDH client public key.
-                ecdh_client_pub_pem = ecdh_key.load_public_key(rsp_ecdh_client_pub)
-                dh_secret = ecdh_key.dhexchange(ecdh_client_pub_pem)
-                self.rsp = sotp.derive_rsp(secret=dh_secret,
+                # Generate realm session password via key exchange
+                # (encryption/kex.py), bound to its transcript.
+                try:
+                    rsp_kex, \
+                    rsp_kex_reply, \
+                    kex_secret, \
+                    kex_transcript = kex.respond(rsp_kex_offer)
+                except Exception as e:
+                    msg = _("RSP key exchange failed: {error}")
+                    msg = msg.format(error=e)
+                    raise AuthFailed(msg) from e
+                self.rsp = sotp.derive_rsp(secret=kex_secret.hex(),
                                         hash_type=self.rsp_hash_type,
-                                        salt=ecdh_server_pub_pem)
+                                        salt=kex_transcript.hex())
                 rsp_hash = self.get_one_iter_hash(self.rsp)
                 # Set password hash to realm session password hash.
                 self.password_hash = rsp_hash
@@ -3679,7 +3758,8 @@ class AuthHandler(object):
                 'message'           : self.auth_message,
                 'token'             : self.auth_token,
                 'jwt'               : self.jwt,
-                'ecdh_server_pub'   : ecdh_server_pub_pem,
+                'kex'               : rsp_kex,
+                'kex_reply'         : rsp_kex_reply,
                 'timeout'           : self.auth_group.session_timeout,
                 'unused_timeout'    : self.auth_group.unused_session_timeout,
                 'temp_pass_auth'    : self.temp_password_auth,
@@ -3694,6 +3774,20 @@ class AuthHandler(object):
                 for _slp in self.replace_sessions:
                     self.logout_user_session(_slp)
             self.create_user_sessions()
+
+            # The credentials were right, the backend failed: no login,
+            # but not a failed one either, it is not counted.
+            if self.session_not_written:
+                log_msg = _("Login of user '{user_name}' refused: its session could not be written.", log=True)[1]
+                log_msg = log_msg.format(user_name=self.user.name)
+                self.logger.warning(log_msg)
+                if self.audit_logger:
+                    self.audit_logger.warning(f"{config.daemon_name}: {log_msg}")
+                return {
+                        'status'        : False,
+                        'login_time'    : time.time(),
+                        'message'       : "AUTH_FAILED",
+                        }
 
             if self.auth_session:
                 auth_response['session'] = self.auth_session.uuid

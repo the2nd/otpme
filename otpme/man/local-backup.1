@@ -71,8 +71,9 @@ List the snapshots, as \fBotpme\-backup list\fR does.
 List what a snapshot holds, as \fBotpme\-backup ls\fR does.
 .TP
 .B verify \fIsnapshot\fR
-Read every block of the snapshot and check that it is the block it should be.
+Read every block of the snapshot and check that it is the block it should be, and that the blocks of each file add up to its size.
 The exit code is 1 when one is not.
+In a snapshot made by an older OTPme, a file that changed while it was read can have another size: its blocks hold what was read, its size is from before.
 .TP
 .B delete \fIsnapshot\fR
 Delete the snapshot, and the blocks no other snapshot uses.

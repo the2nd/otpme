@@ -2,6 +2,8 @@
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import json
 import time
+import hashlib
+import functools
 import threading
 
 from urllib.parse import urlparse, urljoin
@@ -16,6 +18,7 @@ from flask import redirect
 from flask import make_response
 from flask import render_template
 from flask import send_from_directory
+from flask_wtf.csrf import generate_csrf
 from flask_login import UserMixin
 from flask_login import login_user
 from flask_login import logout_user
@@ -38,6 +41,7 @@ from otpme.lib import stuff
 from otpme.lib import config
 from otpme.lib import backend
 from otpme.lib import connections
+from otpme.lib.audit import emit_audit
 
 from otpme.lib.exceptions import *
 
@@ -352,7 +356,11 @@ def set_security_headers(response):
     # Send Referer only to same origin on cross-origin navigations.
     # Avoids leaking auth-flow URLs (codes, state) to arbitrary
     # referrers while keeping intra-app referrers for analytics.
-    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    #
+    # A default only: a page with a secret in its URL sets
+    # no-referrer itself, see _no_referrer_no_store().
+    response.headers.setdefault('Referrer-Policy',
+                                'strict-origin-when-cross-origin')
     # Block browser access to powerful features the SSO portal has no
     # legitimate use for. Anything not listed defaults to "deny for
     # cross-origin contexts only" per the spec; we additionally lock
@@ -382,6 +390,18 @@ def not_found_error(error):
 @app.errorhandler(500)
 def internal_error(error):
     return render_template('500.html'), 500
+
+@app.route('/csrf_token', methods=['GET'])
+def csrf_token():
+    """ A fresh CSRF token for the session of the browser.
+
+    fetchJSON() (static/csrf.js) asks for it when the server refused the
+    token of the page, e.g. when the session cookie was lost (browser
+    restart with restored tabs), and sends the request again. Same-Origin
+    Policy keeps other sites from reading the answer, as for the meta
+    tag in the page. """
+    return no_store(jsonify({'csrf_token': generate_csrf()}))
+
 
 @app.route('/')
 @app.route('/index')
@@ -2390,6 +2410,23 @@ def _site_rate_limit(name):
     return None
 
 
+def _no_referrer_no_store(view):
+    """ For a page with a secret in its URL, the recovery link.
+
+    Its CSS, scripts and the requests it sends go to the same origin,
+    and strict-origin-when-cross-origin sends the whole URL as Referer
+    there -- the token in every one of them, and in the log of a proxy
+    in front. no-referrer sends none. no-store keeps the page, with the
+    token in it, out of the cache of the browser. """
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        response = make_response(view(*args, **kwargs))
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Pragma'] = 'no-cache'
+        return response
+    return wrapper
+
 def _show_recover_link():
     """ Site-level UI toggle for the SSO-token recovery entry point.
     Anonymous check -- the login page and the /recover route don't
@@ -2961,43 +2998,9 @@ def _do_sso_logout(response, skip_backchannel_client=None,
     # briefly see the previous session's app tiles.
     _apps_cache_invalidate(username)
     if username:
-        try:
-            authd_conn = get_authd_conn(username, slp)
-        except Exception as e:
-            log_msg = _("Failed to logout user: {user_name}", log=True)[1]
-            log_msg = log_msg.format(user_name=username)
-            log_msg = f"{log_msg}: {e}"
-            logger.warning(log_msg)
-        else:
-            client_ip = check_forwarded_for()[0]
-            verify_args = {
-                            'username'      : username,
-                            'password'      : slp,
-                            'client'        : config.sso_client_name,
-                            'client_ip'     : client_ip,
-                            'sso_logout'    : True,
-                            'session_logout': True,
-                            'realm_login'   : False,
-                            'realm_logout'  : False,
-                        }
-            if skip_backchannel_client:
-                verify_args['oidc_skip_backchannel_client'] = skip_backchannel_client
-            if skip_backchannel:
-                verify_args['oidc_skip_backchannel'] = True
-            try:
-                authd_conn.send(command="verify", command_args=verify_args)
-            except Exception as e:
-                log_msg = _("Failed to logout user: {user_name}", log=True)[1]
-                log_msg = log_msg.format(user_name=username)
-                log_msg = f"{log_msg}: {e}"
-                logger.warning(log_msg)
-            finally:
-                try:
-                    authd_conn.close()
-                except Exception as e:
-                    log_msg = _("Logout: authd_conn.close failed: {error}", log=True)[1]
-                    log_msg = log_msg.format(error=e)
-                    logger.debug(log_msg)
+        _end_sso_session(username, slp,
+                        skip_backchannel_client=skip_backchannel_client,
+                        skip_backchannel=skip_backchannel)
     # Nothing of this login is left for the next one in this browser:
     # the user name, deploy and enrollment states, flags. The pops above
     # stay for the reasons they give. Before logout_user(), which writes
@@ -3005,6 +3008,68 @@ def _do_sso_logout(response, skip_backchannel_client=None,
     flask_session.clear()
     logout_user()
     return response
+
+
+def _end_sso_session(username, slp, skip_backchannel_client=None,
+                     skip_backchannel=False):
+    """ Ask authd to remove the SSO session of this logout.
+
+    What the browser had of the login is gone whatever this gives, see
+    _do_sso_logout(): a user who closes the browser after a logout must
+    be logged out on it. If the session stays on the server -- no
+    connection to authd, an error, or authd could not remove it -- the
+    user is not told, there is nothing they could do about it; the log
+    and the audit log say so. It ends at its timeout, and an admin or
+    the user (in the session list) can end it before. """
+    client_ip = check_forwarded_for()[0]
+    failed = None
+    authd_conn = None
+    try:
+        authd_conn = get_authd_conn(username, slp)
+        verify_args = {
+                        'username'      : username,
+                        'password'      : slp,
+                        'client'        : config.sso_client_name,
+                        'client_ip'     : client_ip,
+                        'sso_logout'    : True,
+                        'session_logout': True,
+                        'realm_login'   : False,
+                        'realm_logout'  : False,
+                    }
+        if skip_backchannel_client:
+            verify_args['oidc_skip_backchannel_client'] = skip_backchannel_client
+        if skip_backchannel:
+            verify_args['oidc_skip_backchannel'] = True
+        _status, \
+        _status_code, \
+        logout_response, \
+        _binary_data = authd_conn.send(command="verify",
+                                    command_args=verify_args)
+        # A logout "fails" as a login does; the message says whether
+        # the session is gone.
+        if logout_response != "SESSION_LOGOUT_OK":
+            failed = str(logout_response)
+    except Exception as e:
+        failed = str(e) or e.__class__.__name__
+    finally:
+        if authd_conn is not None:
+            try:
+                authd_conn.close()
+            except Exception as e:
+                log_msg = _("Logout: authd_conn.close failed: {error}", log=True)[1]
+                log_msg = log_msg.format(error=e)
+                logger.debug(log_msg)
+    if failed is None:
+        return True
+    log_msg = _("Failed to logout user: {user_name}: {error}", log=True)[1]
+    log_msg = log_msg.format(user_name=username, error=failed)
+    logger.warning(log_msg)
+    emit_audit("SSO", "logout_failed",
+               level='warning',
+               user=username,
+               reason=failed,
+               ip=client_ip)
+    return False
 
 @app.route('/reauth', methods=['GET'])
 @login_required
@@ -3257,6 +3322,7 @@ def recover_request():
 
 @app.route('/recover/complete', methods=['GET'])
 @limiter.limit(_recover_rate_limit, key_func=_recover_username_key)
+@_no_referrer_no_store
 def recover_complete():
     """ Validate the recovery-mail link and render the deploy form.
     Both parameters (?t=raw_token, ?u=username) come from the mail
@@ -3434,31 +3500,48 @@ def recover_complete_verify():
 # workers -- a Redis / multiprocessing.shared cache would be overkill
 # for a 30s TTL on a low-cardinality endpoint, and the worst case
 # (N workers -> N misses per user per TTL window) is fine.
+#
+# Per login, not per user: ssod builds the list from the access groups
+# of the token the session logged in with, and two sessions of one user
+# with two tokens get two lists. The key is the user and a hash of the
+# JWT cookie, which ssod built the list for. Not the session cookie: a
+# hit asks nobody, and that cookie can be set to another session's id.
 _APPS_CACHE = {}
 _APPS_CACHE_LOCK = threading.Lock()
 _APPS_CACHE_TTL = 30  # seconds
 _APPS_CACHE_MAX = 1024  # prune threshold
 
-def _apps_cache_get(username):
-    """ Return cached app_data for ``username`` or ``None`` when
+def _apps_cache_key(username, sso_jwt):
+    """ The cache key of one login, None without a JWT. """
+    if not username or not sso_jwt:
+        return None
+    jwt_hash = hashlib.sha256(sso_jwt.encode("utf-8")).hexdigest()
+    return (username, jwt_hash)
+
+def _apps_cache_get(key):
+    """ Return cached app_data for ``key`` or ``None`` when
     no entry exists or the entry has expired. """
+    if key is None:
+        return None
     with _APPS_CACHE_LOCK:
-        entry = _APPS_CACHE.get(username)
+        entry = _APPS_CACHE.get(key)
         if not entry:
             return None
         expires_at, data = entry
         if expires_at < time.monotonic():
-            _APPS_CACHE.pop(username, None)
+            _APPS_CACHE.pop(key, None)
             return None
         return data
 
-def _apps_cache_set(username, data):
-    """ Store ``data`` under ``username`` with the module's TTL.
+def _apps_cache_set(key, data):
+    """ Store ``data`` under ``key`` with the module's TTL.
     Opportunistically prunes expired entries when the dict grows
     past ``_APPS_CACHE_MAX`` so idle workers don't accumulate
     unbounded state for logged-out users. """
+    if key is None:
+        return
     with _APPS_CACHE_LOCK:
-        _APPS_CACHE[username] = (time.monotonic() + _APPS_CACHE_TTL, data)
+        _APPS_CACHE[key] = (time.monotonic() + _APPS_CACHE_TTL, data)
         if len(_APPS_CACHE) > _APPS_CACHE_MAX:
             now = time.monotonic()
             for k, (exp, _) in list(_APPS_CACHE.items()):
@@ -3466,19 +3549,22 @@ def _apps_cache_set(username, data):
                     _APPS_CACHE.pop(k, None)
 
 def _apps_cache_invalidate(username):
-    """ Drop ``username``'s cached entry. Called on logout so the
-    next login sees fresh data instead of the previous session's
-    tail-end cache. """
+    """ Drop the cached entries of ``username``, of all its sessions.
+    Called on logout so the next login sees fresh data instead of the
+    previous session's tail-end cache. """
     if not username:
         return
     with _APPS_CACHE_LOCK:
-        _APPS_CACHE.pop(username, None)
+        for key in list(_APPS_CACHE):
+            if key[0] == username:
+                _APPS_CACHE.pop(key, None)
 
 @app.route('/get_apps')
 @login_required
 def get_apps():
     username = g.user.name
-    cached = _apps_cache_get(username)
+    cache_key = _apps_cache_key(username, request.cookies.get('otpme_jwt'))
+    cached = _apps_cache_get(cache_key)
     if cached is not None:
         return jsonify(cached)
     response, error = _send_ssod_command(command="get_apps",
@@ -3488,7 +3574,7 @@ def get_apps():
     app_data = []
     if isinstance(response, dict):
         app_data = response.get('app_data', [])
-    _apps_cache_set(username, app_data)
+    _apps_cache_set(cache_key, app_data)
     return jsonify(app_data)
 
 @app.route('/get_sotp', methods=['POST'])

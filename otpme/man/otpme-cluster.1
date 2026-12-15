@@ -244,6 +244,14 @@ When the address is in place the nodes answer again.
 .PP
 So a failover is a short break for everything but logins, and it is over in seconds unless something is waited for.
 .PP
+There is one thing logins give up for this.
+An OTP is used only once because the nodes ask the master before they take it.
+The new master does not answer these questions for 60 seconds after a failover, and a node that cannot reach the master gets no answer at all.
+Then each node decides on its own.
+So in that time the same OTP can work twice: once on each of two nodes, when both logins arrive at the same moment.
+An OTP can not be used twice on one node.
+This is a choice: the other way would be no OTP logins at all until the master answers again.
+.PP
 The node that already holds the role is refused: "Node already the master node".
 .PP
 There is a second way to say which node should hold the role, and it is not this command:

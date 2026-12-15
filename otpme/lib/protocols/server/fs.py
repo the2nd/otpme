@@ -6,8 +6,9 @@ import time
 import errno
 import xattr
 import struct
-import orjson
+import json
 import fnmatch
+import secrets
 from typing import Any
 from functools import wraps
 from typing import Optional
@@ -27,6 +28,9 @@ from otpme.lib.fscoding import decode_packet
 # them as well. The backup protocol imports them from here.
 from otpme.lib.fscoding import ACL_XATTRS
 from otpme.lib.protocols import status_codes
+from otpme.lib.protocols.message import FS_AAD_LABEL
+from otpme.lib.protocols.message import wrap as wrap_frame
+from otpme.lib.protocols.message import unwrap as unwrap_frame
 from otpme.lib.protocols.otpme_server import OTPmeServer1
 
 from otpme.lib.exceptions import *
@@ -105,9 +109,24 @@ def with_root_path(allow_symlinks=False):
         return wrapped
     return wrapper
 
+def _fh_arg(command_args):
+    """ The handle of a request as a keyword, nothing without one: the
+    restore mount of backupd overrides these methods, and gets none. """
+    fh = command_args.get('fh')
+    if not fh:
+        return {}
+    return {'fh': fh}
+
 class OTPmeFsServer1(OTPmeServer1):
     """ Class that implements fileserver. """
+    # Whether open() and create() give each open file a handle of its own,
+    # see open(). The restore mount of backupd does not: what it serves
+    # does not change while it is open.
+    use_open_handles = True
+
     def __init__(self, **kwargs):
+        # The open files of this connection by their handle, see open().
+        self.open_handles = {}
         # Root dir.
         self._root = None
         # Share is readonly.
@@ -196,10 +215,25 @@ class OTPmeFsServer1(OTPmeServer1):
             # lookups, so a file another client created in the meantime
             # would be emptied here. A real O_TRUNC on a file that is
             # there reaches us as open plus truncate, not as a create.
-            fh = os.open(path, os.O_WRONLY | os.O_CREAT, mode)
+            #
+            # Read and write for a handle of its own, see open().
+            if self.use_open_handles:
+                fh = self._open_rw(path, os.O_WRONLY | os.O_CREAT, mode)
+            else:
+                fh = os.open(path, os.O_WRONLY | os.O_CREAT, mode)
         finally:
             if old_umask is not None:
                 os.umask(old_umask)
+        if self.use_open_handles:
+            # A create that fails gets no release: the descriptor is
+            # closed here then.
+            try:
+                if self.force_group_gid:
+                    os.chown(path, -1, self.force_group_gid)
+            except Exception:
+                os.close(fh)
+                raise
+            return self._add_open_handle(fh)
         try:
             fhs = filehandlers[path]
         except KeyError:
@@ -407,9 +441,58 @@ class OTPmeFsServer1(OTPmeServer1):
         os.utime(path, ns=times or (now, now), follow_symlinks=False)
         return 0
 
+    def _open_rw(self, path: str, flags: int, mode: int = 0o777) -> int:
+        """ Open for a handle: one that is to write is opened to read as
+        well. An encrypted share reads the block it writes into part of,
+        through the same handle. Not as a second descriptor opened by
+        the path when it is needed: by then the path may be another file.
+        Without the right to read it is opened as asked. """
+        if flags & os.O_ACCMODE == os.O_WRONLY:
+            rw_flags = (flags & ~os.O_ACCMODE) | os.O_RDWR
+            try:
+                return os.open(path, rw_flags, mode)
+            except PermissionError:
+                pass
+        return os.open(path, flags, mode)
+
+    def _add_open_handle(self, fd: int) -> int:
+        """ Keep <fd> and return its handle. A random number and not one
+        counted up: after a reconnect, the kernel still has the handles
+        of the connection before, and one of those must not hit a file
+        opened on this one. The client sends a handle only on the
+        connection it came from, this is the second guard. Never 0, that
+        is no handle. """
+        while True:
+            fh = secrets.randbits(62) + 1
+            if fh not in self.open_handles:
+                break
+        self.open_handles[fh] = fd
+        return fh
+
+    def _handle_fd(self, fh: Optional[int]) -> Optional[int]:
+        """ The descriptor of handle <fh>, None for none or one we do not
+        know -- of a client from before handles, or of the connection
+        before a reconnect. Then the path is used, as it always was. """
+        if not fh:
+            return None
+        return self.open_handles.get(fh)
+
     @with_root_path()
     def open(self, path: str, flags) -> int:
+        """ Open <path> and answer the handle the kernel hands back with
+        every read, write, fsync and release of this open file.
+
+        Each open has a descriptor of its own, and only its release
+        closes it. They used to be kept per path, one to read and one to
+        write, and any release closed them: a file open twice was read
+        or written through the path again after the first close -- and
+        if another client had put a new file there by then, that was the
+        new one. A descriptor holds the file it was opened on, as it
+        does for a local one, renamed or replaced. """
         global filehandlers
+        if self.use_open_handles:
+            fd = self._open_rw(path, flags)
+            return self._add_open_handle(fd)
         if flags & os.O_WRONLY:
             flag_type = "write"
         elif flags & os.O_RDWR:
@@ -431,8 +514,11 @@ class OTPmeFsServer1(OTPmeServer1):
         return 0
 
     @with_root_path()
-    def read(self, path: str, size: int, offset: int) -> bytes:
+    def read(self, path: str, size: int, offset: int, fh: Optional[int] = None) -> bytes:
         global filehandlers
+        fd = self._handle_fd(fh)
+        if fd is not None:
+            return os.pread(fd, size, offset)
         try:
             fhs = filehandlers[path]
         except KeyError:
@@ -449,10 +535,13 @@ class OTPmeFsServer1(OTPmeServer1):
         return data
 
     @with_root_path()
-    def write(self, path: str, data, offset: int) -> int:
+    def write(self, path: str, data, offset: int, fh: Optional[int] = None) -> int:
         global filehandlers
         if self.read_only:
             raise PermissionError(errno.EROFS, "Permission denied")
+        fd = self._handle_fd(fh)
+        if fd is not None:
+            return os.pwrite(fd, data, offset)
         try:
             fhs = filehandlers[path]
         except KeyError:
@@ -469,7 +558,7 @@ class OTPmeFsServer1(OTPmeServer1):
         return write_status
 
     @with_root_path()
-    def fsync(self, path: str, datasync: int = 0) -> int:
+    def fsync(self, path: str, datasync: int = 0, fh: Optional[int] = None) -> int:
         """ Put the file on disk, and say so only once it is there.
 
         The handle we wrote through is used where there is one. There
@@ -479,26 +568,38 @@ class OTPmeFsServer1(OTPmeServer1):
         in that case -- fsync does not need a writable handle, it syncs
         the file and not our view of it, and a read only share has to be
         able to answer this too.
+
+        With the handle of an open file, its descriptor: the file it was
+        opened on, whatever is at the path now.
         """
         global filehandlers
-        fh = filehandlers.get(path, {}).get('write')
-        own_fh = None
-        if fh is None:
-            own_fh = os.open(path, os.O_RDONLY)
-            fh = own_fh
+        fd = self._handle_fd(fh)
+        if fd is None:
+            fd = filehandlers.get(path, {}).get('write')
+        own_fd = None
+        if fd is None:
+            own_fd = os.open(path, os.O_RDONLY)
+            fd = own_fd
         try:
             if datasync:
-                os.fdatasync(fh)
+                os.fdatasync(fd)
             else:
-                os.fsync(fh)
+                os.fsync(fd)
         finally:
-            if own_fh is not None:
-                os.close(own_fh)
+            if own_fd is not None:
+                os.close(own_fd)
         return 0
 
     @with_root_path()
-    def release(self, path: str) -> int:
+    def release(self, path: str, fh: Optional[int] = None) -> int:
+        """ Close the descriptor of handle <fh>, and only that one. Without
+        a handle we know, the ones kept for the path, as it always was. """
         global filehandlers
+        fd = self._handle_fd(fh)
+        if fd is not None:
+            self.open_handles.pop(fh)
+            os.close(fd)
+            return 0
         try:
             fhs = filehandlers.pop(path)
         except KeyError:
@@ -806,7 +907,8 @@ class OTPmeFsServer1(OTPmeServer1):
                 message = _("Missing offset.")
                 return self.build_response(status, message)
             try:
-                binary_data = self.read(path, size, offset)
+                binary_data = self.read(path, size, offset,
+                                        **_fh_arg(command_args))
             except Exception as e:
                 status = getattr(e, 'errno', False)
                 message = str(e)
@@ -1044,7 +1146,8 @@ class OTPmeFsServer1(OTPmeServer1):
                 message = _("Missing offset.")
                 return self.build_response(status, message)
             try:
-                message = self.write(path, binary_data, offset)
+                message = self.write(path, binary_data, offset,
+                                     **_fh_arg(command_args))
             except Exception as e:
                 status = getattr(e, 'errno', False)
                 message = str(e)
@@ -1079,7 +1182,7 @@ class OTPmeFsServer1(OTPmeServer1):
                 return self.build_response(status, message)
             datasync = command_args.get('datasync', 0)
             try:
-                message = self.fsync(path, datasync)
+                message = self.fsync(path, datasync, **_fh_arg(command_args))
             except Exception as e:
                 status = getattr(e, 'errno', False)
                 message = str(e)
@@ -1093,7 +1196,7 @@ class OTPmeFsServer1(OTPmeServer1):
                 message = _("Missing path.")
                 return self.build_response(status, message)
             try:
-                message = self.release(path)
+                message = self.release(path, **_fh_arg(command_args))
             except Exception as e:
                 status = getattr(e, 'errno', False)
                 message = str(e)
@@ -1206,14 +1309,16 @@ class OTPmeFsServer1(OTPmeServer1):
         else:
             status_code = int(status)
 
-        # Create response structure - orjson handles all JSON-compatible types
+        # Create response structure.
         response_data = {
             'status_code': status_code,
             'data': message
         }
 
-        # Pack response with orjson (extremely fast JSON serialization)
-        packed_data = orjson.dumps(response_data)
+        # Pack response as JSON. The header below counts bytes, so
+        # encode it.
+        packed_data = json.dumps(response_data,
+                                separators=(',', ':')).encode()
 
         if binary_data is None:
             binary_data = b''
@@ -1223,15 +1328,19 @@ class OTPmeFsServer1(OTPmeServer1):
         # - binary_length: 4 bytes (>I)
         header_bytes = struct.pack('>II', len(packed_data), len(binary_data))
 
-        response = header_bytes + packed_data + binary_data
+        response = b"".join((header_bytes, packed_data, binary_data))
+        # Encrypted once the preauth made the keys (protocols/message.py).
+        response = wrap_frame(response, cipher=self.session_cipher,
+                            label=FS_AAD_LABEL)
 
         if config.use_api:
             self.last_response = response
 
         return response
 
-    def decode_request(self, request, **kwargs):
+    def decode_request(self, request, cipher=None, **kwargs):
         """ Decode OTPme request using msgpack. """
+        request = unwrap_frame(request, cipher=cipher, label=FS_AAD_LABEL)
         # Parse simple binary header (8 bytes total):
         # - packed_data_length: 4 bytes (>I)
         # - binary_length: 4 bytes (>I)
@@ -1243,18 +1352,22 @@ class OTPmeFsServer1(OTPmeServer1):
         binary_start = packed_end
         binary_end = binary_start + binary_length
 
+        if binary_end > len(request):
+            msg = _("Invalid request: shorter than its header says.")
+            raise OTPmeException(msg)
+
         # Extract packed data and binary data
-        packed_data = request[packed_start:packed_end]
-        binary_data = request[binary_start:binary_end]
+        packed_data = bytes(request[packed_start:packed_end])
+        binary_data = bytes(request[binary_start:binary_end])
 
         try:
             command, command_args = decode_packet(data=packed_data)
         except (TypeError,ValueError) as e:
-            # Unpack request with orjson
+            # Unpack request from JSON.
             try:
-                request_data = orjson.loads(packed_data)
+                request_data = json.loads(packed_data)
             except Exception as e:
-                msg = _("Failed to decode orjson request: {error}")
+                msg = _("Failed to decode json request: {error}")
                 msg = msg.format(error=e)
                 raise OTPmeException(msg) from e
             # Get command and args.

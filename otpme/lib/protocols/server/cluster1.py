@@ -55,6 +55,66 @@ PROTOCOL_VERSION = "OTPme-cluster-1.0"
 def register():
     config.register_otpme_protocol("clusterd", PROTOCOL_VERSION, server=True)
 
+# The answers to trash_delete and trash_empty of a peer. "done" makes
+# the peer tick us off in its cluster journal; anything else makes it
+# send the request again in its next round, dropping the connection
+# each time. So "done" for what is done or can never be done, a refusal
+# for what may work next time.
+def trash_delete_answer(trash_id):
+    """ Delete the trash entry a peer deleted. Returns (status, message). """
+    if not trash.valid_trash_id(trash_id):
+        # Nothing to delete. The sending node checks the ID before it
+        # goes into its journal, so it comes only from an older node
+        # or an old journal entry.
+        log_msg = _("Ignoring trash delete with invalid trash ID from peer: {trash_id}", log=True)[1]
+        log_msg = log_msg.format(trash_id=trash_id)
+        logger.warning(log_msg)
+        return True, "done"
+    log_msg = _("Deleting trash object: {trash_id}", log=True)[1]
+    log_msg = log_msg.format(trash_id=trash_id)
+    logger.debug(log_msg)
+    # trash.delete() says most of its errors with callback.error(),
+    # which returns False here instead of raising. An entry we do not
+    # have is no error (cluster=False).
+    try:
+        result = trash.delete(trash_id=trash_id, cluster=False)
+    except Exception as e:
+        result = False
+        error = e
+    else:
+        error = _("see the log")
+    if result is False:
+        message, log_msg = _("Failed to delete trash entry: {trash_id}: {error}", log=True)
+        message = message.format(trash_id=trash_id, error=error)
+        log_msg = log_msg.format(trash_id=trash_id, error=error)
+        logger.warning(log_msg)
+        return False, message
+    return True, "done"
+
+def trash_empty_answer(full, auth_token):
+    """ Empty the trash as a peer did. Returns (status, message). """
+    if not full and not auth_token:
+        # A request that can never work.
+        log_msg = _("Ignoring trash empty from peer without full and without token.", log=True)[1]
+        logger.warning(log_msg)
+        return True, "done"
+    try:
+        result = trash.empty(full=full, auth_token=auth_token, cluster=False)
+    except Exception as e:
+        result = False
+        error = e
+    else:
+        error = _("see the log")
+    if result is False:
+        message, log_msg = _("Failed to empty trash: {error}", log=True)
+        message = message.format(error=error)
+        log_msg = log_msg.format(error=error)
+        logger.warning(log_msg)
+        return False, message
+    log_msg = _("Trash emptied.", log=True)[1]
+    logger.debug(log_msg)
+    return True, "done"
+
 class OTPmeClusterP1(OTPmeServer1):
     """ Class that implements OTPme-cluster-1.0. """
     def __init__(self, **kwargs):
@@ -226,13 +286,13 @@ class OTPmeClusterP1(OTPmeServer1):
             status = status_codes.HOST_DISABLED
             message = _("Failed to verify peer: {peer}: {error}")
             message = message.format(peer=self.peer, error=e)
-            response = self.build_response(status, message, encrypt=False)
+            response = self.build_response(status, message)
             return response
         except Exception as e:
             status = False
             message = _("Failed to verify peer: {peer}: {error}")
             message = message.format(peer=self.peer, error=e)
-            response = self.build_response(status, message, encrypt=False)
+            response = self.build_response(status, message)
             return response
 
         if not self.authenticated or not self.peer:
@@ -804,7 +864,7 @@ class OTPmeClusterP1(OTPmeServer1):
                             # command and threw a working connection away.
                             message = _("Cannot write tree object on master node.")
                             return self.build_response(status_codes.MASTER_NODE_WRITE,
-                                                    message, encrypt=False)
+                                                    message)
             if status:
                 checksum = object_config['CHECKSUM']
                 log_msg = _("Writing object: {id} ({checksum})", log=True)[1]
@@ -1023,7 +1083,13 @@ class OTPmeClusterP1(OTPmeServer1):
             if config.daemon_shutdown:
                 message = _("Daemon shutdown.")
                 status = False
-            if status:
+            if status and not trash.valid_trash_id(trash_id):
+                # Nothing to write. Answered "done", see trash_delete.
+                message = "done"
+                log_msg = _("Ignoring trash object with invalid trash ID from peer: {object_id} ({trash_id})", log=True)[1]
+                log_msg = log_msg.format(object_id=object_id, trash_id=trash_id)
+                logger.warning(log_msg)
+            elif status:
                 message = "done"
                 log_msg = _("Writing trash object: {object_id} ({trash_id})", log=True)[1]
                 log_msg = log_msg.format(object_id=object_id, trash_id=trash_id)
@@ -1052,18 +1118,7 @@ class OTPmeClusterP1(OTPmeServer1):
                 message = _("Daemon shutdown.")
                 status = False
             if status:
-                message = "done"
-                log_msg = _("Deleting trash object: {trash_id}", log=True)[1]
-                log_msg = log_msg.format(trash_id=trash_id)
-                logger.debug(log_msg)
-                try:
-                    trash.delete(trash_id=trash_id, cluster=False)
-                except Exception as e:
-                    message, log_msg = _("Failed to delete trash entry: {trash_id}: {error}", log=True)
-                    message = message.format(trash_id=trash_id, error=e)
-                    log_msg = log_msg.format(trash_id=trash_id, error=e)
-                    logger.warning(log_msg)
-                    status = False
+                status, message = trash_delete_answer(trash_id)
 
         elif command == "trash_empty":
             status = True
@@ -1072,7 +1127,6 @@ class OTPmeClusterP1(OTPmeServer1):
                 message = _("Daemon shutdown.")
                 status = False
             if status:
-                message = "done"
                 try:
                     full = command_args['full']
                 except Exception:
@@ -1081,17 +1135,7 @@ class OTPmeClusterP1(OTPmeServer1):
                     auth_token = command_args['auth_token']
                 except Exception:
                     auth_token = None
-                try:
-                    trash.empty(full=full, auth_token=auth_token, cluster=False)
-                except Exception as e:
-                    message, log_msg = _("Failed to empty trash: {error}", log=True)
-                    message = message.format(error=e)
-                    log_msg = log_msg.format(error=e)
-                    logger.warning(log_msg)
-                    status = False
-                else:
-                    log_msg = _("Trash emptied.", log=True)[1]
-                    logger.debug(log_msg)
+                status, message = trash_empty_answer(full, auth_token)
 
         elif command == "get_last_used":
             status = True
@@ -1616,7 +1660,7 @@ class OTPmeClusterP1(OTPmeServer1):
                         continue
                     break
 
-        response = self.build_response(status, message, encrypt=False)
+        response = self.build_response(status, message)
         return response
 
     def _close(self):

@@ -137,9 +137,8 @@ class UsedHash(OTPmeDataObject):
                                 accessgroup_uuid=self.accessgroup_uuid,
                                 object_hash=self.object_hash)
 
-    def add(self):
-        """ Add the object. """
-        # Add object reference UUIDs to index.
+    def _set_index(self):
+        """ Add object reference UUIDs to index. """
         if self.user_uuid:
             self.add_index('user_uuid', self.user_uuid)
         if self.token_uuid:
@@ -150,5 +149,34 @@ class UsedHash(OTPmeDataObject):
             self.add_index('session_uuid', self.session_uuid)
         if self.expiry:
             self.add_index('expiry', self.expiry)
+
+    def add(self):
+        """ Add the object. """
+        self._set_index()
         # Call base class add method.
         return super().add()
+
+    def rebuild_index(self):
+        """ The index anew out of the attributes of the object, as add()
+        and the add() of the base class build it, not the INDEX of the
+        config it was loaded from.
+
+        For an object a host sends from an offline login (sync1.py): its
+        INDEX said what the host wanted, and went into the index as it
+        was. A token counter in the OID of its own token could name
+        another token there, and get_token_counter() of that one took
+        it as its highest and deleted its real ones.
+        """
+        self.index = {}
+        self.index_journal = []
+        self._set_index()
+        self.update_index('create_time', self.create_time)
+        self.update_index('realm_uuid', self.realm_uuid)
+        self.update_index('site_uuid', self.site_uuid)
+        self.add_index('origin', self.origin)
+        # What write_config() writes.
+        self.update_object_config()
+        # They go into the index as well (SYNC_CHECKSUMS), as _write()
+        # makes them. A new object gets a full index update: nothing to
+        # put into a journal.
+        self.update_sync_checksums()

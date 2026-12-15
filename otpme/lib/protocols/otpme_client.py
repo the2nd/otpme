@@ -14,6 +14,7 @@ import re
 import os
 import sys
 import time
+import ujson
 import pprint
 import signal
 import hashlib
@@ -40,7 +41,8 @@ from otpme.lib import connections
 from otpme.lib import jwt as _jwt
 from otpme.lib.pki.cert import SSLCert
 from otpme.lib.messages import message
-from otpme.lib.encryption.ec import ECKey
+from otpme.lib.encryption import kex
+from otpme.lib.encryption import session_cipher
 from otpme.lib.encoding.base import encode
 from otpme.lib.encoding.base import decode
 from otpme.lib.encryption.rsa import RSAKey
@@ -129,8 +131,12 @@ class OTPmeClientBase(object):
         self.use_agent = use_agent
         # Will hold certificate of site we connect to.
         self.site_cert = site_cert
-        # Will hold the session secret generated via DH.
+        # What challenges are bound to (bind_challenge()), from the key
+        # exchange of the preauth.
         self.session_key = None
+        # The encryption of the connection, once the preauth is done
+        # (encryption/session_cipher.py).
+        self.session_cipher = None
         # Compress request?
         self.compress_request = compress_request
         # Methods to send user messages (e.g. via PAM)
@@ -570,6 +576,10 @@ class OTPmeClient(OTPmeClientBase):
 
         if auto_preauth is None:
             auto_preauth = self.auto_preauth
+
+        # A new connection starts unencrypted, its preauth makes new keys.
+        self.session_key = None
+        self.session_cipher = None
 
         # Connect to peer.
         try:
@@ -1050,8 +1060,6 @@ class OTPmeClient(OTPmeClientBase):
         if config.impersonate_token and self.daemon == "mgmtd":
             command_args['impersonate_token'] = config.impersonate_token
 
-        enc_key = None
-        enc_mod = None
         if use_agent is None:
             use_agent = self.use_agent
 
@@ -1064,14 +1072,16 @@ class OTPmeClient(OTPmeClientBase):
         if config.use_api:
             encrypt_request = False
 
-        # Allow unencrypted ping command.
+        # Allow unencrypted ping command (before the preauth).
         if command == "ping":
             encrypt_request = False
 
-        # Set encryption type and key used for en- and decryption.
-        if encrypt_request and self.session_key:
-            enc_mod = self.session_enc_mod
-            enc_key = self.session_key
+        # Once the preauth made the keys, every message is encrypted,
+        # in both directions: the daemon takes nothing else. Before
+        # that, nothing is (protocols/message.py).
+        cipher = None
+        if not use_agent and not config.use_api:
+            cipher = self.session_cipher
 
         if compress_request is None:
             compress_request = self.compress_request
@@ -1097,19 +1107,10 @@ class OTPmeClient(OTPmeClientBase):
                                         encrypt_request=encrypt_request)
         else:
             # Build request.
-            encoding = None
-            if encode_request:
-                encoding = "base64"
-                if encrypt_request:
-                    if self.session_key is None:
-                        msg = (_("Cannot encrypt request without session key."))
-                        raise OTPmeException(msg)
-            else:
-                if encrypt_request:
-                    msg = (_("Need <encode_request=True> with <encrypt_request>."))
-                    raise OTPmeException(msg)
+            if encrypt_request and cipher is None:
+                msg = (_("Cannot encrypt request without session key."))
+                raise OTPmeException(msg)
 
-            # Decode response.
             build_method = self.build_request
             if self.proto_handler:
                 build_method = self.proto_handler.build_request
@@ -1118,9 +1119,7 @@ class OTPmeClient(OTPmeClientBase):
                                         command_args=command_args,
                                         binary_data=binary_data,
                                         compress=compress_request,
-                                        encoding=encoding,
-                                        encryption=enc_mod,
-                                        enc_key=enc_key)
+                                        cipher=cipher)
             except Exception as e:
                 msg = _("Faild to build request: {error}")
                 msg = msg.format(error=e)
@@ -1142,16 +1141,14 @@ class OTPmeClient(OTPmeClientBase):
             error_msg = error_msg.format(error=e)
             raise ConnectionError(error_msg) from e
         return {
-                'enc_mod'   : enc_mod,
-                'enc_key'   : enc_key,
+                'cipher'    : cipher,
                 'blocking'  : blocking,
                 'timeout'   : timeout,
                 }
 
     def _recv_response(self, pending):
         """ Read the answer to a request _send_request() sent. """
-        enc_mod = pending['enc_mod']
-        enc_key = pending['enc_key']
+        cipher = pending['cipher']
         blocking = pending['blocking']
         timeout = pending['timeout']
         response = None
@@ -1184,9 +1181,7 @@ class OTPmeClient(OTPmeClientBase):
             try:
                 status_code, \
                 response, \
-                binary_data = decode_method(response,
-                                        encryption=enc_mod,
-                                        enc_key=enc_key)
+                binary_data = decode_method(response, cipher=cipher)
             except Exception as e:
                 msg = _("Error decoding response: {e}")
                 msg = msg.format(e=e)
@@ -2546,21 +2541,10 @@ class OTPmeClient1(OTPmeClientBase):
         # Check if we are connected to the correct site.
         self.check_connected_site = check_connected_site
 
-        self.ecdh_curve = "SECP384R1"
-        # ECDH handler to generage RSP.
-        self.rsp_ecdh_key = None
+        # Key exchange that makes the RSP (encryption/kex.py).
+        self.rsp_kex_offer = None
         # Send pam auth to authd.
         self.authorize_host = authorize_host
-
-        # Try to load encryption module.
-        try:
-            self.session_enc_mod = config.get_encryption_module("FERNET")
-        except Exception as e:
-            msg = _("Failed to load session encryption: {error}")
-            msg = msg.format(error=e)
-            raise OTPmeException(msg) from e
-        self.session_key_hash_type = "HKDF"
-        self.session_key_hash_algo = "SHA256"
 
         if start_otpme_agent is None:
             self.start_otpme_agent = True
@@ -3147,14 +3131,13 @@ class OTPmeClient1(OTPmeClientBase):
                 msg = msg.format(site=self.site, error=e)
                 raise OTPmeException(msg) from e
 
-        # Generate DH stuff for session key negotiation.
+        # The one-time key of the preauth request and its response, and
+        # the key exchange of the session key.
         enc_key = None
-        enc_mod = None
+        kex_offer = None
         command_args = {}
         if self.connection.encrypt_session:
-            # Set preauth encryption stuff.
-            enc_mod = self.session_enc_mod
-            enc_key = enc_mod.gen_key()
+            enc_key = session_cipher.gen_preauth_key()
             # Load site key.
             if config.debug_level("client_crypto") > 0:
                 log_msg = _("Loading site key.", log=True)[1]
@@ -3186,19 +3169,17 @@ class OTPmeClient1(OTPmeClientBase):
             command_args['encrypt_session'] = True
             # Add encrypted AES key.
             command_args['enc_key'] = _enc_key
-            # Generating DH parameters.
+            # Key exchange offer for the session key (encryption/kex.py).
             if config.debug_level("client_crypto") > 0:
-                log_msg = _("Generating DH parameters for session key...", log=True)[1]
+                log_msg = _("Generating key exchange offer for session key...", log=True)[1]
                 self.logger.debug(log_msg)
             try:
-                ecdh_key = ECKey()
-                ecdh_key.gen_key(curve=self.ecdh_curve)
+                kex_offer = kex.KexOffer()
             except Exception as e:
-                msg = _("Failed to generate DH parameters for session key: {error}")
+                msg = _("Failed to generate key exchange offer for session key: {error}")
                 msg = msg.format(error=e)
                 raise OTPmeException(msg) from e
-            # Add session key DH parameters to request args.
-            preauth_args['ecdh_client_pub'] = ecdh_key.export_public_key()
+            preauth_args['kex_offer'] = kex_offer.offer
 
         # Build preauth request.
         try:
@@ -3206,10 +3187,10 @@ class OTPmeClient1(OTPmeClientBase):
                             'command'       : 'preauth_request',
                             'command_args'  : preauth_args,
                             }
-            preauth_request = json.encode(preauth_request,
-                                        compress=self.compress_request,
-                                        encryption=enc_mod,
-                                        enc_key=enc_key)
+            preauth_request = ujson.dumps(preauth_request)
+            if enc_key is not None:
+                preauth_request = session_cipher.preauth_encrypt(enc_key,
+                                                            preauth_request)
         except Exception as e:
             msg = _("Faild to build preauth request: {error}")
             msg = msg.format(error=e)
@@ -3299,10 +3280,14 @@ class OTPmeClient1(OTPmeClientBase):
 
         # Decode inner preauth response.
         try:
-            preauth_response = json.decode(preauth_response,
-                                        encryption=enc_mod,
-                                        enc_key=enc_key,
-                                        encoding="base64")
+            if enc_key is not None:
+                preauth_response = session_cipher.preauth_decrypt(enc_key,
+                                                            preauth_response,
+                                                            response=True)
+            preauth_response = ujson.loads(preauth_response)
+            if not isinstance(preauth_response, dict):
+                msg = _("Not a dict.")
+                raise OTPmeException(msg)
         except Exception as e:
             msg = _("Failed to decrypt preauth response: {error}")
             msg = msg.format(error=e)
@@ -3312,6 +3297,30 @@ class OTPmeClient1(OTPmeClientBase):
 
         # Set preauth response.
         self.preauth_response = preauth_response
+
+        # Finish the key exchange. Right here, before anything else of
+        # the response is looked at: the daemon encrypts everything after
+        # this response, whatever the preauth status says.
+        if kex_offer is not None:
+            if config.debug_level("client_crypto") > 0:
+                log_msg = _("Finishing key exchange for session key.", log=True)[1]
+                self.logger.debug(log_msg)
+            try:
+                kex_secret, \
+                kex_transcript = kex_offer.finish(self.preauth_response.get('kex'),
+                                            self.preauth_response.get('kex_reply'))
+                cipher = session_cipher.SessionCipher(kex_secret,
+                                                    kex_transcript,
+                                                    "client")
+            except Exception as e:
+                msg, log_msg = _("Failed to generate session key: {error}", log=True)
+                msg = msg.format(error=e)
+                log_msg = log_msg.format(error=e)
+                self.logger.warning(log_msg)
+                config.raise_exception()
+                raise OTPmeException(msg) from e
+            self.connection.session_key = cipher.binding
+            self.connection.session_cipher = cipher
 
         try:
             preauth_status = self.preauth_response['status']
@@ -3330,13 +3339,6 @@ class OTPmeClient1(OTPmeClientBase):
         except Exception:
             msg = (_("Malformed preauth response: Missing preauth response"))
             raise OTPmeException(msg) from None
-
-        if self.connection.encrypt_session:
-            try:
-                ecdh_server_pub_pem = self.preauth_response['ecdh_server_pub']
-            except Exception:
-                msg = (_("Malformed preauth response: Missing server ECDH public key."))
-                raise OTPmeException(msg) from None
 
         # Set realm/site we are connected to.
         try:
@@ -3388,27 +3390,6 @@ class OTPmeClient1(OTPmeClientBase):
                 log_msg = _("Site signature verification successful: {site}", log=True)[1]
                 log_msg = log_msg.format(site=self.site)
                 self.logger.debug(log_msg)
-
-        if self.connection.encrypt_session:
-            # Generate session key via DH.
-            if config.debug_level("client_crypto") > 0:
-                log_msg = _("Generating session key via DH.", log=True)[1]
-                self.logger.debug(log_msg)
-            try:
-                ecdh_server_pub = ecdh_key.load_public_key(ecdh_server_pub_pem)
-                dh_shared_secret = ecdh_key.dhexchange(ecdh_server_pub)
-                # FIXME: Does we get any implications using the server DH public
-                #       key as salt?
-                session_key = self.session_enc_mod.derive_key(dh_shared_secret,
-                                                    salt=ecdh_server_pub_pem,
-                                                    hash_type=self.session_key_hash_type,
-                                                    hash_algo=self.session_key_hash_algo)
-                self.connection.session_key = session_key['key']
-            except Exception:
-                msg, log_msg = _("Failed to generate session key.", log=True)
-                self.logger.warning(log_msg)
-                config.raise_exception()
-                raise OTPmeException(msg) from None
 
         # Handle authentication redirects.
         if preauth_status == "redirect_auth":
@@ -4121,14 +4102,13 @@ class OTPmeClient1(OTPmeClientBase):
             command_args['client_offline_enc_type'] = self._offline_token.enc_type
 
         if self.login:
-            # Generate DH stuff used to calculate RSP.
+            # Key exchange offer the RSP is made from.
             if config.debug_level("client_crypto") > 0:
-                log_msg = _("Generating DH key for RSP.", log=True)[1]
+                log_msg = _("Generating key exchange offer for RSP.", log=True)[1]
                 self.logger.debug(log_msg)
 
-            self.rsp_ecdh_key = ECKey()
-            self.rsp_ecdh_key.gen_key(curve=self.ecdh_curve)
-            command_args['rsp_ecdh_client_pub'] = self.rsp_ecdh_key.export_public_key()
+            self.rsp_kex_offer = kex.KexOffer()
+            command_args['rsp_kex_offer'] = self.rsp_kex_offer.offer
 
         # Set password to use for authentication.
         password = None
@@ -4365,14 +4345,14 @@ class OTPmeClient1(OTPmeClientBase):
             if self.login:
                 # Calculate RSP.
                 if config.debug_level("client_crypto") > 0:
-                    log_msg = _("Generating RSP via ECDH...", log=True)[1]
+                    log_msg = _("Generating RSP via key exchange...", log=True)[1]
                     self.logger.debug(log_msg)
-                rsp_ecdh_server_pub = self.auth_response['ecdh_server_pub']
-                server_pubkey = self.rsp_ecdh_key.load_public_key(rsp_ecdh_server_pub)
-                dh_secret = self.rsp_ecdh_key.dhexchange(server_pubkey)
-                self.rsp = sotp.derive_rsp(secret=dh_secret,
+                kex_secret, \
+                kex_transcript = self.rsp_kex_offer.finish(self.auth_response.get('kex'),
+                                                    self.auth_response.get('kex_reply'))
+                self.rsp = sotp.derive_rsp(secret=kex_secret.hex(),
                                     hash_type=self.rsp_hash_type,
-                                    salt=rsp_ecdh_server_pub)
+                                    salt=kex_transcript.hex())
 
             if self.mount_shares:
                 try:

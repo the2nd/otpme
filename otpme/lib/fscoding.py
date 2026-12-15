@@ -50,8 +50,23 @@ METHOD_CODES = {
     'fsync': 29,
 }
 
+# The same calls with an offset (a length for truncate) of 64 bits. The
+# fields of the codes above are 32 bits wide, so nothing past 4 GiB in a
+# file could be read or written. Codes of their own and not wider
+# fields: a fsd that knows the old layout only would read half of a
+# wider field and write to the wrong place. It does not know these codes
+# and refuses them. They are sent only for a value that needs them,
+# anything below goes out as it always did.
+WIDE_METHOD_CODES = {
+    'read': 30,
+    'write': 31,
+    'truncate': 32,
+}
+WIDE_LIMIT = 0xFFFFFFFF
+
 # Reverse mapping for decoding
 CODE_TO_METHOD = {v: k for k, v in METHOD_CODES.items()}
+CODE_TO_METHOD.update({v: k for k, v in WIDE_METHOD_CODES.items()})
 
 def _encode_string(s: str) -> bytes:
     """Encode a string with length prefix"""
@@ -116,6 +131,22 @@ def _decode_int(data: bytes, offset: int) -> Tuple[Optional[int], int]:
         raise ValueError(f"Failed to unpack int: {e}") from e
     offset += 4
     return i if has_value else None, offset
+
+def _encode_fh(fh: Optional[int]) -> bytes:
+    """ The handle of an open file, at the end of read, write, fsync and
+    release. Nothing without one: a fsd from before handles reads the
+    fields of a method and nothing after them, and gets none anyway --
+    its open() answers 0, and 0 is sent as none. """
+    if not fh:
+        return b''
+    return struct.pack('!Q', fh)
+
+def _decode_fh(data: bytes, offset: int) -> Optional[int]:
+    """ The handle _encode_fh() put at <offset>, None if there is none:
+    a client from before handles sends none. """
+    if len(data) < offset + 8:
+        return None
+    return struct.unpack('!Q', data[offset:offset+8])[0] or None
 
 def _encode_float(f: Optional[float]) -> bytes:
     """Encode a float (nullable)"""
@@ -186,18 +217,30 @@ def _decode_list_strings(data: bytes, offset: int) -> Tuple[Optional[List[str]],
 
 # Encoding functions for each method
 
-def encode_read(path: str, size: int, offset: int) -> bytes:
+def encode_read(path: str, size: int, offset: int, fh: Optional[int] = None) -> bytes:
     """Encode read method call"""
-    packet = struct.pack('!B', METHOD_CODES['read'])
-    packet += _encode_string(path)
-    packet += struct.pack('!II', size, offset)
+    if offset > WIDE_LIMIT:
+        packet = struct.pack('!B', WIDE_METHOD_CODES['read'])
+        packet += _encode_string(path)
+        packet += struct.pack('!IQ', size, offset)
+    else:
+        packet = struct.pack('!B', METHOD_CODES['read'])
+        packet += _encode_string(path)
+        packet += struct.pack('!II', size, offset)
+    packet += _encode_fh(fh)
     return packet
 
-def encode_write(path: str, offset: int) -> bytes:
+def encode_write(path: str, offset: int, fh: Optional[int] = None) -> bytes:
     """Encode write method call"""
-    packet = struct.pack('!B', METHOD_CODES['write'])
-    packet += _encode_string(path)
-    packet += struct.pack('!I', offset)
+    if offset > WIDE_LIMIT:
+        packet = struct.pack('!B', WIDE_METHOD_CODES['write'])
+        packet += _encode_string(path)
+        packet += struct.pack('!Q', offset)
+    else:
+        packet = struct.pack('!B', METHOD_CODES['write'])
+        packet += _encode_string(path)
+        packet += struct.pack('!I', offset)
+    packet += _encode_fh(fh)
     return packet
 
 def encode_chmod(path: str, mode: int) -> bytes:
@@ -254,10 +297,11 @@ def encode_open(path: str, flags: int) -> bytes:
     packet += struct.pack('!I', flags)
     return packet
 
-def encode_release(path: str) -> bytes:
+def encode_release(path: str, fh: Optional[int] = None) -> bytes:
     """Encode release method call"""
     packet = struct.pack('!B', METHOD_CODES['release'])
     packet += _encode_string(path)
+    packet += _encode_fh(fh)
     return packet
 
 def encode_access(path: str, amode: int) -> bytes:
@@ -308,16 +352,22 @@ def encode_symlink(target: str, source: str) -> bytes:
 
 def encode_truncate(path: str, length: int) -> bytes:
     """Encode truncate method call"""
+    if length > WIDE_LIMIT:
+        packet = struct.pack('!B', WIDE_METHOD_CODES['truncate'])
+        packet += _encode_string(path)
+        packet += struct.pack('!Q', length)
+        return packet
     packet = struct.pack('!B', METHOD_CODES['truncate'])
     packet += _encode_string(path)
     packet += struct.pack('!I', length)
     return packet
 
-def encode_fsync(path: str, datasync: int) -> bytes:
+def encode_fsync(path: str, datasync: int, fh: Optional[int] = None) -> bytes:
     """Encode fsync method call"""
     packet = struct.pack('!B', METHOD_CODES['fsync'])
     packet += _encode_string(path)
     packet += struct.pack('!B', 1 if datasync else 0)
+    packet += _encode_fh(fh)
     return packet
 
 def encode_unlink(path: str) -> bytes:
@@ -397,7 +447,8 @@ def decode_read(data: bytes) -> dict:
         size, offset_val = struct.unpack('!II', data[offset:offset+8])
     except struct.error as e:
         raise ValueError(f"Failed to unpack read: {e}") from e
-    return {'path': path, 'size': size, 'offset': offset_val}
+    fh = _decode_fh(data, offset + 8)
+    return {'path': path, 'size': size, 'offset': offset_val, 'fh': fh}
 
 def decode_write(data: bytes) -> dict:
     """Decode write method call"""
@@ -407,7 +458,40 @@ def decode_write(data: bytes) -> dict:
         offset_val = struct.unpack('!I', data[offset:offset+4])[0]
     except struct.error as e:
         raise ValueError(f"Failed to unpack write: {e}") from e
-    return {'path': path, 'offset': offset_val}
+    fh = _decode_fh(data, offset + 4)
+    return {'path': path, 'offset': offset_val, 'fh': fh}
+
+def decode_read_wide(data: bytes) -> dict:
+    """Decode read method call with a 64 bit offset"""
+    offset = 1  # Skip method code
+    path, offset = _decode_string(data, offset)
+    try:
+        size, offset_val = struct.unpack('!IQ', data[offset:offset+12])
+    except struct.error as e:
+        raise ValueError(f"Failed to unpack read: {e}") from e
+    fh = _decode_fh(data, offset + 12)
+    return {'path': path, 'size': size, 'offset': offset_val, 'fh': fh}
+
+def decode_write_wide(data: bytes) -> dict:
+    """Decode write method call with a 64 bit offset"""
+    offset = 1  # Skip method code
+    path, offset = _decode_string(data, offset)
+    try:
+        offset_val = struct.unpack('!Q', data[offset:offset+8])[0]
+    except struct.error as e:
+        raise ValueError(f"Failed to unpack write: {e}") from e
+    fh = _decode_fh(data, offset + 8)
+    return {'path': path, 'offset': offset_val, 'fh': fh}
+
+def decode_truncate_wide(data: bytes) -> dict:
+    """Decode truncate method call with a 64 bit length"""
+    offset = 1  # Skip method code
+    path, offset = _decode_string(data, offset)
+    try:
+        length = struct.unpack('!Q', data[offset:offset+8])[0]
+    except struct.error as e:
+        raise ValueError(f"Failed to unpack truncate: {e}") from e
+    return {'path': path, 'length': length}
 
 def decode_chmod(data: bytes) -> dict:
     """Decode chmod method call"""
@@ -482,7 +566,7 @@ def decode_release(data: bytes) -> dict:
     """Decode release method call"""
     offset = 1  # Skip method code
     path, offset = _decode_string(data, offset)
-    return {'path': path}
+    return {'path': path, 'fh': _decode_fh(data, offset)}
 
 def decode_access(data: bytes) -> dict:
     """Decode access method call"""
@@ -551,7 +635,8 @@ def decode_fsync(data: bytes) -> dict:
         datasync = struct.unpack('!B', data[offset:offset+1])[0]
     except struct.error as e:
         raise ValueError(f"Failed to unpack fsync: {e}") from e
-    return {'path': path, 'datasync': datasync}
+    fh = _decode_fh(data, offset + 1)
+    return {'path': path, 'datasync': datasync, 'fh': fh}
 
 def decode_unlink(data: bytes) -> dict:
     """Decode unlink method call"""
@@ -691,6 +776,9 @@ DECODE_FUNCTIONS = {
     METHOD_CODES['listxattr']: decode_listxattr,
     METHOD_CODES['removexattr']: decode_removexattr,
     METHOD_CODES['mount']: decode_mount,
+    WIDE_METHOD_CODES['read']: decode_read_wide,
+    WIDE_METHOD_CODES['write']: decode_write_wide,
+    WIDE_METHOD_CODES['truncate']: decode_truncate_wide,
 }
 
 def decode_packet(data: bytes) -> Tuple[str, dict]:

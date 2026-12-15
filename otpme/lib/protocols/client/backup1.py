@@ -369,6 +369,42 @@ class OTPmeBackupP1(OTPmeFsClient1):
 
         return status
 
+    def _send_ahead(self, command, command_args, binary_data=None):
+        """ Send a request and do not wait for its answer, see
+        _BackupSender: the answers come in the order of the requests,
+        recv_ahead() reads them. As send() does it, through the
+        connection. """
+        return self.connection.send_request(command=command,
+                                            command_args=command_args,
+                                            binary_data=binary_data,
+                                            encrypt_request=False,
+                                            encode_request=False,
+                                            compress_request=False)
+
+    def recv_ahead(self, pending):
+        """ (status, response) of a request of _send_ahead(). """
+        status, \
+        status_code, \
+        response, \
+        binary_data = self.connection.recv_response(pending)
+        return status, response
+
+    def send_blocks_exist(self, hashes):
+        """ Whether the server has the blocks of <hashes>: the answer is
+        a list of True and False in their order. A server that does not
+        know the command answers with status False. """
+        return self._send_ahead("blocks_exist", {'hashes': list(hashes)})
+
+    def send_store_items(self, snap_name, items, data):
+        """ Blocks to store and entries to write, in one request: <items>
+        are ["block", h, length], whose blob is the next <length> bytes of
+        <data>, and ["entry", path, metadata]. """
+        command_args = {
+                        'snap_name'     : snap_name,
+                        'items'         : items,
+                    }
+        return self._send_ahead("store_items", command_args, binary_data=data)
+
     def store_block(self, h, blob):
         command_args = {
                         'h'     : h,
@@ -412,6 +448,93 @@ class OTPmeBackupP1(OTPmeFsClient1):
 
         return binary_data
 
+    def retrieve_blocks(self, hashes):
+        """ (blob, None) or (None, error) per block, for the first ones
+        of <hashes>: the server may send fewer, see
+        BackupServer.retrieve_blocks(). A server that does not know the
+        command raises. """
+        command_args = {
+                        'hashes' : list(hashes),
+                    }
+        binary_data = None
+        try:
+            status, \
+            status_code, \
+            response, \
+            binary_data = self.send(command="retrieve_blocks",
+                                    command_args=command_args)
+        except Exception as e:
+            config.raise_exception()
+            status = False
+            response = str(e)
+        return self._retrieve_blocks_result(hashes, status, response,
+                                            binary_data=binary_data)
+
+    def send_retrieve_blocks(self, hashes):
+        """ Send retrieve_blocks and do not wait for the answer: a
+        restore asks for the next blocks while the answer to the last
+        request is on its way (_RestorePipeline). The answers come in
+        the order of the requests, see send_request(). """
+        command_args = {
+                        'hashes' : list(hashes),
+                    }
+        # As send() does it: the request goes through the connection.
+        return self.connection.send_request(command="retrieve_blocks",
+                                            command_args=command_args,
+                                            encrypt_request=False,
+                                            encode_request=False,
+                                            compress_request=False)
+
+    def recv_retrieve_blocks(self, hashes, pending):
+        """ The answer to send_retrieve_blocks(), as retrieve_blocks()
+        gives it. """
+        status, \
+        status_code, \
+        response, \
+        binary_data = self.connection.recv_response(pending)
+        return self._retrieve_blocks_result(hashes, status, response,
+                                            binary_data=binary_data)
+
+    @staticmethod
+    def _retrieve_blocks_result(hashes, status, response, binary_data):
+        """ The blocks of an answer to retrieve_blocks, checked. """
+        if status is False:
+            config.raise_exception()
+            raise OTPmeException(response)
+
+        try:
+            lengths = response['lengths']
+            errors = response['errors']
+        except (TypeError, KeyError) as e:
+            msg = _("Invalid response to retrieve_blocks: {error}")
+            msg = msg.format(error=e)
+            raise OTPmeException(msg) from e
+        if binary_data is None:
+            binary_data = b""
+        if not lengths or len(lengths) > len(hashes):
+            msg = _("Invalid response to retrieve_blocks: {count} blocks for {asked}")
+            msg = msg.format(count=len(lengths), asked=len(hashes))
+            raise OTPmeException(msg)
+        blocks = []
+        offset = 0
+        for i, length in enumerate(lengths):
+            if length is None:
+                error = errors.get(str(i)) or _("Block not sent.")
+                blocks.append((None, error))
+                continue
+            blob = binary_data[offset:offset+length]
+            if len(blob) != length:
+                msg = _("Invalid response to retrieve_blocks: data ends before block {index}")
+                msg = msg.format(index=i)
+                raise OTPmeException(msg)
+            offset += length
+            blocks.append((blob, None))
+        if offset != len(binary_data):
+            msg = _("Invalid response to retrieve_blocks: {count} bytes left over")
+            msg = msg.format(count=len(binary_data) - offset)
+            raise OTPmeException(msg)
+        return blocks
+
     def set_entry_metadata(self, snap_name, path, metadata):
         command_args = {
                         'snap_name'     : snap_name,
@@ -433,7 +556,8 @@ class OTPmeBackupP1(OTPmeFsClient1):
             config.raise_exception()
             raise OTPmeException(response)
 
-        return status
+        # What could not be set. An older backupd answers nothing.
+        return response or []
 
     def set_dirs_metadata(self, snap_name, dir_entries):
         command_args = {
@@ -455,7 +579,9 @@ class OTPmeBackupP1(OTPmeFsClient1):
             config.raise_exception()
             raise OTPmeException(response)
 
-        return status
+        # [rel_path, problem] of the directories whose metadata could not
+        # be stored. An older backupd answers nothing.
+        return response or []
 
     def snap_dir(self, snap_name):
         command_args = {
@@ -631,6 +757,46 @@ class OTPmeBackupP1(OTPmeFsClient1):
 
         return int(response)
 
+    def open_ctime_cursor(self, snap_name):
+        command_args = {
+                        'snap_name'     : snap_name,
+                    }
+        try:
+            status, \
+            status_code, \
+            response, \
+            binary_data = self.send(command="open_ctime_cursor",
+                                    command_args=command_args)
+        except Exception as e:
+            config.raise_exception()
+            status = False
+            response = str(e)
+
+        if status is False:
+            config.raise_exception()
+            raise OTPmeException(response)
+
+    def next_ctimes(self, count=50000):
+        command_args = {
+                        'count'         : count,
+                    }
+        try:
+            status, \
+            status_code, \
+            response, \
+            binary_data = self.send(command="next_ctimes",
+                                    command_args=command_args)
+        except Exception as e:
+            config.raise_exception()
+            status = False
+            response = str(e)
+
+        if status is False:
+            config.raise_exception()
+            raise OTPmeException(response)
+
+        return binary_data or b""
+
     def get_snap_index_chunk(self, snap_name, offset, chunk_size):
         command_args = {
                         'snap_name'     : snap_name,
@@ -698,11 +864,13 @@ class OTPmeBackupP1(OTPmeFsClient1):
 
         return response
 
-    def finalize_snapshot(self, name, total_bytes=0, stored_bytes=0):
+    def finalize_snapshot(self, name, total_bytes=0, stored_bytes=0,
+        not_backed_up=0):
         command_args = {
                         'name'          : name,
                         'total_bytes'   : total_bytes,
                         'stored_bytes'  : stored_bytes,
+                        'not_backed_up' : not_backed_up,
                     }
         try:
             status, \

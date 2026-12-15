@@ -13,6 +13,10 @@ import fnmatch
 import posix1e
 import hashlib
 import tempfile
+import threading
+import collections
+import concurrent.futures
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 import time
@@ -40,7 +44,14 @@ _SNAP_CTIME_OFFSET = 19
 #   1: snapshot membership in the snap_entries table
 #   2: extended attributes in the index entry
 #   3: chunk IDs are keyed with the repository key, not a plain hash
-_SNAP_SCHEMA_VERSION = 3
+#   4: the length fields of an entry and the number of chunk IDs are 4
+#      bytes, not 2: a file of 2048 chunks (8 GiB) and more did not fit,
+#      and the backup broke off. Schema 3 is migrated, see
+#      _migrate_snap_schema_4().
+_SNAP_SCHEMA_VERSION = 4
+# Entries a block of the migration to schema 4 rewrites. Each block is
+# one transaction, so the WAL holds no more than that.
+_SNAP_MIGRATION_BLOCK = 500000
 
 # Extended attributes the ACL handling covers already.
 _ACL_XATTRS = (
@@ -57,21 +68,73 @@ def _entry_ctime(val):
     return struct.unpack_from('>d', val, _SNAP_CTIME_OFFSET)[0]
 
 
+# What a backup to a remote server gets of the snapshot before, see
+# BackupServer.next_ctimes(): per path a digest of it and its ctime.
+_CTIME_RECORD = struct.Struct('>16sd')
+# The ctime of an entry it cannot be read from: no file has it.
+_NO_CTIME = -1.0
+
+
+def _path_digest(key) -> bytes:
+    """ The digest of a path (an entry key) in a _CTIME_RECORD. The key
+    is the encrypted path already, so this gives nothing away; it is
+    only shorter (410 bytes on average on a real repository). """
+    if isinstance(key, str):
+        key = key.encode()
+    return hashlib.blake2b(key, digest_size=16).digest()
+
+
 def _entry_chunk_hashes(val):
     """Extract the chunk IDs from a binary snap-index entry without full parse."""
     if val[0] != _SNAP_TYPE_IDS['file']:
         return []
     off = _SNAP_HEADER_SIZE
-    extra_len = struct.unpack_from('>H', val, off)[0]
-    off += 2
-    if extra_len < 3:
+    extra_len = struct.unpack_from('>I', val, off)[0]
+    off += 4
+    if extra_len < 5:
         return []
-    num_hashes, hash_len = struct.unpack_from('>HB', val, off)
+    num_hashes, hash_len = struct.unpack_from('>IB', val, off)
     if num_hashes == 0 or hash_len == 0:
         return []
-    off += 3
+    off += 5
     return [val[off + i:off + i + hash_len].hex()
             for i in range(0, num_hashes * hash_len, hash_len)]
+
+
+def _entry_v3_to_v4(val):
+    """Rewrite a snap-index entry of schema 3 in the format of schema 4.
+
+    Schema 3: header | extra_len(H) | extra | acl_len(H) | acl |
+    default_acl_len(H) | default_acl | xattrs_len(I) | xattrs, the extra
+    of a file being count(H) hash_len(B) and the chunk IDs. Schema 4 has
+    the same with I for each H. An entry of an old snapshot may end
+    after the ACL: the fields it lacks come out empty, as the parser
+    takes them. One too short to parse stays as it is.
+    """
+    if len(val) < _SNAP_HEADER_SIZE + 2:
+        return val
+    off = _SNAP_HEADER_SIZE
+    parts = [val[:off]]
+    extra_len = struct.unpack_from('>H', val, off)[0]
+    off += 2
+    extra = val[off:off + extra_len]
+    off += extra_len
+    if val[0] == _SNAP_TYPE_IDS['file'] and len(extra) >= 3:
+        num_hashes, hash_len = struct.unpack_from('>HB', extra)
+        extra = struct.pack('>IB', num_hashes, hash_len) + extra[3:]
+    parts.append(struct.pack('>I', len(extra)) + extra)
+    # ACL and default ACL.
+    for _field in range(2):
+        if off + 2 <= len(val):
+            field_len = struct.unpack_from('>H', val, off)[0]
+            off += 2
+            parts.append(struct.pack('>I', field_len) + val[off:off + field_len])
+            off += field_len
+        else:
+            parts.append(struct.pack('>I', 0))
+    # The extended attributes had 4 bytes already.
+    parts.append(val[off:])
+    return b''.join(parts)
 
 
 
@@ -167,7 +230,7 @@ Architecture
 
   The server never sees plaintext: it stores blobs the client encrypted and
   never computes a chunk ID itself.  The client in turn leaves the storage
-  layout to the server, with one exception -- it reads the snap-index of the
+  layout to the server, with one exception -- it reads the ctimes of the
   previous snapshot to find out what changed, see _open_prev_index().
 
 Storage layout
@@ -260,11 +323,99 @@ COMPLETE_MARKER_MODE = 0o644
 # repository, so who gets to them gets nothing but ciphertext.
 PACKS_DIR_MODE = 0o711
 PACK_FILE_MODE = 0o644
+# The kernel is told to write the active pack to the disk each time this
+# much more of it is written, without waiting for it, see
+# BackupServer._start_writeback().
+PACK_WRITEBACK_BYTES = 32 * 1024 * 1024
 
 KDF_ITERATIONS = 600_000
-COMPRESS_LEVEL = 6                  # zlib 1-9 (6 = good balance)
+# zlib 1-9. Level 1 instead of 6: half the CPU of the client and 52
+# instead of 44 MiB/s with 43,000 small files of /usr/share/locale, for
+# 10.5% more in the packs there (264 instead of 239 MB); the same with
+# data compressed already (otpme-host1, 2026-12-13). With large files
+# that compress the backup waited for zlib at its end. Only new blocks:
+# the level is not stored, a repository holds blocks of either.
+COMPRESS_LEVEL = 1
+# A block larger than twice this is compressed only if this much of its
+# start compresses to less than COMPRESS_PROBE_RATIO of it, see
+# BackupClient.encrypt_block().
+COMPRESS_PROBE_SIZE = 64 * 1024
+COMPRESS_PROBE_RATIO = 0.98
 FLAG_RAW       = b'\x00'           # stored uncompressed
 FLAG_ZLIB      = b'\x01'           # stored zlib-compressed
+
+# A restore decrypts, decompresses and checks the blocks in a thread,
+# while the main thread fetches the next ones (see _RestorePipeline).
+# AES-GCM, zlib and the HMAC let go of the GIL, but each thread more takes
+# it from the main thread after each TLS record it reads: four threads
+# were slower than one, 92 against 104 MiB/s for large files, and none
+# at all 70 MiB/s, nothing fetched while decrypting (otpme-host1, 4
+# cores, /var/cache/apt, 2026-12-13).
+RESTORE_WORKERS = 1
+# Files from this size on are written by a thread of their own, smaller
+# ones by the main thread. Handing a small file to a thread cost more
+# than writing it: 43,000 files of /usr/share/locale came at 48 MiB/s
+# written by the main thread, 44 with four writers, 33 with one. A large
+# file written by the main thread stops the fetching: 98 MiB/s, 104 with
+# a writer (2026-12-13). Where between the two the line is best is not
+# measured.
+RESTORE_WRITE_THREAD_SIZE = 1024 * 1024
+# Blocks fetched and not written yet, at most, by number and by size.
+RESTORE_WINDOW = 256
+RESTORE_WINDOW_BYTES = 64 * 1024 * 1024
+# Blocks asked for in one request (retrieve_blocks()), at most. The
+# server stops after RETRIEVE_BLOCKS_BYTES and the rest is asked for
+# again.
+RETRIEVE_BLOCKS_MAX = 64
+RETRIEVE_BLOCKS_BYTES = 16 * 1024 * 1024
+# Requests of retrieve_blocks on the connection at once, the one whose
+# answer is read included (_RestorePipeline._send()). OTPmeFS reads a
+# file in a row with READ_AHEAD_DEPTH = 2 as well.
+RETRIEVE_AHEAD = 2
+# What a stored block has beside the data, at most: the flag, the nonce
+# and the tag of AES-GCM (encrypt_block()).
+BLOB_OVERHEAD = len(FLAG_RAW) + NONCE_SIZE + 16
+# A backup asks whether blocks are there several at a time
+# (blocks_exist()), up to this many, or as many as hold this much data,
+# see _BackupSender.
+BLOCKS_EXIST_MAX = 256
+BLOCKS_EXIST_BYTES = 16 * 1024 * 1024
+# Requests of blocks_exist on the connection at once, the one whose answer
+# is read included.
+BLOCKS_EXIST_AHEAD = 2
+# Requests sent and not answered yet, at most, by number and by the size
+# of the blocks in them.
+BACKUP_AHEAD_MAX = 1024
+BACKUP_AHEAD_BYTES = 32 * 1024 * 1024
+# The blocks to store and the entries to write go to the server several
+# in one request (store_items()), up to this many, or until the blocks
+# hold this much. One request for each was half of the time of a backup
+# of small files: its JSON, its TLS record, its answer (py-spy,
+# 2026-12-13).
+STORE_ITEMS_MAX = 256
+STORE_ITEMS_BYTES = 4 * 1024 * 1024
+# Blocks of this backup already sent to be stored, the last ones: the
+# same block twice within what is on its way is sent once.
+BACKUP_RECENT_BLOCKS = 4096
+# Threads of a backup that hash, compress and encrypt the blocks. The
+# HMAC and zlib let other threads run while they work: 3.5 and 3.7 times
+# as much with 4 threads as with one (2026-12-13). In one thread they
+# were 41% of a backup of large files and 62% of one of small files
+# (otpme-host1, py-spy).
+BACKUP_WORKERS = 4
+# The ID of a block is made by threads of its own, apart from those that
+# encrypt: behind the blocks waiting to be compressed it came late, and
+# the backup waited for it, a third of the time (py-spy, 2026-12-13). A
+# block smaller than BACKUP_HASH_INLINE is hashed right away: handing it
+# to a thread takes about 2 us, and below 2 KiB the HMAC does not let
+# other threads run. With all blocks below 256 KiB hashed right away,
+# that was 15% of a backup of 43,000 small files, in the one thread that
+# reads the files (otpme-host1, py-spy, 2026-12-13).
+BACKUP_HASH_WORKERS = 2
+BACKUP_HASH_INLINE = 4096
+# Blocks given to the threads to compress and encrypt and not sent yet,
+# at most, by the size of their data.
+BACKUP_ENCRYPT_BYTES = 32 * 1024 * 1024
 
 logger = config.logger
 
@@ -366,6 +517,144 @@ def encrypt_path(siv: AESSIV, rel_path: str) -> str:
     return '/'.join(enc_parts)
 
 
+# Directories _PathCache keeps. A backup goes depth first, so the
+# directories above the current path are always in it.
+PATH_CACHE_SIZE = 4096
+
+
+class _PathCache:
+    """ encrypt_path() with the directories kept.
+
+    encrypt_path() encrypts each path from the top, one AES-SIV per
+    component, for each file again: the same directories over and over.
+    That was 20% of an incremental backup of 406,000 files (py-spy,
+    2026-12-12), 39 us per path of /usr; with the directories kept it
+    is 5.4 us. The result is the same: AES-SIV is deterministic, and the
+    ciphertext of a directory is what its children are encrypted with.
+
+    decrypt() is decrypt_path() the same way, for a restore: 9% of the
+    main thread of a restore of 43,000 small files. A directory that is
+    kept was authenticated by AES-SIV when it was decrypted, and it is
+    the same ciphertext again.
+
+    The lock is for the mount (protocols/client/backup1.py), which
+    encrypts with it as well. FUSE runs it with one thread today
+    (nothreads=True in fuse.py); the lock costs next to nothing.
+    """
+    def __init__(self, siv: AESSIV, size: int = None):
+        self.siv = siv
+        self.size = size or PATH_CACHE_SIZE
+        self.lock = threading.Lock()
+        # Path of a directory -> (encrypted path, raw ciphertext of its
+        # last component), least recently used first.
+        self.dirs = collections.OrderedDict()
+        # The same for decrypt(): encrypted path of a directory ->
+        # (path, raw ciphertext of its last component).
+        self.dec_dirs = collections.OrderedDict()
+
+    def _encrypt(self, name: str, parent_ct: bytes):
+        ct = self.siv.encrypt(name.encode('utf-8'), [parent_ct])
+        enc = _base64.urlsafe_b64encode(ct).rstrip(b'=').decode('ascii')
+        return enc, ct
+
+    def _dir(self, path: str):
+        """ (encrypted path, ciphertext) of a directory. """
+        hit = self.dirs.get(path)
+        if hit is not None:
+            self.dirs.move_to_end(path)
+            return hit
+        # Up to the first one that is known, without recursion: a path
+        # may have thousands of components.
+        missing = [path]
+        known = ("", b"")
+        while True:
+            parent, sep, _name = missing[-1].rpartition('/')
+            if not sep:
+                break
+            hit = self.dirs.get(parent)
+            if hit is not None:
+                self.dirs.move_to_end(parent)
+                known = hit
+                break
+            missing.append(parent)
+        enc_parent, parent_ct = known
+        for dir_path in reversed(missing):
+            name = dir_path.rpartition('/')[2]
+            enc, ct = self._encrypt(name, parent_ct)
+            if enc_parent:
+                enc = f"{enc_parent}/{enc}"
+            self.dirs[dir_path] = (enc, ct)
+            enc_parent, parent_ct = enc, ct
+        while len(self.dirs) > self.size:
+            self.dirs.popitem(last=False)
+        return enc_parent, parent_ct
+
+    def encrypt(self, rel_path: str) -> str:
+        """ The same as encrypt_path(). """
+        if not rel_path or rel_path == '.':
+            return rel_path
+        rel_path = rel_path.strip('/')
+        if not rel_path:
+            return '.'
+        parent, sep, name = rel_path.rpartition('/')
+        if not sep:
+            return self._encrypt(name, b'')[0]
+        with self.lock:
+            enc_parent, parent_ct = self._dir(parent)
+        enc = self._encrypt(name, parent_ct)[0]
+        return f"{enc_parent}/{enc}"
+
+    def _decrypt(self, enc: str, parent_ct: bytes):
+        padded = enc + '=' * (-len(enc) % 4)
+        ct = _base64.urlsafe_b64decode(padded.encode('ascii'))
+        name = self.siv.decrypt(ct, [parent_ct]).decode('utf-8')
+        return name, ct
+
+    def _dec_dir(self, enc_path: str):
+        """ (path, ciphertext) of an encrypted directory. """
+        hit = self.dec_dirs.get(enc_path)
+        if hit is not None:
+            self.dec_dirs.move_to_end(enc_path)
+            return hit
+        missing = [enc_path]
+        known = ("", b"")
+        while True:
+            parent, sep, _name = missing[-1].rpartition('/')
+            if not sep:
+                break
+            hit = self.dec_dirs.get(parent)
+            if hit is not None:
+                self.dec_dirs.move_to_end(parent)
+                known = hit
+                break
+            missing.append(parent)
+        path, parent_ct = known
+        for enc_dir in reversed(missing):
+            enc = enc_dir.rpartition('/')[2]
+            # Raises for one that does not decrypt, and nothing of it
+            # is kept then.
+            name, ct = self._decrypt(enc, parent_ct)
+            if path:
+                name = f"{path}/{name}"
+            self.dec_dirs[enc_dir] = (name, ct)
+            path, parent_ct = name, ct
+        while len(self.dec_dirs) > self.size:
+            self.dec_dirs.popitem(last=False)
+        return path, parent_ct
+
+    def decrypt(self, enc_path: str) -> str:
+        """ The same as decrypt_path(). """
+        if not enc_path or enc_path == '.':
+            return enc_path
+        parent, sep, enc = enc_path.rpartition('/')
+        if not sep:
+            return self._decrypt(enc, b'')[0]
+        with self.lock:
+            path, parent_ct = self._dec_dir(parent)
+        name = self._decrypt(enc, parent_ct)[0]
+        return f"{path}/{name}"
+
+
 def decrypt_path(siv: AESSIV, enc_path: str) -> str:
     """Decrypt a full encrypted relative path, component by component."""
     if not enc_path or enc_path == '.':
@@ -422,42 +711,80 @@ def _format_duration(elapsed: float) -> str:
     return f"{elapsed:.1f}s"
 
 
+def _relative(path: str, start: str) -> str:
+    """ os.path.relpath(path, start) for a path below <start>.
+
+    relpath() makes both absolute first, with a getcwd() each, for every
+    entry: 5 s of an incremental backup of 406,000 files and 6.5% of a
+    restore of 43,000 (py-spy, 2026-12-12). A path from _walk() or from
+    the snapshot starts with <start> already, and what follows is cut
+    off. Only when it is the same as relpath() would give: no empty,
+    "." or ".." component; anything else goes to relpath().
+    """
+    if path == start:
+        return "."
+    prefix = start if start.endswith("/") else f"{start}/"
+    if path.startswith(prefix):
+        rest = path[len(prefix):]
+        parts = rest.split("/")
+        if "" not in parts and "." not in parts and ".." not in parts:
+            return rest
+    return os.path.relpath(path, start)
+
+
 def _format_rate(nbytes: int, elapsed: float) -> str:
     """Bytes per second as MiB/s, like the sizes of _format_size()."""
     rate = nbytes / max(elapsed, 0.001) / 1024 ** 2
     return f"{rate:.1f} MiB/s"
 
 
+# Errors that mean "there is none": no ACL or attribute, or a file
+# system that has no ACLs or extended attributes. Any other error of
+# reading or setting one raises: stored as "none" or left unsaid, a
+# backup or restore lost the permissions of a file without a word.
+_NO_ACL_ERRNOS = (errno.ENOTSUP, errno.ENODATA)
+
 def _get_acl_text(path: str) -> Optional[str]:
+    """Return the access ACL as text, None if it has none beyond the
+    mode bits. Raises OSError if it cannot be read."""
     try:
         acl = posix1e.ACL(file=path)
-        # Only return ACL text if it contains extended entries (named user/group/mask).
-        # Minimal ACLs (user::, group::, other::) are already covered by mode bits.
-        has_extended = any(
-            e.tag_type in (posix1e.ACL_USER, posix1e.ACL_GROUP, posix1e.ACL_MASK)
-            for e in acl
-        )
-        if not has_extended:
+    except OSError as exc:
+        if exc.errno in _NO_ACL_ERRNOS:
             return None
-        return acl.to_any_text(options=posix1e.TEXT_NUMERIC_IDS).decode()
-    except (OSError, IOError):
+        raise
+    # Only return ACL text if it contains extended entries (named user/group/mask).
+    # Minimal ACLs (user::, group::, other::) are already covered by mode bits.
+    has_extended = any(
+        e.tag_type in (posix1e.ACL_USER, posix1e.ACL_GROUP, posix1e.ACL_MASK)
+        for e in acl
+    )
+    if not has_extended:
+        return None
+    return acl.to_any_text(options=posix1e.TEXT_NUMERIC_IDS).decode()
+
+def _read_tree_acl(path: str) -> Optional[str]:
+    """The ACL of a tree/ entry of the repository (tree mode), for a
+    restore or a mount. One that cannot be read is said in the log of
+    the backup server: there is no way to hand it to the client."""
+    try:
+        return _get_acl_text(path)
+    except OSError as exc:
+        logger.warning("Failed to read the ACL of %s: %s", path, exc)
         return None
 
 def _set_acl_text(path: str, acl_text: str) -> None:
-    try:
-        acl = posix1e.ACL(text=acl_text)
-        # Skip minimal ACLs — they only have user::, group::, other::
-        # and are already covered by chmod. Applying them can cause EINVAL.
-        has_extended = any(
-            e.tag_type in (posix1e.ACL_USER, posix1e.ACL_GROUP, posix1e.ACL_MASK)
-            for e in acl
-        )
-        if not has_extended:
-            return
-        acl.applyto(path)
-    except (OSError, IOError) as exc:
-        logger.debug("setacl %s: %s", path, exc)
-    return
+    """Apply an access ACL. Raises OSError if it cannot be set."""
+    acl = posix1e.ACL(text=acl_text)
+    # Skip minimal ACLs — they only have user::, group::, other::
+    # and are already covered by chmod. Applying them can cause EINVAL.
+    has_extended = any(
+        e.tag_type in (posix1e.ACL_USER, posix1e.ACL_GROUP, posix1e.ACL_MASK)
+        for e in acl
+    )
+    if not has_extended:
+        return
+    acl.applyto(path)
 
 def _get_xattrs(path: str) -> Optional[dict]:
     """Read the extended attributes of an entry.
@@ -474,9 +801,9 @@ def _get_xattrs(path: str) -> Optional[dict]:
     try:
         names = os.listxattr(path, follow_symlinks=False)
     except OSError as exc:
-        if exc.errno not in (errno.ENOTSUP, errno.ENODATA):
-            logger.debug("listxattr %s: %s", path, exc)
-        return None
+        if exc.errno in _NO_ACL_ERRNOS:
+            return None
+        raise
     xattrs = {}
     total = 0
     for x_name in names:
@@ -485,8 +812,10 @@ def _get_xattrs(path: str) -> Optional[dict]:
         try:
             value = os.getxattr(path, x_name, follow_symlinks=False)
         except OSError as exc:
-            logger.debug("getxattr %s %s: %s", path, x_name, exc)
-            continue
+            if exc.errno == errno.ENODATA:
+                # Removed since listxattr().
+                continue
+            raise
         total += len(x_name) + len(value)
         if total > _MAX_XATTR_BYTES:
             logger.warning("Extended attributes exceed %d bytes, storing "
@@ -502,7 +831,10 @@ def _set_xattrs(path: str, xattrs: dict) -> None:
 
     Values are hex, see _get_xattrs().  Has to run after chown(): that drops
     security.capability.
+
+    Sets all it can, then raises OSError naming those it could not set.
     """
+    failed = []
     for x_name in sorted(xattrs):
         try:
             value = bytes.fromhex(xattrs[x_name])
@@ -513,8 +845,9 @@ def _set_xattrs(path: str, xattrs: dict) -> None:
         try:
             os.setxattr(path, x_name, value, follow_symlinks=False)
         except OSError as exc:
-            logger.debug("setxattr %s %s: %s", path, x_name, exc)
-    return
+            failed.append(f"{x_name}: {exc.strerror}")
+    if failed:
+        raise OSError(", ".join(failed))
 
 def _pack_xattrs(xattrs: Optional[dict]) -> bytes:
     """Serialise extended attributes: name_len(2) name value_len(4) value."""
@@ -571,11 +904,11 @@ def _remove_acl(path: str, default: bool = False) -> None:
     try:
         os.removexattr(path, xattr_name)
     except OSError as exc:
-        if exc.errno in (errno.ENODATA, errno.ENOTSUP):
+        if exc.errno in _NO_ACL_ERRNOS:
             # There was none to begin with.
             return
-        logger.debug("removeacl %s: %s", path, exc)
-    return
+        # The old ACL is still there.
+        raise
 
 def _get_default_acl_text(path: str) -> Optional[str]:
     """Return the default ACL of a directory as single-line text.
@@ -584,37 +917,40 @@ def _get_default_acl_text(path: str) -> Optional[str]:
     template new entries below the directory inherit.  A minimal default ACL
     is kept as well -- unlike the access ACL it is not implied by the mode
     bits, so dropping it would change what gets inherited.  Returns None if
-    there is no default ACL.
+    there is no default ACL. Raises OSError if it cannot be read.
     """
     try:
         acl = posix1e.ACL(filedef=path)
-    except (OSError, IOError):
-        return None
+    except OSError as exc:
+        if exc.errno in _NO_ACL_ERRNOS:
+            return None
+        raise
     if not acl.valid():
         return None
     return acl.to_any_text(separator=b",",
                         options=posix1e.TEXT_NUMERIC_IDS).decode()
 
 def _set_default_acl_text(path: str, acl_text: str) -> None:
-    """Apply a default ACL (directories only)."""
-    try:
-        acl = posix1e.ACL(text=acl_text)
-        acl.applyto(path, posix1e.ACL_TYPE_DEFAULT)
-    except (OSError, IOError) as exc:
-        logger.debug("setdefaultacl %s: %s", path, exc)
-    return
+    """Apply a default ACL (directories only). Raises OSError if it
+    cannot be set."""
+    acl = posix1e.ACL(text=acl_text)
+    acl.applyto(path, posix1e.ACL_TYPE_DEFAULT)
 
 # ---------------------------------------------------------------------------
 # Directory walk (sorted, symlink-safe)
 # ---------------------------------------------------------------------------
 
-def _walk(path: str, excluded_dirs=None):
+def _walk(path: str, excluded_dirs=None, errors=None):
     """Yield (full_path, lstat_result) depth-first, directories before contents.
 
     excluded_dirs: if provided, a *mutable* list of absolute directory path
     prefixes (with trailing /).  The caller appends to this list between
     iterations; directories are not scanned until their turn comes, so
     newly-added exclusions take effect immediately.
+
+    errors: if provided, a list that gets (path, reason) of every path
+    that could not be read. A path that is gone is not one: a file that
+    was removed while the walk ran is not missing from the backup.
 
     Two-phase approach: directories are first yielded, then pushed as
     "pending scan" markers.  On the next pop the children are scanned,
@@ -636,8 +972,13 @@ def _walk(path: str, excluded_dirs=None):
             try:
                 children = sorted(os.scandir(dir_path),
                                   key=lambda e: e.name, reverse=True)
-            except (PermissionError, OSError) as exc:
+            except FileNotFoundError:
+                logger.debug("Gone before it was scanned: %s", dir_path)
+                continue
+            except OSError as exc:
                 logger.warning("Cannot scan %s: %s", dir_path, exc)
+                if errors is not None:
+                    errors.append((dir_path, str(exc)))
                 continue
             for child in children:
                 stack.append(child.path)
@@ -646,7 +987,13 @@ def _walk(path: str, excluded_dirs=None):
         # Phase 1: stat + yield.
         try:
             st = os.lstat(current)
-        except (FileNotFoundError, OSError):
+        except FileNotFoundError:
+            logger.debug("Gone before it was read: %s", current)
+            continue
+        except OSError as exc:
+            logger.warning("Cannot stat %s: %s", current, exc)
+            if errors is not None:
+                errors.append((current, str(exc)))
             continue
         yield current, st
         if stat.S_ISDIR(st.st_mode):
@@ -696,6 +1043,9 @@ class BackupServer:
         self._active_pack_fd    = None
         self._active_pack_id    = None
         self._active_pack_size  = 0
+        # Where the active pack was last given to the kernel to write,
+        # see _start_writeback().
+        self._writeback_from    = 0
         self._max_pack_size     = 512 * 1024 * 1024  # 512 MiB
         self._commit_interval = 100000  # commit every N puts
         self._pack_puts_since_commit = 0
@@ -756,16 +1106,20 @@ class BackupServer:
         if self._lock_count > 1:
             self._lock_count -= 1
             return
-        self._seal_active_pack()
-        self._close_pack_db()
-        if self._lock_fd is not None:
-            try:
-                fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
-                self._lock_fd.close()
-            except (OSError, IOError):
-                pass
-            self._lock_fd = None
-        self._lock_count = 0
+        try:
+            # A failed sync gives up the index changes and raises, see
+            # _sync_active_pack(). The lock is released all the same.
+            self._seal_active_pack()
+            self._close_pack_db()
+        finally:
+            if self._lock_fd is not None:
+                try:
+                    fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+                    self._lock_fd.close()
+                except (OSError, IOError):
+                    pass
+                self._lock_fd = None
+            self._lock_count = 0
 
     def _load_mode(self):
         """Read repository mode from mode file, default to 'pack'."""
@@ -786,6 +1140,17 @@ class BackupServer:
                     "JOIN snap_entries se ON se.entry_id = e.entry_id "
                     "WHERE e.key = ? AND se.snap_id = ? "
                     "ORDER BY e.entry_id DESC LIMIT 1")
+    # The ctime of each entry of a snapshot, see next_ctimes(). By
+    # entry_id, the order of the primary key of snap_entries: by path,
+    # as _SNAP_ITER_SQL has it, SQLite sorted all rows of the snapshot
+    # in a temporary B-tree before it gave the first one -- 4.8 GB for
+    # the 14.5 million paths of a node backup (2026-12-12).
+    _SNAP_CTIMES_SQL = ("SELECT e.key, "
+                    f"substr(e.value, {_SNAP_CTIME_OFFSET + 1}, 8) "
+                    "FROM snap_entries se "
+                    "JOIN entries e ON e.entry_id = se.entry_id "
+                    "WHERE se.snap_id = ? "
+                    "ORDER BY se.entry_id")
 
     def _connect_snap_db_ro(self) -> sqlite3.Connection:
         """Open a read-only connection to the snap-index.
@@ -948,32 +1313,105 @@ class BackupServer:
         else:
             self._active_pack_size = 0
             self.inode_count += 1
+        self._writeback_from = self._active_pack_size
         self._active_pack_fd = open(p, 'ab')
         os.chmod(p, PACK_FILE_MODE)
 
+    def _start_writeback(self) -> None:
+        """ Have the kernel write what was written to the active pack
+        since the last time, and not wait for it.
+
+        Left alone, the kernel starts writing only when 10% of the memory
+        is not written yet (vm.dirty_background_ratio): 600 MB on a
+        backup server with 6 GB, more than the 512 MiB of a pack. The
+        fsync() when a pack was full (_rotate_pack()) wrote all of it then,
+        and backupd read nothing from the client for 1.5 to 2 s, three
+        times in a backup of 1.6 GiB: 72 MiB/s on a link of 111
+        (otpme-bserver1, ss, 2026-12-13).
+
+        POSIX_FADV_DONTNEED starts writing the pages and drops them from
+        the cache once written, as PostgreSQL does where it has no
+        sync_file_range(), which Python lacks. A backup server does not
+        read back what it just wrote. Only a hint: the fsync() before
+        each commit of the index stays, and says whether it reached the
+        disk.
+        """
+        start = self._writeback_from
+        self._writeback_from = self._active_pack_size
+        if not hasattr(os, "posix_fadvise"):
+            return
+        try:
+            self._active_pack_fd.flush()
+            os.posix_fadvise(self._active_pack_fd.fileno(), start,
+                            self._active_pack_size - start,
+                            os.POSIX_FADV_DONTNEED)
+        except OSError as e:
+            logger.debug("Failed to start writing pack %06x: %s",
+                        self._active_pack_id, e)
+
     def _rotate_pack(self) -> None:
         """Close the active pack and open a new one."""
-        if self._active_pack_fd is not None:
-            self._active_pack_fd.close()
-            self._active_pack_fd = None
+        # Synced like any other: the next commit of the index names the
+        # last blocks of this pack too, and the sync before it is only
+        # for the new one.
+        self._seal_active_pack()
         self._active_pack_id += 1
         self._active_pack_size = 0
         self._ensure_active_pack()
 
-    def _seal_active_pack(self) -> None:
-        """Close the active pack file descriptor."""
-        if self._active_pack_fd is not None:
-            # Down to the disk before anybody commits an index that
-            # names what is in here, same reason as in store_block():
-            # close() hands the bytes to the kernel and no further.
+    def _sync_active_pack(self) -> None:
+        """Get the active pack down to the disk, before an index that
+        names what is in it is committed: flush() and close() hand the
+        bytes to the kernel and no further.
+
+        A sync that fails is not retried and not passed over. After an
+        I/O error Linux may drop the pages it could not write, and the
+        next fsync() says all is well. So everything since the last
+        commit is given up (_abandon_pack_writes()) and the error goes
+        to the caller: no index and no "complete" marker may say these
+        blocks are there.
+        """
+        try:
+            self._active_pack_fd.flush()
+            os.fsync(self._active_pack_fd.fileno())
+        except OSError as e:
+            logger.error("Failed to sync pack %06x: %s",
+                        self._active_pack_id, e)
+            self._abandon_pack_writes()
+            raise
+
+    def _abandon_pack_writes(self) -> None:
+        """Give up what was written since the last commit of the pack
+        index: roll the index back and close it without a commit marker,
+        and close the pack. What is in the pack beyond the last commit
+        is found by _recover_pack() the next time the index is opened.
+        The next block goes to a new pack."""
+        pack_fd = self._active_pack_fd
+        self._active_pack_fd = None
+        if pack_fd is not None:
             try:
-                self._active_pack_fd.flush()
-                os.fsync(self._active_pack_fd.fileno())
-            except OSError as e:
-                logger.warning("Failed to sync pack %06x: %s",
-                            self._active_pack_id, e)
-            self._active_pack_fd.close()
-            self._active_pack_fd = None
+                pack_fd.close()
+            except OSError:
+                pass
+        if self._pack_db is not None:
+            try:
+                self._pack_db.rollback()
+                self._pack_db.close()
+            except sqlite3.Error:
+                pass
+            self._pack_db = None
+        self._active_pack_id = None
+        self._active_pack_size = 0
+        self._pack_puts_since_commit = 0
+
+    def _seal_active_pack(self) -> None:
+        """Sync and close the active pack file. Raises if the sync
+        fails, see _sync_active_pack()."""
+        if self._active_pack_fd is None:
+            return
+        self._sync_active_pack()
+        self._active_pack_fd.close()
+        self._active_pack_fd = None
 
     def _recover_pack(self) -> int:
         """Check for uncommitted pack data after a crash and recover it.
@@ -1142,6 +1580,53 @@ class BackupServer:
             "SELECT 1 FROM pack_index WHERE hash=?", (h,)).fetchone()
         return row is not None
 
+    def blocks_exist(self, hashes) -> list:
+        """ block_exists() of each of <hashes>, for a backup (see
+        _BackupSender). """
+        if len(hashes) > BLOCKS_EXIST_MAX:
+            msg = _("Too many blocks asked for: {count}, {max} at most")
+            msg = msg.format(count=len(hashes), max=BLOCKS_EXIST_MAX)
+            raise OTPmeException(msg)
+        return [self.block_exists(h) for h in hashes]
+
+    def store_items(self, snap_name, items, data) -> None:
+        """ store_block() and write_entry() of a backup, several in one
+        request (see _BackupSender), in their order. <items> are
+        ["block", h, length], whose blob is the next <length> bytes of
+        <data>, and ["entry", path, metadata]. All of it is checked before
+        anything is stored. """
+        def invalid(error):
+            msg = _("Invalid store_items request: {error}")
+            return OTPmeException(msg.format(error=error))
+        if not isinstance(items, list) or len(items) > STORE_ITEMS_MAX:
+            raise invalid(f"not a list of at most {STORE_ITEMS_MAX} items")
+        size = 0
+        for item in items:
+            if not isinstance(item, list) or len(item) != 3:
+                raise invalid(f"item {str(item)[:100]}")
+            if item[0] == "block":
+                if not isinstance(item[2], int) or item[2] < 0:
+                    raise invalid(f"length {item[2]!r}")
+                size += item[2]
+            elif item[0] == "entry":
+                if not isinstance(item[1], str) or not isinstance(item[2], dict):
+                    raise invalid(f"entry {str(item[1])[:100]}")
+                if not isinstance(snap_name, str):
+                    raise invalid("no snapshot")
+            else:
+                raise invalid(f"kind {str(item[0])[:20]}")
+        if size != len(data):
+            raise invalid(f"{len(data)} bytes for blocks of {size}")
+        view = memoryview(data)
+        offset = 0
+        for kind, x, y in items:
+            if kind == "block":
+                # Not copied: store_block() writes it with the header.
+                self.store_block(x, view[offset:offset + y])
+                offset += y
+            else:
+                self.write_entry(snap_name, x, y)
+
     @staticmethod
     def _is_valid_block_hash(h) -> bool:
         """A chunk ID is a 64-char lowercase hex digest.
@@ -1168,6 +1653,8 @@ class BackupServer:
         length_bytes = struct.pack('>I', len(blob))
         self._active_pack_fd.write(hash_bytes + length_bytes + blob)
         self._active_pack_size += 64 + 4 + len(blob)
+        if self._active_pack_size - self._writeback_from >= PACK_WRITEBACK_BYTES:
+            self._start_writeback()
         self._pack_db.execute(
             "INSERT OR IGNORE INTO pack_index (hash, pack_id, offset, length) "
             "VALUES (?, ?, ?, ?)",
@@ -1180,8 +1667,7 @@ class BackupServer:
             # at a pack whose tail never reached the disk. The index
             # must not become durable before the blocks it names.
             # One fsync per commit interval, not per block.
-            self._active_pack_fd.flush()
-            os.fsync(self._active_pack_fd.fileno())
+            self._sync_active_pack()
             self._pack_db.commit()
             self._pack_db.execute("BEGIN")
             self._pack_puts_since_commit = 0
@@ -1225,6 +1711,34 @@ class BackupServer:
                 msg = msg.format(hash=h, got=len(blob), want=length)
                 raise OTPmeException(msg)
             return blob
+
+    def retrieve_blocks(self, hashes) -> list:
+        """ Several blocks in one go, for a restore (see
+        _RestorePipeline): one request per block cost a file of 14 KB
+        0.8 ms of waiting, half of a restore of /usr/share/locale.
+
+        Returns (blob, None) or (None, error) per block, in the order of
+        <hashes>: a block that is missing or damaged fails its file
+        alone. Stops after RETRIEVE_BLOCKS_BYTES, with one block at
+        least; the client asks again for the rest.
+        """
+        if len(hashes) > RETRIEVE_BLOCKS_MAX:
+            msg = _("Too many blocks asked for: {count}, {max} at most")
+            msg = msg.format(count=len(hashes), max=RETRIEVE_BLOCKS_MAX)
+            raise OTPmeException(msg)
+        result = []
+        size = 0
+        for h in hashes:
+            if result and size >= RETRIEVE_BLOCKS_BYTES:
+                break
+            try:
+                blob = self.retrieve_block(h)
+            except Exception as e:
+                result.append((None, str(e) or type(e).__name__))
+                continue
+            size += len(blob)
+            result.append((blob, None))
+        return result
 
     # -- path helpers --
 
@@ -1330,6 +1844,11 @@ class BackupServer:
                 f"Refusing snap_name with path separator: {snap_name!r}")
         if snap_name in (".", ".."):
             raise OTPmeException(f"Refusing snap_name: {snap_name!r}")
+        # The directories of the repository: a restore mount takes a path
+        # starting with them for one of its own and refuses it from the
+        # client, see OTPmeBackupP1._process().
+        if snap_name in ("tree", "snapshots"):
+            raise OTPmeException(f"Refusing snap_name: {snap_name!r}")
         return snap_name
 
 
@@ -1434,32 +1953,132 @@ class BackupServer:
             db.execute(f"PRAGMA secure_delete={int(secure_delete)}")
 
     def _check_snap_schema(self, db, readonly: bool = False) -> None:
-        """Stamp the snap-index schema version and refuse an older one.
+        """Stamp the snap-index schema version, migrate or refuse another one.
 
-        There is no migration, in either direction: a repository of an older
-        schema has to be created anew. We say that instead of answering every
-        lookup with "not found", which would look like an empty snapshot
-        rather than a repository we cannot read. See _SNAP_SCHEMA_VERSION for
-        what changed when.
+        Schema 3 is migrated to 4, see _migrate_snap_schema_4(). An older
+        one has to be created anew, and a newer one needs a newer OTPme. We
+        say that instead of answering every lookup with "not found", which
+        would look like an empty snapshot rather than a repository we
+        cannot read. See _SNAP_SCHEMA_VERSION for what changed when.
 
         A read-only connection only checks: an empty repository it cannot
-        stamp is nothing to complain about either.
+        stamp is nothing to complain about either, and one of schema 3 it
+        cannot migrate.
         """
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version >= _SNAP_SCHEMA_VERSION:
+        if version == _SNAP_SCHEMA_VERSION:
             return
+        if version > _SNAP_SCHEMA_VERSION:
+            # An older backupd than the one that wrote it would take the
+            # entries for its own format and read them wrong.
+            msg = _("Repository uses snap-index schema {version}, this OTPme knows schema {expected} only. Update OTPme.")
+            msg = msg.format(version=version, expected=_SNAP_SCHEMA_VERSION)
+            raise OTPmeException(msg)
         try:
             row = db.execute("SELECT entry_id FROM entries LIMIT 1").fetchone()
         except sqlite3.OperationalError:
             # No entries table yet -> nothing was ever written.
             return
-        if row is not None:
-            msg = _("Repository uses snap-index schema {version}, expected {expected}. It has to be created anew.")
-            msg = msg.format(version=version, expected=_SNAP_SCHEMA_VERSION)
-            raise OTPmeException(msg)
-        if readonly:
+        if row is None:
+            if readonly:
+                return
+            db.execute(f"PRAGMA user_version = {_SNAP_SCHEMA_VERSION}")
             return
-        db.execute(f"PRAGMA user_version = {_SNAP_SCHEMA_VERSION}")
+        if version == 3:
+            if readonly:
+                msg = _("Repository uses snap-index schema 3. It is migrated to schema {expected} the next time a backup opens it.")
+                msg = msg.format(expected=_SNAP_SCHEMA_VERSION)
+                raise OTPmeException(msg)
+            self._migrate_snap_schema_4(db)
+            return
+        msg = _("Repository uses snap-index schema {version}, expected {expected}. It has to be created anew.")
+        msg = msg.format(version=version, expected=_SNAP_SCHEMA_VERSION)
+        raise OTPmeException(msg)
+
+    def _migrate_snap_schema_4(self, db) -> None:
+        """Rewrite the entries of a schema 3 snap-index in the format of 4.
+
+        Only the values change: entry_id and key stay, and with them
+        snap_entries, the key index and the chunk lists of the snapshots.
+
+        In blocks of _SNAP_MIGRATION_BLOCK entries, each one transaction
+        that stores the entry_id it got to in the table snap_migration.
+        In one transaction the WAL grew to the size of the entries table
+        (6 GB for 16 million entries); after each block it is truncated.
+        Interrupted, the next open goes on from the stored entry_id: the
+        entries up to it have the new format, those after it the old. The
+        user_version is set by the last block, so nothing reads the index
+        before all of it is rewritten.
+
+        The transactions are IMMEDIATE and read where to go on inside: a
+        second process opening the repository at the same time waits and
+        goes on with the next block, or finds the work done.
+        """
+        if db.in_transaction:
+            db.commit()
+        max_id = db.execute("SELECT MAX(entry_id) FROM entries").fetchone()[0] or 0
+        # MAX() and not count(): that one reads the whole key index.
+        logger.info("Migrating snap-index to schema %d: %s (entry IDs up to %d)",
+                    _SNAP_SCHEMA_VERSION, self._snap_index_db_path(), max_id)
+        start = time.time()
+        while True:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version >= _SNAP_SCHEMA_VERSION:
+                    # Done by another process.
+                    db.rollback()
+                    return
+                last_id, finished = self._migrate_snap_block(db)
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            if finished:
+                logger.info("Migrated snap-index to schema %d in %.0f s: %s",
+                            _SNAP_SCHEMA_VERSION, time.time() - start,
+                            self._snap_index_db_path())
+                return
+            logger.info("Migrating snap-index to schema %d: entry %d of %d",
+                        _SNAP_SCHEMA_VERSION, last_id, max_id)
+
+    @staticmethod
+    def _migrate_snap_block(db) -> tuple:
+        """Rewrite the next block of the migration to schema 4, in the
+        transaction of the caller. Returns the last entry_id it got to and
+        whether that was the last block; the last one sets user_version."""
+        db.execute("""CREATE TABLE IF NOT EXISTS snap_migration (
+            last_entry_id INTEGER NOT NULL)""")
+        row = db.execute("SELECT last_entry_id FROM snap_migration").fetchone()
+        last_id = row[0] if row else 0
+        done = 0
+        # Read in parts, each one read to the end before it is written: a
+        # block can be large, and a SELECT must not run over rows the same
+        # connection changes.
+        while done < _SNAP_MIGRATION_BLOCK:
+            part = min(10000, _SNAP_MIGRATION_BLOCK - done)
+            rows = db.execute("SELECT entry_id, value FROM entries "
+                            "WHERE entry_id > ? ORDER BY entry_id LIMIT ?",
+                            (last_id, part)).fetchall()
+            if not rows:
+                break
+            db.executemany("UPDATE entries SET value=? WHERE entry_id=?",
+                        [(_entry_v3_to_v4(val), entry_id)
+                        for entry_id, val in rows])
+            last_id = rows[-1][0]
+            done += len(rows)
+            if len(rows) < part:
+                break
+        finished = done < _SNAP_MIGRATION_BLOCK
+        if finished:
+            db.execute("DROP TABLE snap_migration")
+            db.execute(f"PRAGMA user_version = {_SNAP_SCHEMA_VERSION}")
+        else:
+            db.execute("DELETE FROM snap_migration")
+            db.execute("INSERT INTO snap_migration (last_entry_id) VALUES (?)",
+                        (last_id,))
+        return last_id, finished
 
     def _get_snap_id(self, snap_name: str) -> int:
         """Get numeric snap_id for a snapshot name. Creates one if missing."""
@@ -1741,14 +2360,87 @@ class BackupServer:
         except EOFError:
             pass
 
+    def _iter_live_chunks(self, snap_name: str):
+        """Yield the chunk IDs of a snapshot the GC has to keep.
+
+        iter_chunks_file() is fine for a snapshot that is deleted: what
+        it misses stays in the repository. For one that is kept, what it
+        misses is deleted -- a chunks file that is gone or cut off made
+        the GC remove blocks of a snapshot that is still there.
+
+        So a chunks file that is gone or cannot be read to its end is
+        replaced by the snap-index, the source it is written from. That
+        is slow (minutes instead of seconds for a large snapshot, measured
+        2026-12-11), but only in this case. What was read of the file
+        before it broke is yielded too: a chunk ID more is a block kept.
+
+        A complete snapshot the snap-index does not know either stops
+        the GC, before it deleted anything. An incomplete one (a backup
+        that broke off) does not: it would stop every GC for good.
+        """
+        chunks_path = self.snap_chunks_path(snap_name)
+        if chunks_path.exists():
+            try:
+                with gzip.open(str(chunks_path), 'rt') as f:
+                    for line in f:
+                        line = line.strip()
+                        if line:
+                            yield line
+                return
+            except (EOFError, OSError, zlib.error) as e:
+                logger.warning("Chunks file of snapshot '%s' is damaged, "
+                            "reading its chunks from the snap-index: %s",
+                            snap_name, e)
+        else:
+            logger.warning("Chunks file of snapshot '%s' is missing, "
+                        "reading its chunks from the snap-index.",
+                        snap_name)
+        found = yield from self._iter_index_chunks(snap_name)
+        if found:
+            return
+        if not self.is_complete(snap_name):
+            logger.warning("Incomplete snapshot '%s' has no chunks, "
+                        "its blocks are not kept.", snap_name)
+            return
+        msg = _("Cannot get the chunks of snapshot '{snap_name}': its chunks file is missing or damaged and the snap-index does not know it. Nothing was deleted.")
+        msg = msg.format(snap_name=snap_name)
+        raise OTPmeException(msg)
+
+    def _iter_index_chunks(self, snap_name: str):
+        """Yield the chunk IDs of all entries of a snapshot from the
+        snap-index. All of them, not only the latest per path: more is
+        safe here. Returns False if the snap-index does not know the
+        snapshot or cannot be opened."""
+        snap_id = self._resolve_snap_id(snap_name)
+        if snap_id == 0:
+            return False
+        db = self._snap_db
+        own_db = False
+        if db is None:
+            db = self._connect_snap_db_ro()
+            if db is None:
+                return False
+            own_db = True
+        try:
+            rows = db.execute("SELECT e.value FROM snap_entries se "
+                            "JOIN entries e ON e.entry_id = se.entry_id "
+                            "WHERE se.snap_id = ?", (snap_id,))
+            for (value,) in rows:
+                yield from _entry_chunk_hashes(value)
+        finally:
+            if own_db:
+                db.close()
+        return True
+
     @staticmethod
     def _build_index_entry(meta: dict) -> bytes:
         """Build a binary snap-index value from a meta dict.
 
-        Format: 43-byte header + 2-byte extra_len + extra + 2-byte acl_len +
-        acl + 2-byte default_acl_len + default_acl + 4-byte xattrs_len +
-        xattrs.  The xattrs length is 4 bytes because a single attribute can
-        hold 64 KiB and an entry can have several.
+        Format: 43-byte header + 4-byte extra_len + extra + 4-byte acl_len +
+        acl + 4-byte default_acl_len + default_acl + 4-byte xattrs_len +
+        xattrs. The extra of a file is a 4-byte count, a 1-byte hash length
+        and the chunk IDs. 4 bytes for each, see schema 4 at
+        _SNAP_SCHEMA_VERSION.
         Header: type_id(B) mode(H) uid(I) gid(I) size(Q) ctime(d) mtime(d) atime(d)
         """
         entry_type = meta["type"]
@@ -1776,9 +2468,9 @@ class BackupServer:
             if chunk_hashes:
                 raw_hashes = b''.join(bytes.fromhex(h) for h in chunk_hashes)
                 hash_len = len(raw_hashes) // len(chunk_hashes)
-                extra = struct.pack('>HB', len(chunk_hashes), hash_len) + raw_hashes
+                extra = struct.pack('>IB', len(chunk_hashes), hash_len) + raw_hashes
             else:
-                extra = struct.pack('>HB', 0, 0)
+                extra = struct.pack('>IB', 0, 0)
         else:
             extra = b''
         # ACL
@@ -1786,9 +2478,9 @@ class BackupServer:
         default_acl = (meta.get('default_acl', '') or '').encode('utf-8')
         xattrs = _pack_xattrs(meta.get('xattrs'))
         return (header
-                + struct.pack('>H', len(extra)) + extra
-                + struct.pack('>H', len(acl)) + acl
-                + struct.pack('>H', len(default_acl)) + default_acl
+                + struct.pack('>I', len(extra)) + extra
+                + struct.pack('>I', len(acl)) + acl
+                + struct.pack('>I', len(default_acl)) + default_acl
                 + struct.pack('>I', len(xattrs)) + xattrs)
 
     @staticmethod
@@ -1800,7 +2492,7 @@ class BackupServer:
         chunk_hashes, acl, default_acl, xattrs.
         Returns None if data is too short.
         """
-        if len(val) < _SNAP_HEADER_SIZE + 2:
+        if len(val) < _SNAP_HEADER_SIZE + 4:
             return None
         type_id, mode, uid, gid, size, ctime, mtime, atime = _SNAP_HEADER.unpack_from(val)
         entry_type = _SNAP_ID_TYPES.get(type_id)
@@ -1817,8 +2509,8 @@ class BackupServer:
             'atime': atime,
         }
         off = _SNAP_HEADER_SIZE
-        extra_len = struct.unpack_from('>H', val, off)[0]
-        off += 2
+        extra_len = struct.unpack_from('>I', val, off)[0]
+        off += 4
         extra_data = val[off:off + extra_len]
         off += extra_len
 
@@ -1828,26 +2520,26 @@ class BackupServer:
             entry['link_target'] = extra_data.decode('utf-8')
         elif entry_type in ('blockdev', 'chardev') and len(extra_data) >= 8:
             entry['devmajor'], entry['devminor'] = struct.unpack('>II', extra_data)
-        elif entry_type == 'file' and len(extra_data) >= 3:
-            num_hashes, hash_len = struct.unpack_from('>HB', extra_data)
+        elif entry_type == 'file' and len(extra_data) >= 5:
+            num_hashes, hash_len = struct.unpack_from('>IB', extra_data)
             if num_hashes > 0 and hash_len > 0:
-                raw = extra_data[3:]
+                raw = extra_data[5:]
                 entry['chunk_hashes'] = [
                     raw[i:i + hash_len].hex()
                     for i in range(0, num_hashes * hash_len, hash_len)
                 ]
 
         # ACL
-        if off + 2 <= len(val):
-            acl_len = struct.unpack_from('>H', val, off)[0]
-            off += 2
+        if off + 4 <= len(val):
+            acl_len = struct.unpack_from('>I', val, off)[0]
+            off += 4
             if acl_len > 0 and off + acl_len <= len(val):
                 entry['acl'] = val[off:off + acl_len].decode('utf-8')
             off += acl_len
         # Default ACL (directories only).
-        if off + 2 <= len(val):
-            default_acl_len = struct.unpack_from('>H', val, off)[0]
-            off += 2
+        if off + 4 <= len(val):
+            default_acl_len = struct.unpack_from('>I', val, off)[0]
+            off += 4
             if default_acl_len > 0 and off + default_acl_len <= len(val):
                 entry['default_acl'] = val[off:off + default_acl_len].decode('utf-8')
             off += default_acl_len
@@ -1893,6 +2585,66 @@ class BackupServer:
             f.seek(offset)
             raw = f.read(chunk_size)
         return zlib.compress(raw, 1)
+
+    def open_ctime_cursor(self, snap_name: str) -> None:
+        """ Start handing out the ctimes of a snapshot, see next_ctimes().
+
+        On a connection of its own, read-only: a backup asks before it
+        creates its snapshot, and the snap-index of this session must not
+        be opened read-only for that (_open_snap_db()).
+        """
+        self.close_ctime_cursor()
+        snap_id = self._resolve_snap_id(snap_name)
+        if snap_id == 0:
+            raise FileNotFoundError(f"Snapshot not found: {snap_name}")
+        db = self._connect_snap_db_ro()
+        if db is None:
+            raise FileNotFoundError(f"Snapshot not found: {snap_name}")
+        try:
+            cursor = db.execute(self._SNAP_CTIMES_SQL, (snap_id,))
+        except Exception:
+            db.close()
+            raise
+        self._ctime_db = db
+        self._ctime_rows = cursor
+
+    def next_ctimes(self, count: int = 50000) -> bytes:
+        """ The next <count> paths of the snapshot of open_ctime_cursor()
+        as _CTIME_RECORDs. Empty when there are no more.
+
+        A backup to a remote server needs no more of the snapshot before:
+        a file with the ctime it had there is linked, not read. It used
+        to download the whole snap-index for that, every snapshot of the
+        repository: 4.7 GB for 500,000 paths, where this is 12 MB.
+
+        A path that is in the snapshot twice comes twice, the newer entry
+        last (_SNAP_CTIMES_SQL). The client keeps the last one, which is
+        the one _SNAP_GET_SQL finds.
+        """
+        rows = getattr(self, '_ctime_rows', None)
+        if rows is None:
+            return b""
+        pack = _CTIME_RECORD.pack
+        out = []
+        for key, ctime_bytes in rows.fetchmany(count):
+            if ctime_bytes is not None and len(ctime_bytes) == 8:
+                ctime = struct.unpack('>d', ctime_bytes)[0]
+            else:
+                # No ctime any file has: the backup reads it again, as
+                # it did when it found no ctime in the entry. Not left
+                # out, an older entry of the path would count then.
+                ctime = _NO_CTIME
+            out.append(pack(_path_digest(key), ctime))
+        if not out:
+            self.close_ctime_cursor()
+        return b"".join(out)
+
+    def close_ctime_cursor(self) -> None:
+        db = getattr(self, '_ctime_db', None)
+        self._ctime_db = None
+        self._ctime_rows = None
+        if db is not None:
+            db.close()
 
     def create_snapshot(self, name: str) -> None:
         """Create the snapshot directory and open its index session.
@@ -1974,17 +2726,26 @@ class BackupServer:
 
     def finalize_snapshot(self, name: str,
                           total_bytes: int = 0,
-                          stored_bytes: int = 0) -> None:
-        """Mark a snapshot as complete and write stats from internal counters."""
+                          stored_bytes: int = 0,
+                          not_backed_up: int = 0) -> None:
+        """Mark a snapshot as complete and write stats from internal counters.
+
+        not_backed_up is the number of entries of the source that could
+        not be read: the snapshot has all the rest, "otpme-backup list"
+        shows the number next to its status.
+        """
         self.check_writable(name)
         # From here on it is finished, so we hold nothing we may write
         # to any more. Done before the work below: whether marking it
         # complete succeeds or not, it is not ours to write to.
         self.snapshot = None
         self._close_snap_session()
+        # The blocks before the index that names them, and both before
+        # the snapshot is called complete. A failed sync raises here:
+        # the snapshot stays incomplete.
+        self._seal_active_pack()
         if self._pack_db is not None:
             self._pack_db.commit()
-        self._seal_active_pack()
         self.clear_running(name)
         marker = self.snap_dir(name) / "complete"
         end_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1996,6 +2757,7 @@ class BackupServer:
             "end_time": end_time,
             "total_bytes": total_bytes,
             "stored_bytes": stored_bytes,
+            "not_backed_up": not_backed_up,
         }
         lines = [f"{k}={v}" for k, v in stats.items()]
         marker.write_text("\n".join(lines) + "\n")
@@ -2109,8 +2871,9 @@ class BackupServer:
         self._snap_index_put(snap_name, rel_path,
                              self._build_index_entry(idx_meta))
 
-    def set_entry_metadata(self, snap_name: str, rel_path: str, meta: dict) -> None:
+    def set_entry_metadata(self, snap_name: str, rel_path: str, meta: dict) -> list:
         """Apply ownership, permissions, ACLs, and timestamps to an entry.
+        Returns what could not be set, as text: empty if all of it was.
 
         For directories: applies to the tree/ dir, which is shared by all
         snapshots and therefore ends up with the metadata of the last backup.
@@ -2132,7 +2895,7 @@ class BackupServer:
         """
         self.check_writable(snap_name)
         if self.mode == "pack":
-            return
+            return []
         self._safe_rel_path(rel_path)
         if meta.get("type") == "dir":
             tree_dir_path = os.path.join(str(self.tree_dir), rel_path) if rel_path != "." else str(self.tree_dir)
@@ -2149,11 +2912,18 @@ class BackupServer:
         # setuid binary. Strip 07000 unconditionally.
         safe_mode = stat.S_IMODE(meta["mode"]) & 0o0777
 
+        # In tree mode owner, mode and ACL of the snapshot are those of
+        # the tree/ entry: what cannot be set here is not in the backup.
+        # All of it is tried, and what failed is returned; the client
+        # counts the entry as not backed up. Not raised: a remote client
+        # gets an exception only as an error text, and could not tell it
+        # from one that has to end the backup.
+        problems = []
         for target in targets:
             try:
                 os.chown(target, meta["uid"], meta["gid"])
-            except (PermissionError, OSError) as exc:
-                logger.debug("chown %s: %s", target, exc)
+            except OSError as exc:
+                problems.append(f"owner: {exc.strerror}")
 
             # Start from a clean slate. An entry in tree/ can already carry an
             # ACL: a directory is shared by all snapshots and keeps whatever
@@ -2163,24 +2933,31 @@ class BackupServer:
             # and chmod only recalculates the mask, so a leftover named entry
             # becomes effective again as soon as the mode carries group
             # permissions.
-            _remove_acl(target)
-            if meta.get("type") == "dir":
-                # The default ACL of this snapshot lives in the index. On the
-                # directory it would only make everything we create below it
-                # inherit an ACL, so we clear it and never set one.
-                _remove_acl(target, default=True)
+            try:
+                _remove_acl(target)
+                if meta.get("type") == "dir":
+                    # The default ACL of this snapshot lives in the index. On the
+                    # directory it would only make everything we create below it
+                    # inherit an ACL, so we clear it and never set one.
+                    _remove_acl(target, default=True)
+            except OSError as exc:
+                problems.append(f"old ACL kept: {exc.strerror}")
 
             try:
                 os.chmod(target, safe_mode)
-            except (PermissionError, OSError) as exc:
-                logger.debug("chmod %s: %s", target, exc)
+            except OSError as exc:
+                problems.append(f"mode: {exc.strerror}")
             if meta.get("acl"):
-                _set_acl_text(target, meta["acl"])
+                try:
+                    _set_acl_text(target, meta["acl"])
+                except OSError as exc:
+                    problems.append(f"ACL: {exc.strerror}")
 
             try:
                 os.utime(target, (meta["atime"], meta["mtime"]))
             except (OSError, AttributeError):
                 pass
+        return problems
 
     def set_dirs_metadata(self, snap_name: str, dir_entries: list) -> None:
         """Apply metadata for multiple directories in one call.
@@ -2191,9 +2968,17 @@ class BackupServer:
         """
         self.check_writable(snap_name)
         if self.mode == "pack":
-            return
+            return []
+        # Returns [rel_path, problem] of each one whose metadata could
+        # not be stored, see set_entry_metadata(), and goes on with the
+        # rest. Not raised: the client knows the paths behind rel_path,
+        # we have them encrypted only.
+        failed = []
         for rel_path, meta in sorted(dir_entries, key=lambda e: e[0], reverse=True):
-            self.set_entry_metadata(snap_name, rel_path, meta)
+            problems = self.set_entry_metadata(snap_name, rel_path, meta)
+            if problems:
+                failed.append([rel_path, "; ".join(problems)])
+        return failed
 
     def entry_from_index(self, snap_name: str, rel_path: str) -> Optional[dict]:
         """Build the entry info from the snap-index. Returns None if absent."""
@@ -2248,7 +3033,7 @@ class BackupServer:
             return None
         if not stat.S_ISREG(st.st_mode):
             return None
-        acl = _get_acl_text(entry_path)
+        acl = _read_tree_acl(entry_path)
         result = {
             "mode": st.st_mode,
             "uid": st.st_uid,
@@ -2268,7 +3053,10 @@ class BackupServer:
                 result["chunk_hashes"] = [h for h in lines[2:] if h] if len(lines) > 2 else []
         return result
 
-    _FALLBACK_ENTRY = _SNAP_HEADER.pack(0, 0, 0, 0, 0, 0.0, 0.0, 0.0) + struct.pack('>HH', 3, 0) + struct.pack('>HB', 0, 0)
+    # A file without chunks, mode, owner or ACL.
+    _FALLBACK_ENTRY = (_SNAP_HEADER.pack(0, 0, 0, 0, 0, 0.0, 0.0, 0.0)
+                    + struct.pack('>I', 5) + struct.pack('>IB', 0, 0)
+                    + struct.pack('>I', 0))
 
     def link_entry(self, from_snap: str, to_snap: str, rel_path: str,
                    is_dir: bool = None, index_val: bytes = None,
@@ -2428,7 +3216,7 @@ class BackupServer:
                 entry_path = self._tree_entry_path(rel_path, snap_name)
                 st = os.lstat(entry_path)
                 entry["atime"] = st.st_atime
-                entry["acl"] = _get_acl_text(entry_path)
+                entry["acl"] = _read_tree_acl(entry_path)
                 if parsed["type"] == "file":
                     lines = self._read_gz(entry_path).strip().split("\n")
                     entry["chunk_hashes"] = [h for h in lines[2:] if h] if len(lines) > 2 else []
@@ -2596,6 +3384,7 @@ class BackupServer:
                 "duration": duration,
                 "total_bytes": total_bytes,
                 "stored_bytes": stored_bytes,
+                "not_backed_up": stats.get("not_backed_up", 0),
                 "complete": complete,
                 "running": running,
                 "running_since": running_since,
@@ -2723,7 +3512,9 @@ class BackupServer:
         num_entries = row[0] if row[0] > 0 else 1
         bloom = Bloom(num_entries, 0.01)
         for snap in snaps:
-            for h in self.iter_chunks_file(snap):
+            # Not iter_chunks_file(): a missing or damaged chunks file
+            # of a snapshot we keep would get its blocks deleted.
+            for h in self._iter_live_chunks(snap):
                 bloom.add(h)
                 self._progress()
         return bloom
@@ -3407,6 +4198,870 @@ class BackupServer:
         return count
 
 
+class _RestoreJob:
+    """ One file of a restore: where it goes, its temporary file and the
+    blocks that are on their way. """
+    __slots__ = ("dst_entry", "entry", "tmp_path", "fh", "pending",
+                "written", "error", "to_fetch", "block_size", "block_max",
+                "closing", "replaced", "writer")
+
+    def __init__(self, dst_entry, entry):
+        self.dst_entry = dst_entry
+        self.entry = entry
+        self.tmp_path = None
+        self.fh = None
+        # Futures of the blocks being decrypted, in the order of the file.
+        self.pending = collections.deque()
+        self.written = 0
+        self.error = None
+        hashes = entry["chunk_hashes"]
+        # Blocks not asked for yet.
+        self.to_fetch = len(hashes)
+        # What a block of it holds, about: for the window alone.
+        self.block_size = entry.get("size", 0) // max(1, len(hashes)) + 1
+        # What a block of it is as the server sends it, at most: for the
+        # size of a request, see _RestorePipeline._fetch().
+        self.block_max = min(entry.get("size", 0), CHUNK_SIZE) + BLOB_OVERHEAD
+        # The writer closing it, see _RestorePipeline._close().
+        self.closing = None
+        self.replaced = False
+        # What writes it, see _RestorePipeline.add().
+        self.writer = None
+
+
+class _InMainThread:
+    """ A pool that runs each task at once, in submit(): the files of a
+    restore that are not worth a thread (RESTORE_WRITE_THREAD_SIZE). The
+    rest of _RestorePipeline sees a future either way. """
+    @staticmethod
+    def submit(fn, *args, **kwargs):
+        future = concurrent.futures.Future()
+        try:
+            result = fn(*args, **kwargs)
+        # Not BaseException: an interrupt is the main thread's, and the
+        # restore stops for it (abort()).
+        except Exception as e:
+            future.set_exception(e)
+        else:
+            future.set_result(result)
+        return future
+
+    @staticmethod
+    def shutdown(wait=True, cancel_futures=False):
+        pass
+
+
+def _new_file(dst_entry):
+    """ The file a restore writes <dst_entry> into: (fd, path).
+
+    Where nothing is at <dst_entry> yet, that is <dst_entry> itself.
+    A temporary file and a rename were two changes of the directory for
+    each file, and a directory takes them one at a time: with 43,000
+    small files they were half of what the writers did. O_EXCL fails on
+    anything that is there, a link too, so no link is followed.
+
+    The price: a restore that is killed leaves the file it was writing
+    half written under its name. A failed file and an interrupt remove
+    it, as they remove a temporary file (_RestorePipeline._remove_tmp()).
+
+    Where something is there, a temporary file next to it, renamed once
+    it is whole: what was there stays until then. mkstemp, so two
+    restores into the same directory cannot pick the same name.
+
+    Both are made with 0600; the metadata pass sets the mode the entry
+    is supposed to have.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
+    try:
+        return os.open(dst_entry, flags, 0o600), dst_entry
+    except FileExistsError:
+        pass
+    dst_dir = os.path.dirname(dst_entry) or "."
+    return tempfile.mkstemp(dir=dst_dir, prefix=".otpme-restore-")
+
+
+class _AnswersFirst:
+    """ The connection of a restore while requests are sent ahead on it
+    (_RestorePipeline._send()): a request other than those reads their
+    answers first, the daemon answers in the order of the requests.
+    OTPmeFS does the same with drain_writes(). """
+    _PASS = ("send_retrieve_blocks", "recv_retrieve_blocks")
+
+    def __init__(self, server, pipeline):
+        self._server = server
+        self._pipeline = pipeline
+
+    def __getattr__(self, name):
+        attr = getattr(self._server, name)
+        if name in self._PASS or not callable(attr):
+            return attr
+        def call(*args, **kwargs):
+            self._pipeline.receive_ahead()
+            return attr(*args, **kwargs)
+        return call
+
+
+class _RestorePipeline:
+    """ Restores files with the blocks of the next files on their way.
+
+    Asking for one block, waiting, decrypting and checking it, writing
+    it and only then asking for the next one kept the backup server
+    waiting for the client most of the time (71% with py-spy, restore of
+    /usr/bin, 2026-12-12). Now each block goes to a thread to be
+    decrypted, decompressed and checked against its id, and the main
+    thread asks for the next one. Over the end of a file too, as most
+    files are one block. See RESTORE_WORKERS.
+
+    The blocks are asked for several at a time, over the ends of files
+    (retrieve_blocks()): a file of 14 KB waited 0.8 ms for its request,
+    half of a restore of /usr/share/locale. A server from before that
+    gets one request per block.
+
+    The connection stays with the main thread: TLS from two threads
+    breaks. A large file is written by a thread of its own, so the main
+    thread does not stop fetching for it; a small one by the main thread,
+    see RESTORE_WRITE_THREAD_SIZE. Either makes the file (_new_file()),
+    writes its blocks in their order and closes it, as
+    BackupClient._restore_file() does. Files are done in the order they
+    came in.
+
+    The errors of a file are not raised: a block that cannot be fetched,
+    does not decrypt or is not the block it should be fails that file
+    alone, the same as before. done() gives the finished files as
+    (dst_entry, entry, written, error).
+    """
+    def __init__(self, client, workers=None, write_thread_size=None):
+        self.client = client
+        workers = workers or RESTORE_WORKERS
+        self.pool = ThreadPoolExecutor(max_workers=workers,
+                                    thread_name_prefix="restore")
+        # One thread, so the writes of a file stay in order.
+        self.writer = ThreadPoolExecutor(max_workers=1,
+                                    thread_name_prefix="restore-write")
+        self.in_main_thread = _InMainThread()
+        if write_thread_size is None:
+            write_thread_size = RESTORE_WRITE_THREAD_SIZE
+        self.write_thread_size = write_thread_size
+        # Files with blocks to fetch or to write, oldest first, by id().
+        self.jobs = {}
+        # Files with a block that is decrypted, or that failed or have
+        # nothing to wait for: the ones _write_ready() looks at. Going
+        # through all files each time was 22% of a restore of small
+        # files. Filled by the decrypting threads too (append() of a
+        # deque is thread safe).
+        self.ready = collections.deque()
+        # Files given to be finished, in that order.
+        self.closing = collections.deque()
+        # (job, hash) of blocks not asked for yet.
+        self.wanted = collections.deque()
+        self.wanted_bytes = 0
+        # Blocks given to be written and not written yet, and the sizes
+        # of those written since, appended by the writer thread too (see
+        # _write_done(), append() of a deque is thread safe).
+        self.writes_out = 0
+        self.written = collections.deque()
+        self.write_event = threading.Event()
+        # Blocks asked for and not written yet, see RESTORE_WINDOW.
+        self.in_flight = 0
+        self.in_flight_bytes = 0
+        self.finished = []
+        # False once the server did not take retrieve_blocks.
+        self.batch = True
+        # Requests sent ahead, oldest first: (batch, size, pending). See
+        # _send(). Only over a connection: a local BackupServer answers
+        # at once.
+        self.ahead = collections.deque()
+        self.ahead_blocks = 0
+        self.ahead_bytes = 0
+        self.read_ahead = hasattr(client.server, "send_retrieve_blocks")
+        # The connection is the one the restore asks for its entries
+        # too: an answer sent ahead is read first, or the next request
+        # gets it (TypeError in decrypt_rel_path(), 2026-12-12).
+        self.server = client.server
+        if self.read_ahead:
+            client.server = _AnswersFirst(client.server, self)
+
+    def add(self, dst_entry, entry):
+        """ A file to restore. Its blocks are asked for when there are
+        enough to ask for, or by finish(). """
+        job = _RestoreJob(dst_entry, entry)
+        if entry.get("size", 0) >= self.write_thread_size:
+            job.writer = self.writer
+        else:
+            job.writer = self.in_main_thread
+        self.jobs[id(job)] = job
+        for h in entry["chunk_hashes"]:
+            self.wanted.append((job, h))
+            self.wanted_bytes += job.block_size
+        if not job.to_fetch:
+            # Empty: nothing to wait for.
+            self.ready.append(job)
+        self._fetch(final=False)
+        self._write_ready()
+
+    def done(self):
+        """ The files finished since the last call. """
+        finished = self.finished
+        self.finished = []
+        return finished
+
+    def finish(self):
+        """ Fetch and write what is left, wait for all files, then no
+        more of them. """
+        self._fetch(final=True)
+        while self.in_flight:
+            self._wait_oldest()
+        # Nothing is on its way now: each file left is to be finished.
+        self.ready.extend(self.jobs.values())
+        self._write_ready()
+        while self.closing:
+            concurrent.futures.wait([self.closing[0].closing])
+            self._write_ready()
+        self.pool.shutdown(wait=True)
+        self.writer.shutdown(wait=True)
+        self.client.server = self.server
+        return self.done()
+
+    def receive_ahead(self):
+        """ Read the answers to the requests sent ahead (_AnswersFirst). """
+        while self.ahead:
+            self._receive_oldest()
+
+    def abort(self):
+        """ Leave no temporary file behind (an exception that is not one
+        of a file, an interrupt). """
+        # The answers to requests sent ahead are read off the connection,
+        # or the next request on it would get one of them.
+        while self.ahead:
+            batch, _size, pending = self.ahead.popleft()
+            try:
+                self.server.recv_retrieve_blocks([h for _job, h in batch], pending)
+            except Exception:
+                pass
+        self.client.server = self.server
+        self.pool.shutdown(wait=True, cancel_futures=True)
+        self.writer.shutdown(wait=True, cancel_futures=True)
+        for job in list(self.jobs.values()) + list(self.closing):
+            job.pending.clear()
+            if not job.replaced:
+                self._remove_tmp(job)
+        self.jobs.clear()
+        self.closing.clear()
+        self.wanted.clear()
+
+    def _fetch(self, final):
+        """ Ask for the blocks that are wanted, a batch at a time. Not
+        final: only full batches. """
+        while self.wanted:
+            if not final \
+            and len(self.wanted) < RETRIEVE_BLOCKS_MAX \
+            and self.wanted_bytes < RETRIEVE_BLOCKS_BYTES:
+                return
+            batch = []
+            size = 0
+            # The server stops after RETRIEVE_BLOCKS_BYTES, counting what
+            # it sends. With block_size, the average of a file, a file of
+            # 4.5 blocks made a request of five and an answer of four, and
+            # every answer that comes short stops the read ahead (_send()):
+            # half the answers of a restore of /var/cache/apt. So what a
+            # block can be at most: then the server sends all of them.
+            max_size = 0
+            while self.wanted and len(batch) < RETRIEVE_BLOCKS_MAX \
+            and (not batch or max_size < RETRIEVE_BLOCKS_BYTES):
+                job, h = self.wanted.popleft()
+                self.wanted_bytes -= job.block_size
+                if job.error is not None:
+                    # Failed already: the rest of it is of no use.
+                    job.to_fetch -= 1
+                    self.ready.append(job)
+                    continue
+                batch.append((job, h))
+                size += job.block_size
+                max_size += job.block_max
+            if not batch:
+                continue
+            while (self.in_flight or self.ahead) \
+            and (self.in_flight + self.ahead_blocks + len(batch) > RESTORE_WINDOW
+                or self.in_flight_bytes + self.ahead_bytes + size > RESTORE_WINDOW_BYTES):
+                if self.in_flight:
+                    self._wait_oldest()
+                else:
+                    self._receive_oldest()
+            self._send(batch, size)
+        if final:
+            while self.ahead:
+                self._receive_oldest()
+
+    def _send(self, batch, size):
+        """ Ask for the blocks of <batch>.
+
+        Over a connection the request goes out before the answer to the
+        one before it is read, as OTPmeFS does with a file read in a
+        row: one request at a time left the link empty for 3 s of a
+        restore of 1.2 GB that took 14.5 s -- the request sent, the
+        server reading the blocks, the answer handed on. The answer
+        itself came at 106 MiB/s (2026-12-12). So one request is always
+        on its way while the main thread works on the answer to the one
+        before. """
+        hashes = [h for _job, h in batch]
+        if self.batch and self.read_ahead:
+            try:
+                pending = self.client.server.send_retrieve_blocks(hashes)
+            except Exception as e:
+                self.client.logger.debug("Cannot send retrieve_blocks ahead: %s", e)
+                self.read_ahead = False
+            else:
+                self.ahead.append((batch, size, pending))
+                self.ahead_blocks += len(batch)
+                self.ahead_bytes += size
+                if len(self.ahead) >= RETRIEVE_AHEAD:
+                    self._receive_oldest()
+                return
+        # Nothing may be on its way when a request waits for its answer.
+        while self.ahead:
+            self._receive_oldest()
+        self._complete(batch, self._retrieve(hashes))
+
+    def _receive_oldest(self):
+        """ The answer to the oldest request sent ahead. """
+        batch, size, pending = self.ahead.popleft()
+        self.ahead_blocks -= len(batch)
+        self.ahead_bytes -= size
+        results = self._recv(batch, pending)
+        if not isinstance(results, Exception) and len(results) == len(batch):
+            self._take(batch, results)
+            return
+        # Fewer blocks than asked for, or none: the rest of them has to
+        # come before the blocks asked for after them, a file is written
+        # in the order of its blocks. So the answers to those are read
+        # first, the rest is asked for and then they are taken.
+        later = []
+        while self.ahead:
+            later_batch, later_size, later_pending = self.ahead.popleft()
+            self.ahead_blocks -= len(later_batch)
+            self.ahead_bytes -= later_size
+            later.append((later_batch, self._recv(later_batch, later_pending)))
+        self._complete(batch, results)
+        for later_batch, later_results in later:
+            self._complete(later_batch, later_results)
+
+    def _recv(self, batch, pending):
+        """ The blocks of an answer to a request sent ahead, or the
+        exception it failed with. """
+        try:
+            return self.client.server.recv_retrieve_blocks([h for _job, h in batch], pending)
+        except Exception as e:
+            return e
+
+    def _complete(self, batch, results):
+        """ Take the blocks of <batch>, the ones <results> does not have
+        asked for again: the server stops after RETRIEVE_BLOCKS_BYTES.
+        Nothing is on its way here. """
+        if isinstance(results, Exception):
+            # As in _retrieve().
+            self.client.logger.debug("No retrieve_blocks, one block per request: %s", results)
+            self.batch = False
+            results = []
+        results = list(results)
+        while len(results) < len(batch):
+            results.extend(self._retrieve([h for _job, h in batch[len(results):]]))
+        self._take(batch, results)
+
+    def _take(self, batch, results):
+        """ Hand the blocks of <batch> to the threads that decrypt them,
+        in their order. """
+        for (job, h), (blob, error) in zip(batch, results):
+            job.to_fetch -= 1
+            if job.error is not None:
+                # Failed, maybe in the writer: to be finished.
+                self.ready.append(job)
+                continue
+            if error is not None:
+                if not isinstance(error, Exception):
+                    error = OTPmeException(error)
+                job.error = error
+                self.ready.append(job)
+                continue
+            future = self.pool.submit(self.client.open_block, h, blob)
+            future.add_done_callback(lambda _future, job=job: self.ready.append(job))
+            job.pending.append(future)
+            self.in_flight += 1
+            self.in_flight_bytes += job.block_size
+        self._write_ready()
+
+    def _retrieve(self, hashes):
+        """ (blob, None) or (None, error) of the first ones of <hashes>. """
+        if self.batch:
+            try:
+                return self.client.server.retrieve_blocks(hashes)
+            except Exception as e:
+                # A server from before retrieve_blocks(): one by one from
+                # here on. Another error the same: a connection that is
+                # gone fails each block, and that each file.
+                self.client.logger.debug("No retrieve_blocks, one block per request: %s", e)
+                self.batch = False
+        result = []
+        for h in hashes:
+            try:
+                result.append((self.client.server.retrieve_block(h), None))
+            except Exception as e:
+                result.append((None, e))
+        return result
+
+    def _wait_oldest(self):
+        """ Wait for a block to be written, or the oldest one on its way
+        to be decrypted, then write. """
+        if self.writes_out:
+            # Cleared before the look, so a write that ends in between
+            # sets it again.
+            self.write_event.clear()
+            if not self.written:
+                self.write_event.wait()
+        else:
+            for job in self.jobs.values():
+                if job.pending:
+                    concurrent.futures.wait([job.pending[0]])
+                    break
+        self._write_ready()
+
+    def _write_done(self, size):
+        """ A writer is through with a block (any thread). """
+        self.written.append(size)
+        self.write_event.set()
+
+    def _write_ready(self):
+        """ Write the blocks that are decrypted, or give them to the
+        writer thread, in the order of each file, and finish the files
+        that are whole or failed. """
+        # The writes that are through, in any order: the main thread does
+        # not wait for the writer thread.
+        while self.written:
+            size = self.written.popleft()
+            self.writes_out -= 1
+            self.in_flight -= 1
+            self.in_flight_bytes -= size
+        while self.ready:
+            job = self.ready.popleft()
+            if job.closing is not None:
+                # Finished already (it is in there once per block).
+                continue
+            while job.error is None and job.pending and job.pending[0].done():
+                future = job.pending.popleft()
+                try:
+                    data = future.result()
+                except Exception as e:
+                    job.error = e
+                    self.in_flight -= 1
+                    self.in_flight_bytes -= job.block_size
+                    break
+                # The last block closes the file, in the same go: one
+                # task for a file of one block.
+                last = not job.pending and not job.to_fetch
+                write = job.writer.submit(self._put, job, data, last)
+                self.writes_out += 1
+                write.add_done_callback(lambda _future, size=job.block_size: self._write_done(size))
+                if last:
+                    job.closing = write
+            if job.closing is None:
+                if job.error is not None:
+                    # The blocks still on their way are of no use.
+                    self.in_flight -= len(job.pending)
+                    self.in_flight_bytes -= len(job.pending) * job.block_size
+                    job.pending.clear()
+                    job.closing = job.writer.submit(self._close, job)
+                elif not job.to_fetch and not job.pending:
+                    # Empty.
+                    job.closing = job.writer.submit(self._close, job)
+                else:
+                    continue
+            del self.jobs[id(job)]
+            self.closing.append(job)
+        while self.closing and self.closing[0].closing.done():
+            job = self.closing.popleft()
+            if job.error is not None:
+                self.finished.append((job.dst_entry, job.entry, None, job.error))
+                continue
+            self.finished.append((job.dst_entry, job.entry, job.written, None))
+
+    # The writer thread, or the main thread for a small file.
+
+    @staticmethod
+    def _create(job):
+        try:
+            fd, job.tmp_path = _new_file(job.dst_entry)
+            job.fh = os.fdopen(fd, "wb")
+        except Exception as e:
+            job.error = e
+
+    @classmethod
+    def _put(cls, job, data, last):
+        """ A block of the file, made with the first one, closed with
+        the last one. """
+        if job.error is None:
+            if job.fh is None:
+                cls._create(job)
+            if job.error is None:
+                try:
+                    job.fh.write(data)
+                    job.written += len(data)
+                except Exception as e:
+                    job.error = e
+        if last:
+            cls._close(job)
+
+    @classmethod
+    def _close(cls, job):
+        if job.error is None and job.fh is None:
+            # Empty.
+            cls._create(job)
+        if job.error is None:
+            try:
+                job.fh.close()
+                job.fh = None
+                if job.tmp_path != job.dst_entry:
+                    os.replace(job.tmp_path, job.dst_entry)
+                job.replaced = True
+            except Exception as e:
+                job.error = e
+        if job.error is not None:
+            cls._remove_tmp(job)
+
+    @staticmethod
+    def _remove_tmp(job):
+        if job.fh is not None:
+            try:
+                job.fh.close()
+            except OSError:
+                pass
+            job.fh = None
+        if job.tmp_path is not None:
+            try:
+                os.unlink(job.tmp_path)
+            except OSError:
+                pass
+
+
+class _PendingBlock:
+    """ A block read by a backup and not sent yet. Its ID and the blob to
+    store are made by the threads of _BackupSender. """
+    __slots__ = ("h", "hashing", "data", "exists", "blob")
+
+    def __init__(self, hashing, data):
+        self.h = None
+        # The future of its ID, until hash() has it.
+        self.hashing = hashing
+        self.data = data
+        # The answer to blocks_exist.
+        self.exists = None
+        # The future of the blob, if it is to be stored.
+        self.blob = None
+
+    def hash(self):
+        """ The ID of the block. """
+        if self.h is None:
+            self.h = self.hashing.result()
+            self.hashing = None
+        return self.h
+
+
+def _not_the_file(method):
+    """ An OSError out of _BackupSender is not one of the file being read:
+    a block encrypted in a thread or sent ahead may be one of a file
+    before it. The backup loop skips a file on an OSError and goes on;
+    this fails the backup instead, rather than a snapshot with a block
+    missing. """
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except OSError as e:
+            raise OTPmeException(str(e)) from e
+    wrapper.__name__ = method.__name__
+    wrapper.__doc__ = method.__doc__
+    return wrapper
+
+
+class _BackupServerProxy:
+    """ The server of a backup while requests are sent ahead
+    (_BackupSender): write_entry() takes its place behind the blocks
+    before it, any other request waits until everything sent ahead is
+    answered, the daemon answers in the order of the requests. """
+    def __init__(self, server, sender):
+        self._server = server
+        self._sender = sender
+
+    def write_entry(self, snap_name, path, metadata):
+        return self._sender.write_entry(snap_name, path, metadata)
+
+    def __getattr__(self, name):
+        attr = getattr(self._server, name)
+        if not callable(attr):
+            return attr
+        def call(*args, **kwargs):
+            self._sender.flush()
+            return attr(*args, **kwargs)
+        return call
+
+
+class _BackupSender:
+    """ Sends the blocks and entries of a backup without waiting for each
+    answer.
+
+    Asking for each block whether it is there, storing it and writing the
+    entry of its file each waited for the answer: three times 0.5 ms for
+    each small file, 55% of a backup of 43,000 files of
+    /usr/share/locale, with the backup server waiting for the next
+    request 87% of the time (py-spy, 2026-12-13). With large files the
+    link was empty while the next block was read and encrypted.
+
+    Now the blocks are asked for several at a time (blocks_exist()), and
+    the request goes out before the answer to the one before it is read,
+    as a restore does (_RestorePipeline). The blocks that are not there
+    are stored and the entries written in the order they came, several
+    in one request (store_items()), sent ahead; their answers are read
+    when there is too much on its way or before any other request. An
+    error in one of them fails the backup, as it did before, a few
+    requests later.
+
+    A server from before blocks_exist() and store_items() fails the
+    backup: it answers "Unknown command". A local BackupServer answers at
+    once: it is called as before.
+
+    The ID of a block is made in a thread (BACKUP_HASH_WORKERS) while the
+    next one is read, the blob of a block to store in another
+    (BACKUP_WORKERS) when the answer says it is not there; they go out in
+    their order all the same. The entry of a file takes the IDs of its
+    blocks when it is sent (write_file_entry()): the backup goes on with
+    the next file and does not wait for them. With all of it in one thread a backup got
+    65 MiB/s of 111 out of the link with large files and 13 MiB/s with
+    small ones, the client busy all the time (otpme-host1, 2026-12-13).
+    """
+    def __init__(self, client):
+        self.client = client
+        self.server = client.server
+        self.ahead = hasattr(self.server, "send_store_items")
+        self.pool = ThreadPoolExecutor(max_workers=BACKUP_WORKERS,
+                                    thread_name_prefix="backup")
+        self.hasher = ThreadPoolExecutor(max_workers=BACKUP_HASH_WORKERS,
+                                    thread_name_prefix="backup_hash")
+        # Data of the blocks given to the threads to encrypt and not sent
+        # yet.
+        self.encrypting_bytes = 0
+        # Blocks and entries not sent yet, in their order: _PendingBlock
+        # or (snap_name, path, metadata, blocks of a file or None).
+        self.items = collections.deque()
+        # The next store_items request: its snapshot, its items, the
+        # blobs of its blocks.
+        self.store_snap = None
+        self.store_items = []
+        self.store_blobs = []
+        self.store_bytes = 0
+        # Blocks not asked for yet.
+        self.unasked = []
+        self.unasked_bytes = 0
+        # Requests sent and not answered: (kind, pending, size, blocks).
+        self.sent = collections.deque()
+        self.sent_bytes = 0
+        self.asked = 0
+        self.recent = collections.OrderedDict()
+        self.dedup_blocks = 0
+        self.new_blocks = 0
+        self.stored_bytes = 0
+        if self.ahead:
+            client.server = _BackupServerProxy(self.server, self)
+
+    def close(self):
+        """ The server as it was, and no more threads. """
+        self.client.server = self.server
+        self.pool.shutdown(wait=True, cancel_futures=True)
+        self.hasher.shutdown(wait=True, cancel_futures=True)
+
+    @_not_the_file
+    def add_block(self, data):
+        """ A block of a file, stored if the server does not have it.
+        hash() of what it returns is its ID. """
+        if not self.ahead or len(data) < BACKUP_HASH_INLINE:
+            block = _PendingBlock(None, data)
+            block.h = self.client.hash_block(data)
+        else:
+            block = _PendingBlock(self.hasher.submit(self.client.hash_block, data), data)
+        if not self.ahead:
+            h = block.hash()
+            if self.server.block_exists(h):
+                self.dedup_blocks += 1
+            else:
+                self.server.store_block(h, self.client.encrypt_block(data))
+                self.stored_bytes += len(data)
+                self.new_blocks += 1
+            block.data = None
+            return block
+        self.items.append(block)
+        self.unasked.append(block)
+        self.unasked_bytes += len(data)
+        if len(self.unasked) >= BLOCKS_EXIST_MAX \
+        or self.unasked_bytes >= BLOCKS_EXIST_BYTES:
+            self._ask()
+        return block
+
+    @_not_the_file
+    def write_entry(self, snap_name, path, metadata):
+        """ The entry of a path, after the blocks before it. """
+        if not self.ahead:
+            return self.server.write_entry(snap_name, path, metadata)
+        self.items.append((snap_name, path, metadata, None))
+        self._send_ready()
+        return True
+
+    @_not_the_file
+    def write_file_entry(self, snap_name, path, metadata, blocks):
+        """ The entry of a file, after its <blocks> (add_block()). Its
+        "chunk_hashes" are the IDs of <blocks>, set when it is sent. """
+        if not self.ahead:
+            metadata["chunk_hashes"] = [block.hash() for block in blocks]
+            return self.server.write_entry(snap_name, path, metadata)
+        self.items.append((snap_name, path, metadata, blocks))
+        self._send_ready()
+        return True
+
+    @_not_the_file
+    def flush(self):
+        """ Send all, and read all answers. """
+        if not self.ahead:
+            return
+        self._ask()
+        while self.asked:
+            self._recv_one()
+            self._send_ready()
+        self._send_ready(wait=True)
+        self._send_items()
+        while self.sent:
+            self._recv_one()
+
+    def abort(self):
+        """ Read what is answered still, so that the connection can take
+        the next request (unlock_repo()). """
+        self.items.clear()
+        self.unasked = []
+        self.store_items = []
+        self.store_blobs = []
+        while self.sent:
+            _kind, pending, _size, _blocks = self.sent.popleft()
+            try:
+                self.server.recv_ahead(pending)
+            except Exception:
+                pass
+        self.asked = 0
+
+    def _ask(self):
+        """ Ask whether the blocks not asked for yet are there. """
+        if not self.unasked:
+            return
+        blocks = self.unasked
+        self.unasked = []
+        self.unasked_bytes = 0
+        pending = self.server.send_blocks_exist([block.hash() for block in blocks])
+        self.sent.append(("exists", pending, 0, blocks))
+        self.asked += 1
+        while self.asked >= BLOCKS_EXIST_AHEAD:
+            self._recv_one()
+        self._send_ready()
+
+    def _answered(self, blocks, answers):
+        """ Whether <blocks> are there, in their order. The ones to store
+        go to the threads to be compressed and encrypted. The same block
+        as one sent already is stored once. """
+        for block, exists in zip(blocks, answers):
+            block.exists = bool(exists)
+            if block.exists or block.h in self.recent:
+                continue
+            self.recent[block.h] = True
+            if len(self.recent) > BACKUP_RECENT_BLOCKS:
+                self.recent.popitem(last=False)
+            block.blob = self.pool.submit(self.client.encrypt_block, block.data)
+            self.encrypting_bytes += len(block.data)
+
+    def _recv_one(self):
+        """ The answer to the oldest request sent. """
+        kind, pending, size, blocks = self.sent.popleft()
+        self.sent_bytes -= size
+        status, response = self.server.recv_ahead(pending)
+        if kind != "exists":
+            if status is False:
+                raise OTPmeException(response)
+            return
+        self.asked -= 1
+        if status is False:
+            # A server from before blocks_exist() as well.
+            raise OTPmeException(response)
+        if not isinstance(response, list) or len(response) != len(blocks):
+            count = len(response) if isinstance(response, list) else None
+            msg = _("Invalid response to blocks_exist: {count} answers for {asked}")
+            msg = msg.format(count=count, asked=len(blocks))
+            raise OTPmeException(msg)
+        self._answered(blocks, response)
+
+    def _send_ready(self, wait=False):
+        """ Store the blocks that are not there and write the entries, in
+        their order, up to the first block without an answer, or the first
+        one still encrypted unless we <wait> or the threads have too much
+        already. """
+        while self.items:
+            item = self.items[0]
+            if isinstance(item, _PendingBlock):
+                if item.exists is None:
+                    return
+                if item.blob is None:
+                    self.items.popleft()
+                    self.dedup_blocks += 1
+                    item.data = None
+                    continue
+                if not item.blob.done() and not wait \
+                and self.encrypting_bytes <= BACKUP_ENCRYPT_BYTES:
+                    return
+                self.items.popleft()
+                blob = item.blob.result()
+                self.encrypting_bytes -= len(item.data)
+                self.store_items.append(["block", item.h, len(blob)])
+                self.store_blobs.append(blob)
+                self.store_bytes += len(blob)
+                self.stored_bytes += len(item.data)
+                self.new_blocks += 1
+                item.data = None
+                item.blob = None
+            else:
+                self.items.popleft()
+                snap_name, path, metadata, blocks = item
+                if blocks is not None:
+                    # Asked for before, so all made already.
+                    metadata["chunk_hashes"] = [block.hash() for block in blocks]
+                if self.store_items and snap_name != self.store_snap:
+                    self._send_items()
+                self.store_snap = snap_name
+                self.store_items.append(["entry", path, metadata])
+            if len(self.store_items) >= STORE_ITEMS_MAX \
+            or self.store_bytes >= STORE_ITEMS_BYTES:
+                self._send_items()
+
+    def _send_items(self):
+        """ Send the blocks and entries gathered, in one request. """
+        if not self.store_items:
+            return
+        if len(self.store_blobs) == 1:
+            # A large block alone: not copied once more.
+            data = self.store_blobs[0]
+        else:
+            data = b"".join(self.store_blobs)
+        pending = self.server.send_store_items(self.store_snap,
+                                            self.store_items, data)
+        self.sent.append(("items", pending, self.store_bytes, None))
+        self.sent_bytes += self.store_bytes
+        self.store_items = []
+        self.store_blobs = []
+        self.store_bytes = 0
+        while self.sent_bytes > BACKUP_AHEAD_BYTES \
+        or len(self.sent) > BACKUP_AHEAD_MAX:
+            self._recv_one()
+
+
 # ---------------------------------------------------------------------------
 # BackupClient — crypto + file I/O
 # ---------------------------------------------------------------------------
@@ -3417,8 +5072,8 @@ class BackupClient:
     Everything the repository holds goes through the server interface, and
     everything that needs the key happens here: the server sees no plaintext,
     no path and no chunk ID it could have computed itself.  The one thing the
-    client does read directly is the snap-index of the previous snapshot --
-    it downloads a copy to find out what changed, see _open_prev_index().
+    client does read directly is the ctime of each path of the previous
+    snapshot, to find out what changed, see _open_prev_index().
     """
 
     _CACHE_BASE = "/var/cache/otpme/backup"
@@ -3442,9 +5097,11 @@ class BackupClient:
         if hasattr(self, 'key'):
             self._path_key = _derive_path_key(self.key)
             self._siv = AESSIV(self._path_key)
+            self._path_cache = _PathCache(self._siv)
             self._id_key = _derive_id_key(self.key)
         else:
             self._siv = None
+            self._path_cache = None
             self._id_key = None
         self.logger = config.logger
 
@@ -3452,13 +5109,13 @@ class BackupClient:
         """Encrypt a relative path for storage on the server."""
         if self._siv is None or not rel_path or rel_path == '.':
             return rel_path
-        return encrypt_path(self._siv, rel_path)
+        return self._path_cache.encrypt(rel_path)
 
     def decrypt_rel_path(self, enc_path: str) -> str:
         """Decrypt an encrypted relative path from the server."""
         if self._siv is None or not enc_path or enc_path == '.':
             return enc_path
-        return decrypt_path(self._siv, enc_path)
+        return self._path_cache.decrypt(enc_path)
 
     def encrypt_symlink_target(self, target: str) -> str:
         """Encrypt a symlink target path using AES-SIV.
@@ -3502,8 +5159,22 @@ class BackupClient:
         return block_id(self._id_key, plaintext)
 
     def encrypt_block(self, plaintext: bytes) -> bytes:
-        """Compress (if enabled) and encrypt a plaintext block.  Returns flag+ciphertext."""
+        """Compress (if enabled) and encrypt a plaintext block.  Returns flag+ciphertext.
+
+        Data that is compressed already (packages, images, archives) is
+        not tried whole: zlib takes longer on what it cannot make smaller,
+        40 MiB/s on blocks of .deb files at level 1 and 6 alike, and that
+        was 58% of a backup of 1.6 GiB of them that saved nothing (20
+        MiB/s, otpme-host1, 2026-12-13). The start of the block is tried
+        first, COMPRESS_PROBE_SIZE of it. The price: a block whose start
+        does not compress and the rest would is stored as it is.
+        """
         if self.compress:
+            if len(plaintext) > 2 * COMPRESS_PROBE_SIZE:
+                probe = plaintext[:COMPRESS_PROBE_SIZE]
+                probe_size = len(zlib.compress(probe, COMPRESS_LEVEL))
+                if probe_size >= COMPRESS_PROBE_RATIO * len(probe):
+                    return FLAG_RAW + encrypt_block(self.key, plaintext)
             compressed = zlib.compress(plaintext, COMPRESS_LEVEL)
             if len(compressed) < len(plaintext):
                 return FLAG_ZLIB + encrypt_block(self.key, compressed)
@@ -3592,16 +5263,22 @@ class BackupClient:
         """Open access to the previous snapshot's index for lookups.
 
         For local servers: uses the server's snap-index SQLite directly.
-        For remote servers: downloads compressed snap-index DB to local cache.
+        For remote servers: the ctime of each path of the snapshot, see
+        _load_prev_ctimes(). A server from before that: downloads the
+        compressed snap-index DB to the local cache.
         """
         self._prev_snap = None
         self._prev_db = None
+        self._prev_ctimes = None
         if hasattr(self, '_prev_snap_id_cached'):
             del self._prev_snap_id_cached
         if prev_snap is None:
             return
         if isinstance(self.server, BackupServer):
             # Local: use server's snap-index directly
+            self._prev_snap = prev_snap
+            return
+        if self._load_prev_ctimes(prev_snap):
             self._prev_snap = prev_snap
             return
         # Remote: download compressed snap-index DB to cache
@@ -3642,6 +5319,96 @@ class BackupClient:
         self._prev_db = sqlite3.connect(cached_db)
         self._prev_snap = prev_snap
 
+    def _load_prev_ctimes(self, prev_snap: str) -> bool:
+        """ Get the ctime of each path of the snapshot before from the
+        server, into a table of our own. False if the server cannot.
+
+        That is all a backup needs of it, see _prev_ctime(). The whole
+        snap-index was downloaded for it before, every snapshot of the
+        repository: 4.7 GB for 500,000 paths (measured 2026-12-12), and
+        again after each backup, which changed it. Written at the speed
+        of the disk of the host, that was minutes of each backup. These
+        are 24 bytes per path, and fetched anew each time: nothing to
+        keep up to date.
+
+        A table on disk and not a dict: a repository of 14.5 million
+        files would want gigabytes of memory for it.
+        """
+        try:
+            self.server.open_ctime_cursor(prev_snap)
+        except Exception as e:
+            # A server from before next_ctimes().
+            self.logger.info("Server sends no ctimes, downloading the snap index: %s", e)
+            return False
+        cache_dir = self._snap_index_cache_dir()
+        os.makedirs(cache_dir, exist_ok=True)
+        db_path = os.path.join(cache_dir, "prev_ctimes.db")
+        for x in (db_path, f"{db_path}-journal"):
+            try:
+                os.remove(x)
+            except FileNotFoundError:
+                pass
+        db = sqlite3.connect(db_path)
+        try:
+            # Made anew on each backup: nothing in it is worth a journal.
+            db.execute("PRAGMA journal_mode=OFF")
+            db.execute("PRAGMA synchronous=OFF")
+            # The digests come in no order: with the 2 MB page cache
+            # SQLite has by default, 14.5 million of them took 126 s to
+            # put in, with 256 MB 47 s (2026-12-12). Given back below,
+            # the lookups during the backup are as fast without it.
+            db.execute("PRAGMA cache_size=-262144")
+            db.execute("""CREATE TABLE ctimes (
+                digest BLOB PRIMARY KEY,
+                ctime REAL NOT NULL) WITHOUT ROWID""")
+            count = 0
+            while True:
+                data = self.server.next_ctimes(50000)
+                if not data:
+                    break
+                if len(data) % _CTIME_RECORD.size:
+                    msg = _("Invalid ctimes from server: {size} bytes")
+                    msg = msg.format(size=len(data))
+                    raise OTPmeException(msg)
+                db.executemany("INSERT OR REPLACE INTO ctimes VALUES (?, ?)",
+                                _CTIME_RECORD.iter_unpack(data))
+                count += len(data) // _CTIME_RECORD.size
+            db.commit()
+            db.execute("PRAGMA cache_size=-2000")
+        except Exception:
+            db.close()
+            raise
+        self._prev_ctimes = db
+        self.logger.info("Got the ctimes of %d paths of snapshot %s",
+                        count, prev_snap)
+        # What the download left, of no use with this server.
+        for x in ("snap_index.db", "fingerprint"):
+            try:
+                os.remove(os.path.join(cache_dir, x))
+            except FileNotFoundError:
+                pass
+        return True
+
+    def _prev_ctime(self, rel_path: str):
+        """ The ctime of a path in the previous snapshot, None if it is
+        not there. """
+        if getattr(self, "_prev_snap", None) is None:
+            return None
+        if getattr(self, "_prev_ctimes", None) is not None:
+            row = self._prev_ctimes.execute(
+                        "SELECT ctime FROM ctimes WHERE digest = ?",
+                        (_path_digest(rel_path),)).fetchone()
+            if row is None:
+                return None
+            return row[0]
+        val = self._prev_index_get(rel_path)
+        if val is None:
+            return None
+        try:
+            return _entry_ctime(val)
+        except (struct.error, IndexError):
+            return None
+
     def _prev_index_get(self, rel_path: str) -> bytes:
         """Look up a path in the previous snapshot's index. Returns entry_data or None."""
         if self._prev_snap is None:
@@ -3681,6 +5448,9 @@ class BackupClient:
         if getattr(self, "_prev_db", None) is not None:
             self._prev_db.close()
             self._prev_db = None
+        if getattr(self, "_prev_ctimes", None) is not None:
+            self._prev_ctimes.close()
+            self._prev_ctimes = None
         self._prev_snap = None
         if hasattr(self, '_prev_snap_id_cached'):
             del self._prev_snap_id_cached
@@ -3707,6 +5477,7 @@ class BackupClient:
 
         if not dry_run:
             self.server.lock_repo()
+        sender = None
         try:
             # Before anything is written: a wrong key would not fail on its
             # own, it would quietly fill the repository with data that does
@@ -3715,14 +5486,22 @@ class BackupClient:
             # verify_key(). It skipped the check altogether before, and a
             # dry run with the wrong key listed as if all was well.
             self.verify_key(dry_run=dry_run)
+            if not dry_run:
+                sender = _BackupSender(self)
             return self._backup_locked(source, snap_name, special_files,
-                                        excludes, includes, dry_run)
+                                        excludes, includes, dry_run, sender)
+        except BaseException:
+            if sender is not None:
+                sender.abort()
+            raise
         finally:
+            if sender is not None:
+                sender.close()
             if not dry_run:
                 self.server.unlock_repo()
 
     def _backup_locked(self, source, snap_name, special_files, excludes,
-                        includes, dry_run):
+                        includes, dry_run, sender=None):
         if not dry_run:
             # Determine previous complete snapshot for change detection
             prev_snap = None
@@ -3746,13 +5525,46 @@ class BackupClient:
             repo_mode = None
 
         total_bytes = 0
-        stored_bytes = 0
+        # What this backup read from the source: the throughput. Unlike
+        # total_bytes not the files that were unchanged.
+        bytes_read = 0
         file_count = 0
-        dedup_blocks = 0
-        new_blocks = 0
         skipped_files = 0
         unchanged_entries = []  # (rel_path, is_dir) for batch link
         _unchanged_flush_size = 10000
+        # (path, reason) of what could not be backed up: a directory or
+        # file that cannot be read, an I/O error. The snapshot is still
+        # finished -- it has all the rest, and an incomplete one is no
+        # previous snapshot for the next backup (which then reads
+        # everything again) and is left alone by the retention. But the
+        # backup says so, and backupd reports it as failed.
+        not_backed_up = []
+        # Files that changed while they were read: in the snapshot as
+        # they were read, a warning and no failed backup.
+        changed_files = []
+
+        def read_meta(read, fpath, what):
+            """ An ACL or the extended attributes of an entry. One that
+            cannot be read is left out, the entry is backed up all the
+            same, and it is counted as not backed up: a restore would
+            not give it back as it was. """
+            try:
+                return read(fpath)
+            except OSError as exc:
+                reason = f"{what} not backed up: {exc.strerror or exc}"
+                self.logger.warning("%s: %s", fpath, reason)
+                not_backed_up.append((fpath, reason))
+                return None
+
+        def store_meta(enc_rel, meta, fpath):
+            """ Owner, mode and ACL on the tree/ entry of the server
+            (tree mode). What it could not set is not in the backup. """
+            problems = self.server.set_entry_metadata(snap_name, enc_rel, meta)
+            if not problems:
+                return
+            reason = f"Metadata not stored: {'; '.join(problems)}"
+            self.logger.warning("%s: %s", fpath, reason)
+            not_backed_up.append((fpath, reason))
 
         # One pass over the tree creates the entries and stores the blocks,
         # applying the metadata of everything but a directory right away.
@@ -3780,8 +5592,9 @@ class BackupClient:
         else:
             self.logger.info("Backing up %s → '%s'", source, snap_name)
 
-        for fpath, st in _walk(source, excluded_dirs=walk_skip_dirs):
-            rel = os.path.relpath(fpath, source)
+        for fpath, st in _walk(source, excluded_dirs=walk_skip_dirs,
+                                errors=not_backed_up):
+            rel = _relative(fpath, source)
             enc_rel = self.encrypt_rel_path(rel)
             if rel != ".":
                 # Check if path is inside an included directory (subtree)
@@ -3848,14 +5661,7 @@ class BackupClient:
                 continue
 
             # Fast path: if ctime unchanged, nothing has changed at all
-            prev_val = self._prev_index_get(enc_rel) if prev_snap else None
-            if prev_val is not None:
-                try:
-                    prev_ctime = _entry_ctime(prev_val)
-                except (struct.error, IndexError):
-                    prev_ctime = None
-            else:
-                prev_ctime = None
+            prev_ctime = self._prev_ctime(enc_rel) if prev_snap else None
             if prev_ctime is not None and prev_ctime == st.st_ctime:
                 is_dir = (entry_type == "dir")
                 if entry_type == "file":
@@ -3863,6 +5669,10 @@ class BackupClient:
                         seen_inodes[ino_key] = enc_rel
                     file_count += 1
                     skipped_files += 1
+                    # total_bytes is the size of the files in the
+                    # snapshot, not what this run read: an unchanged
+                    # follow-up snapshot listed 0 B of data.
+                    total_bytes += st.st_size
                 unchanged_entries.append((enc_rel, is_dir))
                 if len(unchanged_entries) >= _unchanged_flush_size:
                     self.server.link_unchanged_entries(prev_snap, snap_name,
@@ -3876,7 +5686,8 @@ class BackupClient:
             # so the fast path above does not hide it.
             entry_xattrs = None
             if repo_mode == "pack":
-                entry_xattrs = _get_xattrs(fpath)
+                entry_xattrs = read_meta(_get_xattrs, fpath,
+                                        "Extended attributes")
 
             try:
                 if entry_type == "dir":
@@ -3885,8 +5696,9 @@ class BackupClient:
                         "mode": mode,
                         "uid": st.st_uid, "gid": st.st_gid,
                         "atime": st.st_atime, "mtime": st.st_mtime,
-                        "acl": _get_acl_text(fpath),
-                        "default_acl": _get_default_acl_text(fpath),
+                        "acl": read_meta(_get_acl_text, fpath, "ACL"),
+                        "default_acl": read_meta(_get_default_acl_text,
+                                                fpath, "Default ACL"),
                         "xattrs": entry_xattrs,
                         "ctime": st.st_ctime,
                     }
@@ -3913,90 +5725,85 @@ class BackupClient:
                     if st.st_nlink > 1:
                         seen_inodes[ino_key] = enc_rel
                     file_count += 1
-                    chunk_hashes = []
+                    blocks = []
 
-                    # mtime-based skip: reuse data entry + refs from previous snapshot
-                    skipped = False
-                    if prev_snap:
-                        prev = self.server.get_entry_full(prev_snap, enc_rel)
-                        if (prev and "file_size" in prev
-                                and prev["file_mtime"] == st.st_mtime
-                                and prev["file_size"] == st.st_size):
-                            chunk_hashes = prev["chunk_hashes"]
-                            # Link data entry if metadata unchanged, else write new
-                            cur_acl = _get_acl_text(fpath)
-                            if (prev["uid"] == st.st_uid
-                                    and prev["gid"] == st.st_gid
-                                    and stat.S_IMODE(prev["mode"]) == stat.S_IMODE(mode)
-                                    and prev["acl"] == cur_acl):
-                                self.server.link_entry(prev_snap, snap_name, enc_rel,
-                                                        is_dir=False, meta={
-                                                            "type": "file", "mode": mode,
-                                                            "uid": st.st_uid, "gid": st.st_gid,
-                                                            "size": st.st_size, "mtime": st.st_mtime,
-                                                            "ctime": st.st_ctime,
-                                                            "acl": cur_acl,
-                                                            "xattrs": entry_xattrs,
-                                                            "chunk_hashes": chunk_hashes,
-                                                        })
-                            else:
-                                meta = {
-                                    "type": "file",
-                                    "mode": mode,
-                                    "uid": st.st_uid, "gid": st.st_gid,
-                                    "atime": st.st_atime, "mtime": st.st_mtime,
-                                    "ctime": st.st_ctime,
-                                    "acl": cur_acl,
-                                    "xattrs": entry_xattrs,
-                                    "size": st.st_size,
-                                    "chunk_hashes": chunk_hashes,
-                                }
-                                self.server.write_entry(snap_name, enc_rel, meta)
-                                if repo_mode != "pack":
-                                    self.server.set_entry_metadata(snap_name, enc_rel, meta)
-                            skipped_files += 1
-                            skipped = True
+                    # The ctime changed (else the fast path above took
+                    # it), so the file is read again, even with the same
+                    # mtime and size. Reusing the chunks of the previous
+                    # snapshot for those took a file overwritten with
+                    # the same length and its mtime set back (cp -p,
+                    # rsync --inplace, tar, or on purpose) as unchanged,
+                    # and kept the old content. The mtime is anyone's to
+                    # set, the ctime is not. After a chmod -R this reads
+                    # the files once more, the blocks are there already
+                    # and nothing new is stored.
+                    # Debug: on info it was 3% of a backup of 43,000
+                    # small files, as with a restore.
+                    self.logger.debug("Processing file: %s", fpath)
+                    read_bytes = 0
+                    with open(fpath, "rb") as fh:
+                        while True:
+                            chunk = fh.read(CHUNK_SIZE)
+                            if not chunk:
+                                break
+                            read_bytes += len(chunk)
+                            bytes_read += len(chunk)
+                            total_bytes += len(chunk)
+                            # Stored if the server does not have it,
+                            # see _BackupSender.
+                            blocks.append(sender.add_block(chunk))
 
-                    if not skipped:
-                        self.logger.info("Processing file: %s", fpath)
-                        with open(fpath, "rb") as fh:
-                            while True:
-                                chunk = fh.read(CHUNK_SIZE)
-                                if not chunk:
-                                    break
-                                total_bytes += len(chunk)
-                                h = self.hash_block(chunk)
-                                if self.server.block_exists(h):
-                                    dedup_blocks += 1
-                                else:
-                                    blob = self.encrypt_block(chunk)
-                                    self.server.store_block(h, blob)
-                                    stored_bytes += len(chunk)
-                                    new_blocks += 1
-                                chunk_hashes.append(h)
+                    # Did it change while we read it? By the ctime as
+                    # well: the mtime and the size are anyone's to set
+                    # back. What was read is kept, as borg and tar do,
+                    # and it is a warning: a log or a database that is
+                    # written to all the time would make every backup
+                    # one that failed. The ctime stored is the one from
+                    # before the read, so the next backup reads the file
+                    # again (see the fast path above). Read it again
+                    # here instead? A 100 GB file that is written to all
+                    # the time would be read three times and be no
+                    # better for it.
+                    try:
+                        st2 = os.lstat(fpath)
+                    except FileNotFoundError:
+                        # Removed while we read it: not a file of this
+                        # snapshot, the same as one gone before. Not a
+                        # half one either. A hardlink to it found later
+                        # is the file then.
+                        if seen_inodes.get(ino_key) == enc_rel:
+                            del seen_inodes[ino_key]
+                        file_count -= 1
+                        total_bytes -= read_bytes
+                        self.logger.debug("Removed while it was read: %s", fpath)
+                        continue
+                    if (st2.st_ctime != st.st_ctime
+                            or st2.st_mtime != st.st_mtime
+                            or st2.st_size != st.st_size
+                            or read_bytes != st.st_size):
+                        self.logger.warning("File changed while it was read: %s", fpath)
+                        changed_files.append(fpath)
 
-                        # Check if file changed while we were reading it
-                        try:
-                            st2 = os.lstat(fpath)
-                            if st2.st_mtime != st.st_mtime or st2.st_size != st.st_size:
-                                self.logger.warning("File changed during backup: %s", fpath)
-                        except OSError:
-                            self.logger.warning("File vanished during backup: %s", fpath)
-
-                        meta = {
-                            "type": "file",
-                            "mode": mode,
-                            "uid": st.st_uid, "gid": st.st_gid,
-                            "atime": st.st_atime, "mtime": st.st_mtime,
-                            "ctime": st.st_ctime,
-                            "acl": _get_acl_text(fpath),
-                            "xattrs": entry_xattrs,
-                            "size": st.st_size,
-                            "chunk_hashes": chunk_hashes,
-                        }
+                    meta = {
+                        "type": "file",
+                        "mode": mode,
+                        "uid": st.st_uid, "gid": st.st_gid,
+                        "atime": st.st_atime, "mtime": st.st_mtime,
+                        "ctime": st.st_ctime,
+                        "acl": read_meta(_get_acl_text, fpath, "ACL"),
+                        "xattrs": entry_xattrs,
+                        # What the blocks hold, not what lstat said
+                        # before: the two differ if it changed.
+                        "size": read_bytes,
+                        # The IDs of <blocks>, see write_file_entry().
+                        "chunk_hashes": None,
+                    }
+                    if repo_mode == "pack":
+                        sender.write_file_entry(snap_name, enc_rel, meta, blocks)
+                    else:
+                        meta["chunk_hashes"] = [block.hash() for block in blocks]
                         self.server.write_entry(snap_name, enc_rel, meta)
-                        if repo_mode != "pack":
-                            self.server.set_entry_metadata(snap_name, enc_rel, meta)
+                        store_meta(enc_rel, meta, fpath)
 
                 elif entry_type == "symlink":
                     prev = self.server.get_entry_full(prev_snap, enc_rel) if prev_snap else None
@@ -4018,7 +5825,7 @@ class BackupClient:
                     else:
                         self.server.write_entry(snap_name, enc_rel, meta)
                         if repo_mode != "pack":
-                            self.server.set_entry_metadata(snap_name, enc_rel, meta)
+                            store_meta(enc_rel, meta, fpath)
 
                 elif entry_type == "hardlink":
                     prev = self.server.get_entry_full(prev_snap, enc_rel) if prev_snap else None
@@ -4040,7 +5847,7 @@ class BackupClient:
                     else:
                         self.server.write_entry(snap_name, enc_rel, meta)
                         if repo_mode != "pack":
-                            self.server.set_entry_metadata(snap_name, enc_rel, meta)
+                            store_meta(enc_rel, meta, fpath)
                     continue
 
                 elif entry_type in ("blockdev", "chardev"):
@@ -4065,7 +5872,7 @@ class BackupClient:
                     else:
                         self.server.write_entry(snap_name, enc_rel, meta)
                         if repo_mode != "pack":
-                            self.server.set_entry_metadata(snap_name, enc_rel, meta)
+                            store_meta(enc_rel, meta, fpath)
 
                 elif entry_type in ("fifo", "socket"):
                     prev = self.server.get_entry_full(prev_snap, enc_rel) if prev_snap else None
@@ -4087,14 +5894,24 @@ class BackupClient:
                     else:
                         self.server.write_entry(snap_name, enc_rel, meta)
                         if repo_mode != "pack":
-                            self.server.set_entry_metadata(snap_name, enc_rel, meta)
+                            store_meta(enc_rel, meta, fpath)
 
-            except (PermissionError, OSError) as exc:
+            except FileNotFoundError as exc:
+                # Removed while the backup ran.
+                self.logger.debug("Skipping %s: %s", fpath, exc)
+            except OSError as exc:
                 self.logger.warning("Skipping %s: %s", fpath, exc)
+                not_backed_up.append((fpath, str(exc)))
 
         if dry_run:
             self._close_prev_index()
             return snap_name
+
+        # All blocks and entries sent and answered.
+        sender.flush()
+        dedup_blocks = sender.dedup_blocks
+        new_blocks = sender.new_blocks
+        stored_bytes = sender.stored_bytes
 
         # Flush remaining unchanged entries
         if unchanged_entries:
@@ -4107,7 +5924,13 @@ class BackupClient:
             self.logger.info("Processing changed directories: %d", len(dir_entries))
             # dir_entries is (rel, enc_rel, meta); server needs (enc_rel, meta)
             enc_dir_entries = [(enc_r, m) for _, enc_r, m in dir_entries]
-            self.server.set_dirs_metadata(snap_name, enc_dir_entries)
+            failed_dirs = self.server.set_dirs_metadata(snap_name, enc_dir_entries)
+            # The server has the paths encrypted only.
+            dir_paths = {enc_r: rel for rel, enc_r, _unused in dir_entries}
+            for enc_r, problem in failed_dirs or []:
+                rel = dir_paths.get(enc_r, enc_r)
+                self.logger.warning("Metadata not stored: %s: %s", rel, problem)
+                not_backed_up.append((rel, problem))
 
         total_mb  = total_bytes  / 1024 ** 2
         stored_mb = stored_bytes / 1024 ** 2
@@ -4130,11 +5953,49 @@ class BackupClient:
         log_msg = _("Duration: {duration}", log=True)[1]
         log_msg = log_msg.format(duration=duration)
         log_lines.append(log_msg)
+        # For the one who ran it, as the restore says what it did. Files
+        # per second as well: an incremental backup reads little, and
+        # how fast it goes through the files is what it takes.
+        summary = _("Backed up {file_count} files, {size} in {duration} ({files_rate} files/s): read {read} ({rate}), stored {stored}")
+        summary = summary.format(file_count=file_count,
+                        size=_format_size(total_bytes),
+                        duration=duration,
+                        files_rate=int(file_count / max(elapsed, 0.001)),
+                        read=_format_size(bytes_read),
+                        rate=_format_rate(bytes_read, elapsed),
+                        stored=_format_size(stored_bytes))
+        log_lines.append(summary)
+        warnings = []
+        if not_backed_up:
+            for path, reason in not_backed_up[:20]:
+                log_msg = _("Not backed up: {path}: {reason}", log=True)[1]
+                log_msg = log_msg.format(path=path, reason=reason)
+                log_lines.append(log_msg)
+            if len(not_backed_up) > 20:
+                log_msg = _("Not backed up: {count} more entries", log=True)[1]
+                log_msg = log_msg.format(count=len(not_backed_up) - 20)
+                log_lines.append(log_msg)
+            warning = _("{count} entries could not be backed up, see the log", log=True)[1]
+            warning = warning.format(count=len(not_backed_up))
+            warnings.append(warning)
+        if changed_files:
+            for path in changed_files[:20]:
+                log_msg = _("Changed while it was read: {path}", log=True)[1]
+                log_msg = log_msg.format(path=path)
+                log_lines.append(log_msg)
+            if len(changed_files) > 20:
+                log_msg = _("Changed while it was read: {count} more files", log=True)[1]
+                log_msg = log_msg.format(count=len(changed_files) - 20)
+                log_lines.append(log_msg)
+            warning = _("{count} files changed while they were read, see the log", log=True)[1]
+            warning = warning.format(count=len(changed_files))
+            warnings.append(warning)
 
         self._close_prev_index()
         self.server.finalize_snapshot(snap_name,
                                       total_bytes=total_bytes,
-                                      stored_bytes=stored_bytes)
+                                      stored_bytes=stored_bytes,
+                                      not_backed_up=len(not_backed_up))
         log_msg = _("Snapshot: {snap_name}", log=True)[1]
         log_msg = log_msg.format(snap_name=self.server.snap_dir(snap_name))
 
@@ -4151,7 +6012,12 @@ class BackupClient:
                 'skipped_files' : skipped_files,
                 'total_bytes'   : total_bytes,
                 'stored_bytes'  : stored_bytes,
+                'bytes_read'    : bytes_read,
                 'duration'      : duration,
+                'summary'       : summary,
+                'not_backed_up' : len(not_backed_up),
+                'changed_files' : len(changed_files),
+                'warnings'      : warnings,
                 }
         return result
 
@@ -4165,15 +6031,26 @@ class BackupClient:
         one who ran it (None on a dry run, which prints the entries).
         """
         self.server.lock_repo()
+        pipeline = None
         try:
             # Say which key is wrong instead of failing somewhere in the
             # middle on a path we cannot decrypt.
             self.verify_key()
-            return self._restore_locked(snap_name, dest, filter_path, dry_run)
+            if not dry_run:
+                pipeline = _RestorePipeline(self)
+            return self._restore_locked(snap_name, dest, filter_path,
+                                        dry_run, pipeline)
+        except BaseException:
+            # No temporary files and no threads left behind by a restore
+            # that ended in the middle.
+            if pipeline is not None:
+                pipeline.abort()
+            raise
         finally:
             self.server.unlock_repo()
 
-    def _restore_locked(self, snap_name, dest, filter_path, dry_run):
+    def _restore_locked(self, snap_name, dest, filter_path, dry_run,
+        pipeline=None):
         # From the start: asking the server for the entries is part of
         # what the restore takes.
         t_start = time.monotonic()
@@ -4199,11 +6076,37 @@ class BackupClient:
         single_file = (len(first_batch) == 1 and first_batch[0]["type"] != "dir")
 
         restored = []  # (dst_path, entry) for deferred metadata
-        deferred_hardlinks = []  # (dst_entry, link_src, entry) created after all files
+        deferred_hardlinks = []  # (dst_entry, link_src, entry, target) created after all files
+        # The files this restore wrote. A hardlink is made only to one of
+        # them, see below.
+        written_files = set()
         failed = []  # (rel_path, reason) for everything that did not make it
+        # (rel_path, index size, restored size) of files whose blocks do
+        # not add up to the size in the index. Restored all the same, it
+        # is all the snapshot has: before 2026-12-10 the index held the
+        # size from before the read, so a file that changed while it was
+        # read differs in an older snapshot.
+        size_differs = []
         entries = 0
         file_count = 0
         restored_bytes = 0  # what the files have, written to dest
+        # Directories made for the files, see below.
+        made_dirs = set()
+
+        def files_done(results):
+            nonlocal restored_bytes, file_count
+            for dst_entry, entry, written, error in results:
+                if error is not None:
+                    self.logger.warning("Failed to restore %s: %s", dst_entry, error)
+                    failed.append((entry["rel_path"], str(error)))
+                    continue
+                restored_bytes += written
+                file_count += 1
+                written_files.add(os.path.normpath(dst_entry))
+                if written != entry["size"]:
+                    size_differs.append((entry["rel_path"],
+                                        entry["size"], written))
+                restored.append((dst_entry, entry))
 
         # Process the first batch, then continue reading
         pending = first_batch
@@ -4213,13 +6116,17 @@ class BackupClient:
                 entry["rel_path"] = self.decrypt_rel_path(entry["rel_path"])
                 if entry.get("link_target"):
                     entry["link_target"] = self.decrypt_rel_path(entry["link_target"])
+                # The target as it is in the snapshot, before it is made
+                # relative to the filter: a hardlink that is not made is
+                # restored from the blocks of this entry.
+                snap_link_target = entry.get("link_target")
                 if entry.get("symlink_target"):
                     entry["symlink_target"] = self.decrypt_symlink_target(entry["symlink_target"])
                 # Compute display-relative paths after decryption
                 if filter_path is not None:
-                    entry["rel_path"] = os.path.relpath(entry["rel_path"], filter_path) if entry["rel_path"] != filter_path else "."
+                    entry["rel_path"] = _relative(entry["rel_path"], filter_path)
                     if entry.get("link_target"):
-                        entry["link_target"] = os.path.relpath(entry["link_target"], filter_path)
+                        entry["link_target"] = _relative(entry["link_target"], filter_path)
 
                 if single_file:
                     # Into a directory that is there, as with every other
@@ -4257,7 +6164,8 @@ class BackupClient:
                     elif entry_type == "hardlink":
                         link_target = entry["link_target"]
                         link_src = os.path.join(dest, link_target)
-                        deferred_hardlinks.append((dst_entry, link_src, entry))
+                        deferred_hardlinks.append((dst_entry, link_src,
+                                                entry, snap_link_target))
                         continue
 
                     elif entry_type in ("blockdev", "chardev"):
@@ -4281,12 +6189,24 @@ class BackupClient:
                         os.mknod(dst_entry, stat.S_IFSOCK | stat.S_IMODE(entry["mode"]))
 
                     elif entry_type == "file":
-                        os.makedirs(os.path.dirname(dst_entry), exist_ok=True)
+                        # Once per directory: a makedirs() for each file
+                        # was 5% of a restore of small files.
+                        dst_dir = os.path.dirname(dst_entry)
+                        if dst_dir not in made_dirs:
+                            os.makedirs(dst_dir, exist_ok=True)
+                            if len(made_dirs) >= 10000:
+                                made_dirs.clear()
+                            made_dirs.add(dst_dir)
+                        # On debug level: one line per file at info was
+                        # 7% of a restore of small files.
                         msg = "Restoring file: {file}"
                         msg = msg.format(file=dst_entry)
-                        self.logger.info(msg)
-                        restored_bytes += self._restore_file(dst_entry, entry)
-                        file_count += 1
+                        self.logger.debug(msg)
+                        # Finished later, by files_done(), with the
+                        # blocks of the next files on their way.
+                        pipeline.add(dst_entry, entry)
+                        files_done(pipeline.done())
+                        continue
 
                 except Exception as exc:
                     # Every kind of failure, not just the two that used
@@ -4304,15 +6224,47 @@ class BackupClient:
 
             pending = self.server.next_entries(10000)
 
+        if pipeline is not None:
+            files_done(pipeline.finish())
+
         self.server.close_entry_cursor()
 
-        # Create hardlinks now that all target files exist
-        for dst_entry, link_src, entry in deferred_hardlinks:
+        # Create hardlinks now that all target files exist.
+        #
+        # Only to a file this restore wrote. A restore of a part of the
+        # snapshot (or of the hardlink alone) has the target made
+        # relative to the filter, "../alice/a", which is outside of
+        # dest: the link failed if nothing was there, and if something
+        # was, the hardlink went to that file, and the metadata pass
+        # below set owner, mode, ACL and xattrs of the snapshot on it.
+        # The same with a target whose restore failed and an old file
+        # in its place. Such a hardlink is restored as a file of its
+        # own from the blocks of its target, with the right content and
+        # without the link.
+        for dst_entry, link_src, entry, snap_link_target in deferred_hardlinks:
             try:
                 os.makedirs(os.path.dirname(dst_entry), exist_ok=True)
-                if os.path.lexists(dst_entry):
-                    os.unlink(dst_entry)
-                os.link(link_src, dst_entry)
+                if os.path.normpath(link_src) in written_files:
+                    if os.path.lexists(dst_entry):
+                        os.unlink(dst_entry)
+                    os.link(link_src, dst_entry)
+                else:
+                    enc_target = self.encrypt_rel_path(snap_link_target)
+                    target = self.server.get_entry_full(snap_name, enc_target)
+                    if not target or "file_size" not in target:
+                        msg = _("The file of the hardlink is not in the snapshot: {target}")
+                        msg = msg.format(target=snap_link_target)
+                        raise OTPmeException(msg)
+                    msg = "Restoring hardlink as a file of its own: {file}"
+                    msg = msg.format(file=dst_entry)
+                    self.logger.info(msg)
+                    written = self._restore_file(dst_entry,
+                                    {"chunk_hashes": target["chunk_hashes"]})
+                    restored_bytes += written
+                    file_count += 1
+                    if written != target["file_size"]:
+                        size_differs.append((entry["rel_path"],
+                                            target["file_size"], written))
             except Exception as exc:
                 self.logger.warning("Failed to restore %s: %s", dst_entry, exc)
                 failed.append((entry["rel_path"], str(exc)))
@@ -4320,38 +6272,69 @@ class BackupClient:
             restored.append((dst_entry, entry))
 
         # Restore metadata (deepest first)
+        #
+        # Owner, mode, ACLs and extended attributes are what decides who
+        # gets in. One that could not be set was said on debug level, and
+        # the restore ended with "Restore complete": a file over an old
+        # one whose ACL could not be removed kept the old ACL, and whoever
+        # it let in still got in. Now each one is tried, and an entry with
+        # one that failed is a failed entry, with what failed as reason.
         for dst_path, entry in sorted(restored, key=lambda e: e[0], reverse=True):
             if not os.path.lexists(dst_path):
                 continue
+            problems = []
             is_link = (entry["type"] == "symlink")
             try:
                 os.lchown(dst_path, entry["uid"], entry["gid"])
-            except (PermissionError, OSError) as exc:
-                self.logger.debug("lchown %s: %s", dst_path, exc)
+            except OSError as exc:
+                problems.append(f"owner: {exc.strerror}")
             is_dir = (entry["type"] == "dir")
             if not is_link:
                 # Same as in set_entry_metadata(): clear first, then set what
                 # this entry has. The destination may exist already, and what
                 # we create inherits an ACL from a default ACL above it.
-                _remove_acl(dst_path)
-                if is_dir:
-                    _remove_acl(dst_path, default=True)
+                try:
+                    _remove_acl(dst_path)
+                    if is_dir:
+                        _remove_acl(dst_path, default=True)
+                except OSError as exc:
+                    problems.append(f"old ACL kept: {exc.strerror}")
                 try:
                     os.chmod(dst_path, stat.S_IMODE(entry["mode"]))
-                except (PermissionError, OSError) as exc:
-                    self.logger.debug("chmod %s: %s", dst_path, exc)
+                except OSError as exc:
+                    problems.append(f"mode: {exc.strerror}")
                 if entry.get("acl"):
-                    _set_acl_text(dst_path, entry["acl"])
+                    try:
+                        _set_acl_text(dst_path, entry["acl"])
+                    except OSError as exc:
+                        problems.append(f"ACL: {exc.strerror}")
                 if entry.get("default_acl") and is_dir:
-                    _set_default_acl_text(dst_path, entry["default_acl"])
+                    try:
+                        _set_default_acl_text(dst_path, entry["default_acl"])
+                    except OSError as exc:
+                        problems.append(f"default ACL: {exc.strerror}")
             # After the chown above: that drops security.capability. Symlinks
             # get their attributes too, setxattr() does not follow the link.
             if entry.get("xattrs"):
-                _set_xattrs(dst_path, entry["xattrs"])
+                try:
+                    _set_xattrs(dst_path, entry["xattrs"])
+                except OSError as exc:
+                    problems.append(f"extended attributes: {exc}")
             try:
                 os.utime(dst_path, (entry["atime"], entry["mtime"]), follow_symlinks=False)
             except (OSError, AttributeError):
                 pass
+            if problems:
+                reason = "; ".join(problems)
+                self.logger.warning("Failed to restore the metadata of %s: %s",
+                                    dst_path, reason)
+                failed.append((entry["rel_path"], reason))
+
+        for rel_path, index_size, written in size_differs[:20]:
+            self.logger.error("Size differs: %s: index %s, restored %s",
+                            rel_path, index_size, written)
+        if len(size_differs) > 20:
+            self.logger.error("Size differs: %s more files", len(size_differs) - 20)
 
         if failed:
             # Said once per entry in the log, and then raised. A restore
@@ -4366,6 +6349,10 @@ class BackupClient:
             msg = _("Restore incomplete: {failed} of {entries} entries failed, see the log")
             msg = msg.format(failed=len(failed), entries=entries)
             raise OTPmeException(msg)
+        if size_differs:
+            msg = _("Restore done, but {count} files differ in size from the index, see the log")
+            msg = msg.format(count=len(size_differs))
+            raise OTPmeException(msg)
 
         self.logger.info("Restore complete: %s", dest)
         if dry_run:
@@ -4378,8 +6365,32 @@ class BackupClient:
                         rate=_format_rate(restored_bytes, elapsed))
         return msg
 
+    def open_block(self, h, encrypted_blob):
+        """ Decrypt a block from the server, and check that it is block
+        <h>. Run in the threads of _RestorePipeline as well.
+
+        Decrypting proves that this ciphertext is ours and unchanged, and
+        nothing more -- not that it is chunk h. A block from somewhere
+        else in the repository decrypts just as well, so an index that
+        points at the wrong one (a repack that went wrong, an index
+        rebuilt from the packs) used to put somebody else's content into
+        the file without a word. The chunk id is a MAC over the plaintext
+        (hash_block()), so asking is one hash per block -- and verify has
+        always asked, see cmd_verify().
+        """
+        data = self.decrypt_block(encrypted_blob)
+        if self.hash_block(data) != h:
+            msg = _("Block {hash} does not hold what it should: the content has another id")
+            msg = msg.format(hash=h)
+            raise OTPmeException(msg)
+        return data
+
     def _restore_file(self, dst_entry, entry):
         """ Write a file from its blocks and move it into place.
+
+        For one file alone (a hardlink restored as a file of its own).
+        The files of a restore go through _RestorePipeline, which does
+        the same with the blocks of the next files on their way.
 
         Next to where it belongs and renamed once it is whole, because
         writing straight into the file cuts what is there to nothing
@@ -4406,23 +6417,7 @@ class BackupClient:
             with os.fdopen(tmp_fd, "wb") as fh:
                 for h in entry["chunk_hashes"]:
                     encrypted_blob = self.server.retrieve_block(h)
-                    data = self.decrypt_block(encrypted_blob)
-                    # The block has to be the block that was asked for.
-                    #
-                    # Decrypting proves that this ciphertext is ours and
-                    # unchanged, and nothing more -- not that it is
-                    # chunk h. A block from somewhere else in the
-                    # repository decrypts just as well, so an index that
-                    # points at the wrong one (a repack that went wrong,
-                    # an index rebuilt from the packs) used to put
-                    # somebody else's content into this file without a
-                    # word. The chunk id is a MAC over the plaintext
-                    # (hash_block()), so asking is one hash per block --
-                    # and verify has always asked, see cmd_verify().
-                    if self.hash_block(data) != h:
-                        msg = _("Block {hash} does not hold what it should: the content has another id")
-                        msg = msg.format(hash=h)
-                        raise OTPmeException(msg)
+                    data = self.open_block(h, encrypted_blob)
                     fh.write(data)
                     written += len(data)
             os.replace(tmp_path, dst_entry)
@@ -4456,7 +6451,7 @@ class BackupClient:
                 for entry in batch:
                     entry["rel_path"] = self.decrypt_rel_path(entry["rel_path"])
                     if filter_path is not None:
-                        rel = os.path.relpath(entry["rel_path"], filter_path) if entry["rel_path"] != filter_path else "."
+                        rel = _relative(entry["rel_path"], filter_path)
                         # Without --recursive, skip entries deeper than direct children
                         if not recursive and rel != "." and "/" in rel:
                             continue
@@ -4544,6 +6539,10 @@ def _cmd_verify_locked(server: BackupServer, client: BackupClient, snap_name: st
 
     errors = 0
     checked = 0
+    # Files whose blocks do not add up to the size in the index. Only
+    # asked for a file whose blocks are all there and right: one with
+    # a bad block is counted already.
+    size_errors = 0
 
     for rel_path, val in server._iter_snap_index(snap_name):
         parsed = server._parse_index_entry(val)
@@ -4563,6 +6562,8 @@ def _cmd_verify_locked(server: BackupServer, client: BackupClient, snap_name: st
                 errors += 1
                 continue
 
+        blocks_ok = True
+        file_bytes = 0
         for h in chunk_hashes:
             if not h:
                 continue
@@ -4572,6 +6573,7 @@ def _cmd_verify_locked(server: BackupServer, client: BackupClient, snap_name: st
             if not server.block_exists(h):
                 logger.error("Missing block %s  (%s)", h[:16], rel_path)
                 errors += 1
+                blocks_ok = False
                 continue
 
             # Decrypt and verify hash
@@ -4581,14 +6583,28 @@ def _cmd_verify_locked(server: BackupServer, client: BackupClient, snap_name: st
             except Exception as exc:
                 logger.error("Decrypt error %s  (%s): %s", h[:16], rel_path, exc)
                 errors += 1
+                blocks_ok = False
                 continue
 
             if client.hash_block(data) != h:
                 logger.error("Hash mismatch %s  (%s)", h[:16], rel_path)
                 errors += 1
+                blocks_ok = False
+                continue
+            file_bytes += len(data)
 
-    if errors == 0:
+        # The blocks are right, but are they all? A list that is short
+        # or empty passed as OK, and restore wrote a file cut off.
+        if blocks_ok and file_bytes != parsed["size"]:
+            logger.error("Size mismatch %s: index %s, blocks %s",
+                        rel_path, parsed["size"], file_bytes)
+            size_errors += 1
+
+    if errors == 0 and size_errors == 0:
         print(f"OK  {snap_name}: {checked} blocks verified")
         return True
-    print(f"FAILED  {snap_name}: {errors}/{checked} blocks with errors")
+    msg = f"FAILED  {snap_name}: {errors}/{checked} blocks with errors"
+    if size_errors:
+        msg += f", {size_errors} files with another size than in the index"
+    print(msg)
     return False

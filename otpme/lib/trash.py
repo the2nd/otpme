@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
+import re
 import time
 import datetime
 
@@ -45,6 +46,8 @@ default_callback = config.get_callback()
 TRASH_DIR = "{config_data_dir}/trash"
 TRASH_DIR = TRASH_DIR.format(config_data_dir=config.data_dir)
 DELETED_BY_FILENAME = ".deleted_by"
+# What get_trash_id() makes: "<time.time()>-<uuid4>".
+TRASH_ID_RE = re.compile("[0-9]+(\\.[0-9]+)?-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 REGISTER_BEFORE = []
 REGISTER_AFTER = []
@@ -137,9 +140,26 @@ def get_trash_id():
         trash_ids[thread_id] = trash_id
     return trash_id
 
+def valid_trash_id(trash_id):
+    """ True if <trash_id> has the form get_trash_id() gives it.
+
+    The ID names a directory right below TRASH_DIR, and it comes from
+    the client or from a peer. A path in it, "..", or an absolute one
+    that os.path.join() takes in place of TRASH_DIR, would lead out of
+    the trash: delete() removes that directory with all it holds, on
+    every node.
+    """
+    if not isinstance(trash_id, str):
+        return False
+    return TRASH_ID_RE.fullmatch(trash_id) is not None
+
 def get_trash_dir(trash_id=None):
     if trash_id is None:
         trash_id = get_trash_id()
+    if not valid_trash_id(trash_id):
+        msg = _("Invalid trash ID: {trash_id}")
+        msg = msg.format(trash_id=trash_id)
+        raise OTPmeException(msg)
     trash_dir = os.path.join(TRASH_DIR, trash_id)
     return trash_dir
 
@@ -161,6 +181,9 @@ def get_trash_data():
     for root, dirs, files in os.walk(TRASH_DIR):
         for x_dir in dirs:
             x_trash_id = x_dir
+            # Not an entry of ours, and get_trash_dir() would refuse it.
+            if not valid_trash_id(x_trash_id):
+                continue
             x_dir = os.path.join(TRASH_DIR, x_dir)
             for x_root, x_dirs, x_files in os.walk(x_dir):
                 if x_trash_id not in trash_ids:
@@ -330,14 +353,25 @@ def delete(trash_id=None, cluster=True, force=False, _caller="API",
     if not trash_id:
         msg = _("Need <trash_id>.")
         raise OTPmeException(msg)
+    if not valid_trash_id(trash_id):
+        msg = _("Invalid trash ID: {trash_id}")
+        msg = msg.format(trash_id=trash_id)
+        return callback.error(msg)
     trash_dir = os.path.join(TRASH_DIR, trash_id)
     if not os.path.exists(trash_dir):
+        # The cluster removes what a peer removed: an entry we do not
+        # have is removed already, or never got here. Said as an error,
+        # the peer would send it again in every round.
+        if not cluster:
+            return callback.ok()
         msg = _("Unknown trash entry: {trash_id}")
         msg = msg.format(trash_id=trash_id)
         return callback.error(msg)
 
     deleted_by = get_deleted_by(trash_id)
-    if config.auth_token and not config.auth_token.is_admin():
+    # From the cluster the permission was checked on the node where the
+    # entry was removed.
+    if cluster and config.auth_token and not config.auth_token.is_admin():
         deleted_by_token = f"token:{config.auth_token.rel_path}"
         if deleted_by != deleted_by_token:
             if cluster:
@@ -362,6 +396,8 @@ def delete(trash_id=None, cluster=True, force=False, _caller="API",
                         error=e)
         msg = _("Failed to delete trash ID: {trash_id}: {e}")
         msg = msg.format(trash_id=trash_id, e=e)
+        # The default callback keeps nothing of it.
+        logger.warning(msg)
         return callback.error(msg)
     if _caller == "CLIENT":
         msg = _("Removed trash entry: {trash_id}")
@@ -388,6 +424,10 @@ def restore(trash_id=None, objects=None, keep_trash=False,
     if not trash_id:
         msg = _("Need <trash_id>.")
         raise OTPmeException(msg)
+    if not valid_trash_id(trash_id):
+        msg = _("Invalid trash ID: {trash_id}")
+        msg = msg.format(trash_id=trash_id)
+        return callback.error(msg)
     restore_objects = {}
     trash_dir = os.path.join(TRASH_DIR, trash_id)
     if not os.path.exists(trash_dir):
@@ -508,6 +548,10 @@ def dump(trash_id, object_id, callback=default_callback, **kwargs):
     if not trash_id:
         msg = _("Need <trash_id>.")
         raise OTPmeException(msg)
+    if not valid_trash_id(trash_id):
+        msg = _("Invalid trash ID: {trash_id}")
+        msg = msg.format(trash_id=trash_id)
+        return callback.error(msg)
     trash_dir = os.path.join(TRASH_DIR, trash_id)
     if not os.path.exists(trash_dir):
         msg = _("Unknown trash entry: {trash_id}")
@@ -590,6 +634,8 @@ def empty(cluster=True, auth_token=None, full=False, force=False,
                             failed=x_dir, error=e)
             msg = _("Failed to delete trash dir: {x_dir}: {e}")
             msg = msg.format(x_dir=x_dir, e=e)
+            # The default callback keeps nothing of it.
+            logger.warning(msg)
             return callback.error(msg)
         emptied.append(x_dir)
     if _caller == "CLIENT":

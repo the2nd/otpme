@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
-import struct
-import ujson
 
 try:
     if os.environ['OTPME_DEBUG_MODULE_LOADING'] == "True":
@@ -12,62 +10,36 @@ try:
 except Exception:
     pass
 
-from otpme.lib import json
+from otpme.lib.protocols import message
+
 from otpme.lib.exceptions import *
 
-def build_request(command, command_args=None, encryption=None,
-    enc_key=None, compress=True, encoding="base64", binary_data=None):
-    """ Build JSON request. """
+def build_request(command, command_args=None, cipher=None, compress=True,
+    binary_data=None):
+    """ Build request (wire format: protocols/message.py). <cipher> is
+    the SessionCipher of an encrypted connection. """
     if command_args is None:
         command_args = {}
     request = {
             'command'       : command,
             'command_args'  : command_args,
             }
-    request = json.encode(request,
-                        compress=compress,
-                        compress_level=1,
-                        encoding=encoding,
-                        encryption=encryption,
-                        enc_key=enc_key)
-    request = request.encode()
+    return message.pack(request,
+                        binary_data=binary_data,
+                        cipher=cipher,
+                        compress=compress)
 
-    if binary_data is None:
-        binary_data = b''
-
-    header = {
-        'text_length': len(request),
-        'binary_length': len(binary_data)
-    }
-    header_bytes = ujson.dumps(header).encode('utf-8')
-    header_len = struct.pack('>I', len(header_bytes))
-
-    request = header_len + header_bytes + request + binary_data
-
-    return request
-
-def decode_request(request, encoding="base64", encryption=None, enc_key=None):
-    """ Decode OTPme request. """
-    header_len = struct.unpack('>I', request[:4])[0]
-    header_start = 4
-    header_end = header_start + header_len
-    header = ujson.loads(request[header_start:header_end].decode('utf-8'))
-    text_start = header_end
-    text_end = text_start + header['text_length']
-    binary_start = text_end
-    binary_end = binary_start + header['binary_length']
-    binary_data = request[binary_start:binary_end]
-    request = request[text_start:text_end].decode('utf-8')
-
+def decode_request(request, cipher=None):
+    """ Decode request. Returns (command, command_args, binary_data). """
     try:
-        request = json.decode(request,
-                            encoding=encoding,
-                            encryption=encryption,
-                            enc_key=enc_key)
+        request, binary_data = message.unpack(request, cipher=cipher)
     except Exception as e:
         msg = _("Failed to decode request: {e}")
         msg = msg.format(e=e)
         raise OTPmeException(msg) from e
+    if not isinstance(request, dict):
+        msg = "Received invalid request: Not a dict"
+        raise OTPmeException(msg)
     # Get command and args.
     try:
         command = request['command']

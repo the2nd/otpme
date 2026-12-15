@@ -114,7 +114,22 @@ it **backup_exclude_special** decides.
 retention no longer keeps, after the backup. A backup started by the
 schedule always does. The backup server starts a job for that, and the
 backup does not wait for it.  
-**--dry-run** shows what would be backed up and stores nothing.
+**--dry-run** shows what would be backed up and stores nothing.  
+A file or directory that cannot be read (no permission, an I/O error) is
+left out. The snapshot is made all the same, with all the rest. The log
+names what is missing, the backup ends with an error, and a backup of
+the schedule is reported as failed. The same goes for an entry whose ACL
+or extended attributes cannot be read: it is in the snapshot without
+them, and counts as not backed up. A file system without ACLs is no
+error. A file that is removed while the backup runs is not missing. A
+file that changes while it is read is backed up as it was read, and the
+backup gives a warning. The next backup reads it again.  
+At the end it says how many files are in the snapshot and their size,
+how long it took and how many files per second, how much it read and how
+fast, and how much it stored, e.g. **Backed up 352586 files, 23.0 GiB in
+36.8s (9580 files/s): read 43.1 MiB (1.2 MiB/s), stored 43.1 MiB**. It
+reads only the files that changed since the last backup. Files are
+regular files here; **list** counts directories and links as well.
 
 **restore** \[**--dry-run**\] \[**--snapshot** *snapshot*\] \[**--path** *path*\] **--destination** *directory* *backup_object*  
 Restore a snapshot into *directory* on this machine. Without
@@ -124,13 +139,20 @@ or directory, as a path below what was backed up; **/etc/otpme** and
 *directory*. A file goes into *directory* by its name; if *directory*
 does not exist, it is the new name of the file. At the end it says how
 many files it restored, their size, how long it took and how fast it
-was, e.g. **Restored 2 files, 341.8 KiB in 0.1s (3.2 MiB/s)**.
+was, e.g. **Restored 2 files, 341.8 KiB in 0.1s (3.2 MiB/s)**. A file
+whose blocks do not add up to the size in the snapshot is restored with
+what it has, but the restore ends with an error and the log names the
+file. In a snapshot made by an older OTPme this can be a file that
+changed while it was read. An entry whose owner, mode, ACL or extended
+attributes cannot be set, or whose old ACL cannot be removed, ends the
+restore with an error as well, and the log says what is missing.
 **--dry-run** shows what would be restored and writes nothing.
 
 **list *backup_object***  
 List the snapshots of the object: their name, the number of files, the
 data and what was stored for it, when they ran and how long, and whether
-they are complete.
+they are complete. A snapshot with entries that could not be read has
+their number in its status, e.g. **ok (3 not backed up)**.
 
 **ls** \[**--full-path**\] \[**--recursive**\] *backup_object* *snapshot* \[*path*\]  
 List what a snapshot holds below *path*, or below what was backed up;

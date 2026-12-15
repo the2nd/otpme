@@ -3220,8 +3220,7 @@ class OTPmeAuthP1(OTPmeServer1):
                                     password=otp,
                                     otp_push_id=push_id,
                                     user_token=token,
-                                    allowed_token_types=_sso_allowed_token_types(user),
-                                    ecdh_curve=self.ecdh_curve)
+                                    allowed_token_types=_sso_allowed_token_types(user))
         except Exception as e:
             log_msg = _("Push token authentication failed: {e}", log=True)[1]
             log_msg = log_msg.format(e=e)
@@ -3703,7 +3702,6 @@ class OTPmeAuthP1(OTPmeServer1):
                     'oidc_code_challenge_method': oidc_code_challenge_method,
                     'oidc_skip_backchannel_client': oidc_skip_backchannel_client,
                     'oidc_skip_backchannel'     : oidc_skip_backchannel,
-                    'ecdh_curve'                : self.ecdh_curve,
                 }
         # Token types a portal login may not use (sso_allow_totp).
         if client == config.sso_client_name \
@@ -3730,6 +3728,13 @@ class OTPmeAuthP1(OTPmeServer1):
                 # The push password was right and the OTP is on its way:
                 # the portal asks for it, see otp_push_auth().
                 message = self._otp_push_response(auth_response['otp_push_id'])
+            elif session_logout:
+                # A logout "fails" as a login. Whether the session is
+                # gone (SESSION_LOGOUT_OK) or still there
+                # (SESSION_LOGOUT_FAILED) is what the caller needs to
+                # know, see _do_sso_logout() of the portal. Says nothing
+                # about the SLP: no session for it is OK as well.
+                message = auth_response.get('message')
             else:
                 message = _("Authentication failed.")
             return self.build_response(status, message)

@@ -18,11 +18,73 @@
         return meta ? meta.content : '';
     }
 
+    // A new token for this session from the server. It goes into the
+    // meta tag and into the hidden csrf_token fields of the page (logout
+    // button, forms), so they work again too. Returns true if it worked.
+    async function renewCsrfToken() {
+        const urlMeta = document.querySelector('meta[name="csrf-token-url"]');
+        if (!urlMeta) {
+            return false;
+        }
+        let resp;
+        try {
+            resp = await fetch(urlMeta.content, {
+                headers: {'Accept': 'application/json'},
+                cache: 'no-store',
+            });
+        } catch (e) {
+            return false;
+        }
+        if (!resp.ok) {
+            return false;
+        }
+        let body;
+        try {
+            body = await resp.json();
+        } catch (e) {
+            return false;
+        }
+        if (!body || !body.csrf_token) {
+            return false;
+        }
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta) {
+            meta.content = body.csrf_token;
+        }
+        document.querySelectorAll('input[name="csrf_token"]').forEach(
+            function (input) { input.value = body.csrf_token; });
+        return true;
+    }
+
+    // Did the server refuse the CSRF token? The CSRF error handler
+    // answers 400 with {csrf_expired: true}.
+    async function isCsrfRefusal(resp) {
+        if (resp.status !== 400) {
+            return false;
+        }
+        const ct = (resp.headers.get('Content-Type') || '').toLowerCase();
+        if (!ct.includes('application/json')) {
+            return false;
+        }
+        try {
+            const body = await resp.clone().json();
+            return Boolean(body && body.csrf_expired);
+        } catch (e) {
+            return false;
+        }
+    }
+
     // fetchJSON(url, opts) -- drop-in fetch() replacement for JSON
     // requests. Sets Content-Type to application/json when sending a
     // body, attaches X-CSRFToken on state-mutating methods. Caller
     // supplies a JSON-stringified body in opts.body as usual.
-    window.fetchJSON = function (url, opts) {
+    //
+    // If the server refuses the token (session cookie lost, page open
+    // for a long time), it gets a new one and sends the request once
+    // more. The request was refused before the view ran, so nothing
+    // happened twice. Only if that fails too does the caller see the
+    // error ("Your session expired...").
+    window.fetchJSON = async function (url, opts) {
         opts = opts || {};
         const headers = Object.assign({}, opts.headers || {});
         const method = (opts.method || 'GET').toUpperCase();
@@ -42,6 +104,14 @@
         if (stateMutating) {
             headers['X-CSRFToken'] = csrfToken();
         }
+        const resp = await fetch(url, Object.assign({}, opts, {headers: headers}));
+        if (!stateMutating || !(await isCsrfRefusal(resp))) {
+            return resp;
+        }
+        if (!(await renewCsrfToken())) {
+            return resp;
+        }
+        headers['X-CSRFToken'] = csrfToken();
         return fetch(url, Object.assign({}, opts, {headers: headers}));
     };
 

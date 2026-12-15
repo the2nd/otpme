@@ -1143,7 +1143,7 @@ class OTPmeJoinP1(OTPmeServer1):
                 message = _("Failed to load session encryption: {error}")
                 message = message.format(error=e)
                 status = False
-                return self.build_response(status, message, encrypt=False)
+                return self.build_response(status, message)
             # Get encryption key from JOTP.
             try:
                 x = session_enc_mod.derive_key(self.session_otp,

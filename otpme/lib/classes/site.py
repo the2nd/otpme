@@ -3477,6 +3477,13 @@ def register_config():
                                     ctype=int,
                                     default_value=2,
                                     object_types=['site', 'unit', 'node', 'host'])
+    # One line per request of both httpd listeners in the httpd log:
+    # the peer address, X-Forwarded-For, request, status, user agent.
+    # Off by default: it logs the IP of every visitor.
+    config.register_config_parameter(name="httpd_access_log",
+                                    ctype=bool,
+                                    default_value=False,
+                                    object_types=['site', 'unit', 'node', 'host'])
     # Max connections settings.
     config.register_config_parameter(name="mgmtd_max_conn",
                                     ctype=int,
@@ -4005,6 +4012,7 @@ class Site(OTPmeObject):
                                 "CONFIG_PARAMS:httpd_socket_uri",
                                 "CONFIG_PARAMS:httpd_workers",
                                 "CONFIG_PARAMS:httpd_ssl_socket_uri",
+                                "CONFIG_PARAMS:httpd_access_log",
                                 "CONFIG_PARAMS:reverse_proxy_ips",
                                 "CONFIG_PARAMS:sso_rate_limit_login",
                                 "CONFIG_PARAMS:sso_rate_limit_login_user",

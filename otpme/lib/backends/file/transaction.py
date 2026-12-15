@@ -316,9 +316,26 @@ def end_transaction(write=True):
                 log_msg = log_msg.format(id=_transaction.id, error=e)
                 logger.critical(log_msg)
                 remove_transaction()
+                # Nothing of it is committed: the index changes live in
+                # the DB session only (with row locks on postgres), and
+                # the object locks would block these objects for the
+                # life of the process. A failing rollback must not keep
+                # the locks or hide the error of the spool.
+                try:
+                    _transaction.rollback()
+                except Exception as rollback_error:
+                    log_msg = _("Failed to roll back transaction: {id}: {error}", log=True)[1]
+                    log_msg = log_msg.format(id=_transaction.id, error=rollback_error)
+                    logger.critical(log_msg)
                 _transaction.remove()
+                _transaction.release_object_locks()
                 config.raise_exception()
-                return False
+                # Raised, not returned: transaction() handed the result
+                # of the method on and the caller saw a change that
+                # was never stored.
+                msg = _("Failed to save transaction: {id}: {error}")
+                msg = msg.format(id=_transaction.id, error=e)
+                raise OTPmeException(msg) from e
         # Commit transaction. For running transactions we dont need to modify
         # index DB anymore because of a currently active DB transaction.
         try:
@@ -338,7 +355,9 @@ def end_transaction(write=True):
             log_msg = log_msg.format(id=_transaction.id)
             logger.critical(log_msg)
             config.raise_exception()
-            return False
+            msg = _("Failed to commit transaction: {id}: {error}. Kept for a replay.")
+            msg = msg.format(id=_transaction.id, error=e)
+            raise OTPmeException(msg) from e
         # Remove transaction after successful commit.
         remove_transaction()
         # Delete transaction.
@@ -608,7 +627,9 @@ class BaseTransaction(object):
             log_msg = log_msg.format(object_id=object_id, error=e)
             logger.critical(log_msg)
             config.raise_exception()
-            return
+            # On: a commit that goes on drops the journal entry, and
+            # nothing would add the entry again.
+            raise
 
     def _index_del(self, object_id, **kwargs):
         """ Remove object from index. """
@@ -620,6 +641,7 @@ class BaseTransaction(object):
             log_msg = log_msg.format(object_id=object_id, error=e)
             logger.critical(log_msg)
             config.raise_exception()
+            raise
 
     def cluster_write(self, object_uuid, object_id, index_journal,
         acl_journal, full_index_update=False, full_acl_update=False,
@@ -1158,6 +1180,7 @@ class BaseTransaction(object):
             log_msg = log_msg.format(error=e)
             logger.critical(log_msg)
             config.raise_exception()
+            raise
 
     def _remove_file(self, filepath):
         """ Remove file. """
@@ -1171,6 +1194,7 @@ class BaseTransaction(object):
             log_msg = log_msg.format(filepath=filepath, error=e)
             logger.critical(log_msg)
             config.raise_exception()
+            raise
 
     def remove(self):
         """ Delete transaction spool directory. """
@@ -1348,6 +1372,11 @@ class FileTransaction(BaseTransaction):
             log_msg = log_msg.format(src_dir=src_dir, dst_dir=dst_dir, error=e)
             logger.critical(log_msg)
             config.raise_exception()
+            # On, as all the helpers of _commit() but the nsscache one:
+            # the journal entry has to stay for the replay. Gone, the
+            # commit counted as done and the index pointed to a path
+            # that was not there.
+            raise
 
     def _remove_dir(self, directory, recursive=False, remove_non_empty=False):
         """ Remove directory. """
@@ -1362,6 +1391,7 @@ class FileTransaction(BaseTransaction):
             log_msg = log_msg.format(directory=directory, error=e)
             logger.critical(log_msg)
             config.raise_exception()
+            raise
 
     def _update_nsscache(self, object_id, nsscache_action):
         """ Update nsscache. """
@@ -1626,7 +1656,13 @@ class ObjectTransaction(BaseTransaction):
         if not deleted_objects:
             return
         for object_id in deleted_objects:
-            self._index_del(object_id, autocommit=True)
+            # In the failure path of a commit: the error that brought us
+            # here is the one to raise, not this one (in the log
+            # already), and the other entries still go.
+            try:
+                self._index_del(object_id, autocommit=True)
+            except Exception:
+                continue
         log_msg = _("Removed {count} index entries of objects a failed transaction had already deleted: {log_name}", log=True)[1]
         log_msg = log_msg.format(count=len(deleted_objects),
                                 log_name=self.log_name)

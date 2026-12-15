@@ -1110,7 +1110,6 @@ class OTPmeConfig(object):
         # and every name there is looked for as one.
         self.register_config_var("supported_file_compression_types", dict, {})
         self.register_config_var("supported_hash_types", dict, {})
-        self.register_config_var("supported_ecdh_curves", dict, {})
         self.register_config_var("supported_ec_signing_curves", dict, {})
 
         self.register_config_var("sync_object_types", dict, {})
@@ -2703,27 +2702,6 @@ class OTPmeConfig(object):
             msg = msg.format(ctype=ctype)
             raise AlreadyRegistered(msg)
         self.supported_file_compression_types[ctype] = cmod
-
-    def get_ecdh_curves(self):
-        """ Get supported ECDH curves ordered by strength. """
-        from otpme.lib import stuff
-        order_data = dict(self.supported_ecdh_curves)
-        ecdh_curves = stuff.order_data_by_deps(order_data)
-        return ecdh_curves
-
-    def register_ecdh_curve(self, ecdh_curve, before=None, after=None):
-        """ Register ECDH curve. """
-        if before is None:
-            before = []
-        if after is None:
-            after = []
-        if ecdh_curve in self.supported_ecdh_curves:
-            msg = _("ECDH curve already registered: {ecdh_curve}")
-            msg = msg.format(ecdh_curve=ecdh_curve)
-            raise AlreadyRegistered(msg)
-        self.supported_ecdh_curves[ecdh_curve] = {}
-        self.supported_ecdh_curves[ecdh_curve]['after'] = after
-        self.supported_ecdh_curves[ecdh_curve]['before'] = before
 
     def get_ec_signing_curves(self):
         """ Get supported EC signing curves ordered by strength. """

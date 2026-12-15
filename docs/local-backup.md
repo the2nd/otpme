@@ -72,7 +72,10 @@ List what a snapshot holds, as **otpme-backup ls** does.
 
 **verify *snapshot***  
 Read every block of the snapshot and check that it is the block it
-should be. The exit code is 1 when one is not.
+should be, and that the blocks of each file add up to its size. The exit
+code is 1 when one is not. In a snapshot made by an older OTPme, a file
+that changed while it was read can have another size: its blocks hold
+what was read, its size is from before.
 
 **delete *snapshot***  
 Delete the snapshot, and the blocks no other snapshot uses.

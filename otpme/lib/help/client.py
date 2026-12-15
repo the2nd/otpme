@@ -702,11 +702,11 @@ cmd_help = {
                 },
 
     'oidc_sector_identifier_uri'   : {
-                    '_cmd_usage_help' : _('Usage: otpme-client oidc_sector_identifier_uri [--validate] [--clear] {client} [uri]'),
-                    'cmd'   :   '--validate :validate=True: --clear :clear=True: <|object|> ["uri"]',
+                    '_cmd_usage_help' : _('Usage: otpme-client oidc_sector_identifier_uri [--no-validate] [--clear] {client} [uri]'),
+                    'cmd'   :   '--no-validate :no_validate=True: --clear :clear=True: <|object|> ["uri"]',
                     '_help' :   {
-                                    'cmd'                   : _('Set or clear the OIDC sector identifier URI (only relevant for pairwise subjects).'),
-                                    '--validate'            : _('Fetch URI and verify all registered redirect URIs are listed (default: lazy, deferred to sign-time).'),
+                                    'cmd'                   : _('Set or clear the OIDC sector identifier URI (only relevant for pairwise subjects). The URI is fetched and must list all redirect URIs of the client.'),
+                                    '--no-validate'         : _('Do not fetch the URI, also not when a redirect URI is added. Needs edit:unchecked_oidc_sector_identifier_uri.'),
                                     '--clear'               : _('Remove the sector identifier URI.'),
                                 },
                 },

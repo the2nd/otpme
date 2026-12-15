@@ -775,8 +775,12 @@ A range is written *&lt;attribute\>:&lt;type\>:&lt;start\>-&lt;end\>*, e.g.
 the last one handed out. When that was the last number of the range, it
 starts over from its start. When all numbers after the last one are
 taken, e.g. given by hand, no number is found, unless
-**enable_id_range_recheck** is on. Type **r** takes a free number at
-random. Several ranges are separated by commas.
+**enable_id_range_recheck** is on. This is the same for **otpme-tool
+mass_object_add**. So two imports that run at the same time get
+different numbers, also before their users and groups are written. Type
+**r** takes a free number at random. Two imports at the same time can
+pick the same one: then one of the two objects is refused, or, rarely,
+both get it. Several ranges are separated by commas.
 
 **show** *policy* lists **ID_RANGES**, **VERIFY_NEW_ID** and
 **RECHECK_ID_RANGES**.

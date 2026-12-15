@@ -916,6 +916,14 @@ class ControlDaemon(UnixDaemon):
         if not os.path.exists(config.uuid_file):
             msg = _("Host is not a realm member.")
             raise OTPmeException(msg)
+
+        # Every connection is encrypted with AES-GCM. Without AES in the
+        # CPU that is slow enough to show (share reads at half speed).
+        from otpme.lib.encryption.session_cipher import has_aes_hardware
+        if has_aes_hardware() is False:
+            log_msg = _("This CPU has no AES instructions (AES-NI): the encryption of the connections runs in software and is slow. In a VM give it the CPU type of the host.", log=True)[1]
+            self.logger.warning(log_msg)
+
         ## Blacklists for exit handler decorator.
         #blacklist_methods = [
         #                    '__getattr__',

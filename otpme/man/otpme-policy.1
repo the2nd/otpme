@@ -729,7 +729,10 @@ A range is written \fI<attribute>:<type>:<start>\-<end>\fR, e.g. \fB\%uidNumber:
 Type \fBs\fR hands out the numbers in order, going on after the last one handed out.
 When that was the last number of the range, it starts over from its start.
 When all numbers after the last one are taken, e.g. given by hand, no number is found, unless \fBenable_id_range_recheck\fR is on.
+This is the same for \fBotpme\-tool mass_object_add\fR.
+So two imports that run at the same time get different numbers, also before their users and groups are written.
 Type \fBr\fR takes a free number at random.
+Two imports at the same time can pick the same one: then one of the two objects is refused, or, rarely, both get it.
 Several ranges are separated by commas.
 .PP
 \fBshow\fR \fIpolicy\fR lists \fBID_RANGES\fR, \fBVERIFY_NEW_ID\fR and \fBRECHECK_ID_RANGES\fR.

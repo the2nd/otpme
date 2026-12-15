@@ -199,6 +199,7 @@ class ClusterLock(object):
         self.release()
 
     def _close(self):
+        """ Close the connection, after an error with it. """
         if self.conn is None:
             return
         try:
@@ -208,17 +209,31 @@ class ClusterLock(object):
         self.conn = None
 
     def _get_conn(self, master):
+        """ The connection to the clusterd of <master>.
+
+        Kept open after the lock is given back, in the connection cache
+        of this process (connections.get()): the next lock of this
+        worker uses it again. A new one each time was a connect with
+        TLS and key exchange for every lock -- every OTP push login and
+        every OIDC /token. Not pinged when taken from the cache, see
+        _ask() for one that was closed on the other side. """
         if self.conn is not None and self.master == master:
             return self.conn
         self._close()
         socket_uri = stuff.get_daemon_socket("clusterd", master)
         self.conn = connections.get("clusterd",
+                                    ping=False,
                                     timeout=min(self.timeout, CONNECT_TIMEOUT),
                                     socket_uri=socket_uri,
                                     quiet_autoconnect=True,
                                     compress_request=False)
         self.master = master
         return self.conn
+
+    def _send(self, conn, command):
+        if command == "grant":
+            return conn.cluster_lock(self.lock_id, self.owner, self.ttl)
+        return conn.cluster_unlock(self.lock_id, self.owner)
 
     def _ask(self, master, command):
         """ Run grant() or release() on the master. """
@@ -228,9 +243,23 @@ class ClusterLock(object):
                 return grant(self.lock_id, self.owner, self.ttl)
             return release(self.lock_id, self.owner)
         conn = self._get_conn(master)
-        if command == "grant":
-            return conn.cluster_lock(self.lock_id, self.owner, self.ttl)
-        return conn.cluster_unlock(self.lock_id, self.owner)
+        # One an earlier lock used may have been closed by the master
+        # since (idle timeout, restart). Asked once more on a new one,
+        # and only then: a master that cannot be reached is not waited
+        # for twice. Both may be asked again: grant() gives the lock to
+        # the owner that holds it, release() of one given back already
+        # says False, which nobody acts on.
+        reused = getattr(conn, 'cluster_lock_used', False)
+        try:
+            result = self._send(conn, command)
+        except Exception:
+            if not reused:
+                raise
+            self._close()
+            conn = self._get_conn(master)
+            result = self._send(conn, command)
+        conn.cluster_lock_used = True
+        return result
 
     def _acquire_local(self, reason, deadline):
         """ The flock of a lock with fallback. """
@@ -300,6 +329,9 @@ class ClusterLock(object):
             log_msg = _("Failed to release cluster lock, it runs out by itself: {lock_id}: {error}", log=True)[1]
             log_msg = log_msg.format(lock_id=self.lock_id, error=e)
             self.logger.warning(log_msg)
-        finally:
             self._close()
+        finally:
+            # Left open in the connection cache for the next lock, see
+            # _get_conn().
+            self.conn = None
             self.master = None

@@ -194,6 +194,36 @@ the host to the nodes, and whether the host has to be rebooted. See
 **otpme-inventory**(1).  
 Runs on: nodes and hosts.
 
+## Connections
+
+The daemons talk over TLS. Inside TLS each connection is encrypted a
+second time, from the client to the daemon. So a machine that ends TLS
+on the way can not read or change what the two ends send. Smartcard,
+FIDO2 and SSH logins are bound to this inner encryption. A login can not
+be passed on to another connection.
+
+The key of the inner encryption comes from a key exchange at the start
+of the connection. The client offers the methods it knows, and the
+daemon picks one. Both sides check that they saw the same offer. So
+nobody on the way can make them pick a weaker method. The only method
+now is **X25519MLKEM768**: X25519 together with ML-KEM-768, which is
+safe against quantum computers. It holds as long as one of the two
+holds.
+
+The messages are encrypted with AES-256-GCM. Each message has a number.
+A message that is sent again, left out or put in another place ends the
+connection.
+
+The realm session password (RSP) of a realm login comes from the same
+kind of key exchange.
+
+The connections of share mounts to fsd are encrypted the same way.
+
+The encryption needs a CPU with AES instructions (AES-NI) to be fast.
+Without them a node can read a share at half speed or less. A node or
+host without them logs a warning when it starts. Give a virtual machine
+the CPU type of the host, not a generic one.
+
 ## External Integrations
 
 **FreeRADIUS**  
@@ -3143,6 +3173,16 @@ Number of preforked worker processes for the plain-HTTP CA-publish
 listener bound on **httpd_socket_uri**. Set to 0 to disable the listener
 entirely (e.g. when port 80 is owned by a reverse proxy or ACME http-01
 responder).  
+Object types: site, unit, node, host
+
+**httpd_access_log (bool, default: false)**  
+Whether **httpd** writes one line for each request to its log. This is
+for the HTTPS and the plain HTTP listener. The line has the address of
+the peer, the **X-Forwarded-For** header, the time, the request, the
+status, the size, the referer and the user agent. Behind a reverse proxy
+the peer is the proxy, and the client is in **X-Forwarded-For**.  
+Off by default, because it logs the IP of every visitor. An SSO host
+gets the value with its sync. **httpd** reads it when it starts.  
 Object types: site, unit, node, host
 
 **allow_who_from_hosts (bool, default: false)**  

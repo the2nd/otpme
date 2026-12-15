@@ -53,6 +53,16 @@ BACKUP_PRE_SCRIPT_FAIL_MODES = ["abort", "report"]
 BACKUP_LOG_DIR = "backup"
 BACKUP_LOG_FORMAT = "%(asctime)s [%(process)d] %(levelname)s: %(message)s"
 
+def backup_report_status(result):
+    """ The status of a backup that made its snapshot, for its report.
+
+    Entries the backup could not read: the snapshot is there and has all
+    the rest, but files are missing from it. That is a failed backup,
+    also for who gets reports of errors only. """
+    if result.get('not_backed_up'):
+        return False, "failed"
+    return True, "successful"
+
 def register():
     """ Register OTPme daemon. """
     config.register_otpme_daemon("backupd")
@@ -284,8 +294,9 @@ class BackupDaemon(OTPmeDaemon):
                 'total_bytes'   : result.get('total_bytes'),
                 'stored_bytes'  : result.get('stored_bytes'),
                 }
-        if not status:
-            # Without counters the report line has to tell why.
+        if not status and not result.get('snap_name'):
+            # Without counters the report line has to tell why. A backup
+            # that made its snapshot has them, and its warnings say why.
             report['message'] = result['log'][-1]
         # A backup that ran with something to say about it, e.g. a
         # failed pre hook (backup_pre_script_fail report).
@@ -793,10 +804,14 @@ class BackupDaemon(OTPmeDaemon):
         if warnings:
             # First, so that it is read before the files of the backup.
             result['log'] = warnings + list(result.get('log') or [])
+        # Those of the backup itself, e.g. entries it could not read.
+        warnings = warnings + list(result.get('warnings') or [])
+        if warnings:
             result['warnings'] = warnings
-        subject = subject.format(status="successful", backup_object=backup_object)
+        backup_status, backup_result = backup_report_status(result)
+        subject = subject.format(status=backup_result, backup_object=backup_object)
         self.send_backup_report(backup_object=o,
-                                status=True,
+                                status=backup_status,
                                 subject=subject,
                                 result=result)
         multiprocessing.cleanup(keep_queues=True)
