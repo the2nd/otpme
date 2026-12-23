@@ -111,6 +111,7 @@ class HostDaemon(OTPmeDaemon):
         self._maintenance_paused = False
         self.remove_outdated_tokens_child = None
         self.clear_outdated_cache_objects_child = None
+        self.renew_host_cert_child = None
         self.news_child = None
         super().__init__(*args, **kwargs)
 
@@ -438,8 +439,12 @@ class HostDaemon(OTPmeDaemon):
         return result[0]
 
     def get_sync_connection(self, realm=None, site=None,
-        request_site_cert=False, node=None, force_site_address=False):
-        """ Get connection to syncd. """
+        request_site_cert=False, node=None, force_site_address=False,
+        cert=None, key=None):
+        """ Get connection to syncd.
+
+        With <cert> and <key> the connection shows that pair and not the
+        one of the files, see host_cert_renew.py. """
         # Default connect realm/site is our own.
         connect_realm = config.realm
         connect_site = config.site
@@ -476,13 +481,18 @@ class HostDaemon(OTPmeDaemon):
         log_msg = log_msg.format(name=connect_name)
         self.logger.debug(log_msg)
 
+        conn_kwargs = {}
+        if cert and key:
+            conn_kwargs['cert'] = cert
+            conn_kwargs['key'] = key
         sync_conn = connections.get(daemon="syncd",
                                 socket_uri=socket_uri,
                                 realm=connect_realm,
                                 site=connect_site,
                                 req_site_cert=request_site_cert,
                                 timeout=0,
-                                interactive=False)
+                                interactive=False,
+                                **conn_kwargs)
         return sync_conn
 
     @property
@@ -2015,6 +2025,92 @@ class HostDaemon(OTPmeDaemon):
         # Do some cleanup.
         multiprocessing.cleanup(keep_queues=True)
 
+    def renew_host_cert(self):
+        """ Start the renewal of our certificate as child process, see
+        host_cert_renew.py. Hosts only. """
+        if self.host_type != "host":
+            return
+        if self.renew_host_cert_child:
+            if self.renew_host_cert_child.is_alive():
+                return
+            self.renew_host_cert_child.close()
+        child = multiprocessing.start_process(name=self.name,
+                            target=self._renew_host_cert,
+                            hard_exit=True,
+                            join=True)
+        self.renew_host_cert_child = child
+
+    def _renew_host_cert(self):
+        """ Renew our certificate where it is due, or finish a renewal
+        that was under way. """
+        from otpme.lib import host_cert_renew
+        from otpme.lib.pki import utils
+        self.set_proctitle(proctitle="Renew host certificate")
+        if not getattr(self, "host", None):
+            return
+        fqdn = self.host.fqdn
+        site = backend.get_object(object_type="site", uuid=config.site_uuid)
+        site_ca = backend.get_object(object_type="ca", uuid=site.ca)
+
+        def send(command, command_args, cert=None, key=None):
+            try:
+                sync_conn = self.get_sync_connection(realm=config.realm,
+                                                    site=config.site,
+                                                    cert=cert,
+                                                    key=key)
+            except Exception as e:
+                return False, str(e)
+            try:
+                status, \
+                status_code, \
+                response, \
+                binary_data = sync_conn.send(command, command_args)
+            except Exception as e:
+                return False, str(e)
+            finally:
+                sync_conn.close()
+            return status, response
+
+        def write(path, content):
+            # Ours alone until they go to cert.pem and key.pem, see
+            # HostCertRenew.commit().
+            filetools.create_file(path=path,
+                                content=content,
+                                user=config.user,
+                                group=config.group,
+                                mode=0o600)
+
+        def gen_csr(key):
+            return utils.create_csr(fqdn,
+                                    country=site_ca.country,
+                                    state=site_ca.state,
+                                    locality=site_ca.locality,
+                                    organization=site_ca.organization,
+                                    ou=site_ca.ou,
+                                    email=site_ca.email,
+                                    key=key,
+                                    key_len=config.default_host_key_len)
+
+        def check_cert(cert):
+            return host_cert_renew.check_issued_cert(cert, fqdn)
+
+        def reload():
+            self.comm_handler.send("controld", command="reload")
+
+        renewer = host_cert_renew.HostCertRenew(paths=host_cert_renew.get_paths(),
+                                                send=send,
+                                                write=write,
+                                                gen_csr=gen_csr,
+                                                check_cert=check_cert,
+                                                reload=reload,
+                                                logger=self.logger)
+        try:
+            renewer.run()
+        except Exception as e:
+            log_msg = _("Failed to renew host certificate: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            self.logger.critical(log_msg)
+
     def remove_outdated_tokens(self):
         """ Start remove outdated offline tokens job as child process. """
         if self.remove_outdated_tokens_child:
@@ -2275,6 +2371,11 @@ class HostDaemon(OTPmeDaemon):
         auto_disable_interval = 300
         host_object_reload_interval = 30
         token_data_removal_interval = 30
+        # Once an hour, and in the first round: a renewal that was under
+        # way when the host stopped is finished soon, see
+        # host_cert_renew.py.
+        cert_renew_interval = 3600
+        last_cert_renew_run = 0
         last_resolver_run = time.time()
         last_log_resend_run = time.time()
         last_crl_update_run = time.time()
@@ -2359,6 +2460,16 @@ class HostDaemon(OTPmeDaemon):
                         log_msg = log_msg.format(e=e)
                         self.logger.critical(log_msg)
                     last_cache_outdate = time.time()
+
+                # Renew our certificate where it is due.
+                if (now - last_cert_renew_run) >= cert_renew_interval:
+                    try:
+                        self.renew_host_cert()
+                    except Exception as e:
+                        log_msg = _("Failed to start host certificate renewal: {e}", log=True)[1]
+                        log_msg = log_msg.format(e=e)
+                        self.logger.critical(log_msg)
+                    last_cert_renew_run = time.time()
 
                 # Update CA CRLs.
                 if (now - last_crl_update_run) >= crl_update_interval:

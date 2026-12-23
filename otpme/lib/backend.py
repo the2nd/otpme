@@ -453,6 +453,11 @@ def delete_object(
         cluster=cluster)
     # Outdate object.
     outdate_object(object_id, cache_type="all")
+    # Every node takes a deleted site out here, also the ones clusterd
+    # tells: its pinned cert goes with it.
+    if object_id.object_type == "site":
+        from otpme.lib import host
+        host.remove_site_cert(realm=object_id.realm, site=object_id.name)
     return True
 
 @match_typing

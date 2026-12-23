@@ -697,15 +697,28 @@ body.is-loading { overflow: hidden; }
   margin-bottom: 8px;
   background: #fafbfc;
   font-size: 14px;
+  /* The actions go below the name where both do not fit in one line,
+     else they ran out of the card and the page. */
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 .device-token-list .btn {
   flex: 0 0 auto;
+}
+/* Sessions and OIDC consents have their one button straight in the
+   row: it stays on the right when it goes below the name. */
+.device-token-list li > .btn {
+  margin-left: auto;
 }
 .device-token-actions {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  margin-left: auto;
 }
 /* Carries the tooltip for a control that is disabled and therefore
    fires no pointer events of its own. Has to sit in the flex row the
@@ -878,6 +891,10 @@ body.is-loading { overflow: hidden; }
 .device-token-list .device-label {
   font-weight: 500;
   color: #222;
+  /* A long device name breaks instead of widening the row. */
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* Marks the one entry that also holds a role -- currently the tiqr
    token that serves as the SSO token. That one has no delete button,
@@ -1014,4 +1031,6 @@ body.is-loading { overflow: hidden; }
   .login-buttons { flex-direction: column; }
   .app-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .portal-wrapper { padding: 20px 12px; }
+  /* "Make default token" alone is wider than a card on a phone. */
+  .device-token-actions .btn { white-space: normal; }
 }

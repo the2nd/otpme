@@ -52,6 +52,28 @@ def get_cert_file(realm, site):
     site_cert_file = os.path.join(site_cert_dir, site_cert_filename)
     return site_cert_file
 
+def remove_site_cert(realm, site):
+    """ Remove the pinned cert of a site that was deleted.
+
+    A site cert on disk is pinned, and a sync never replaces it (see
+    write_site_certs()). A new site of the same name has a new cert,
+    and the old file made every connection to it fail ("Failed to
+    decrypt preauth key", otpme-dev, koeln.files, 2026-12-23). Without
+    the file the next sync pins the cert of the new site.
+
+    A deleted site needs no cert. A file that cannot be removed is
+    logged: the site is deleted all the same.
+    """
+    site_cert_file = get_cert_file(realm=realm, site=site)
+    try:
+        os.remove(site_cert_file)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        log_msg = _("Failed to remove site certificate: {site_cert_file}: {error}", log=True)[1]
+        log_msg = log_msg.format(site_cert_file=site_cert_file, error=e)
+        logger.warning(log_msg)
+
 def get_site_cert_files():
     """ The site certs in the SSL dir, of every site.
 
@@ -342,6 +364,59 @@ def write_host_type(host_type):
                         content=host_type,
                         mode=0o644)
 
+# The files the certificate and the key were last read from, see
+# refresh_ssl_data().
+_ssl_files_state = None
+
+def get_ssl_files_state():
+    """ When cert.pem, key.pem and the new files of a renewal changed. """
+    from otpme.lib import host_cert_renew
+    state = []
+    for x_path in host_cert_renew.get_paths().values():
+        try:
+            x_stat = os.stat(x_path)
+        except OSError:
+            state.append(None)
+            continue
+        state.append((x_stat.st_ino, x_stat.st_mtime_ns, x_stat.st_size))
+    return tuple(state)
+
+def read_ssl_pair(cert, key):
+    """ The certificate and the key to use: <cert> and <key> as read from
+    cert.pem and key.pem, or the new pair of a renewal under way (the
+    files of hostd, which a user cannot read). """
+    global _ssl_files_state
+    from otpme.lib import host_cert_renew
+    _ssl_files_state = get_ssl_files_state()
+    paths = host_cert_renew.get_paths()
+    new_cert = host_cert_renew.read_file(paths['new_cert'])
+    new_key = host_cert_renew.read_file(paths['new_key'])
+    if not new_cert and not new_key:
+        return cert, key
+    return host_cert_renew.pick_pair(cert, key, new_cert, new_key)
+
+def refresh_ssl_data():
+    """ Read certificate and key again where hostd renewed them.
+
+    A daemon gets the new pair with the reload that hostd asks for. A
+    process of a user (otpme-agent, a login) read them when it started,
+    and the old certificate is revoked by the renewal: its next
+    connection would be refused. So the client asks here before it
+    connects. Costs four stat() calls where nothing changed. """
+    from otpme.lib import host_cert_renew
+    if _ssl_files_state is None:
+        return
+    if get_ssl_files_state() == _ssl_files_state:
+        return
+    paths = host_cert_renew.get_paths()
+    cert = host_cert_renew.read_file(paths['cert'])
+    key = host_cert_renew.read_file(paths['key'])
+    cert, key = read_ssl_pair(cert, key)
+    if not cert or not key:
+        return
+    multiprocessing.host_data['cert'] = cert
+    multiprocessing.host_data['key'] = key
+
 def load_data(ignore_missing=False):
     """
     Update data of our host "host_data" dictionary as well
@@ -375,6 +450,10 @@ def load_data(ignore_missing=False):
         except IOError as e:
             if e.errno != e.errno.EACCES:
                 raise
+
+    # A renewal of the certificate that was under way, see
+    # host_cert_renew.py.
+    f_host_cert, f_host_key = read_ssl_pair(f_host_cert, f_host_key)
 
     # Try to read hosts CA data from file,
     if os.access(config.ssl_ca_file, os.R_OK):

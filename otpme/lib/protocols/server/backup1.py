@@ -169,6 +169,9 @@ class OTPmeBackupP1(OTPmeFsServer1):
         self.require_host = False
         # Instructs parent class to require a client certificate.
         self.require_client_cert = True
+        # No additional encryption, as fsd: our clients do not ask for
+        # it (CommandHandler.get_backupd_conn(), fs1.get_backupd_conn()).
+        self.encrypt_session = False
         # Auth request are allowed to any node.
         self.require_master_node = False
         # We need a clean cluster status.

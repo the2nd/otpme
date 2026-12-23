@@ -13,6 +13,8 @@ except Exception:
 from otpme.lib import config
 from otpme.lib import backend
 from otpme.lib.humanize import units
+from otpme.lib.cli import HIDDEN
+from otpme.lib.cli import ListValue
 from otpme.lib.cli import register_cli
 from otpme.lib.cli import get_policies_string
 from otpme.lib.classes.accessgroup import get_acls
@@ -201,7 +203,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                     enabled_string = _("Disabled")
                 row.append(enabled_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Child accessgroups.
         if "childs" in output_fields:
             if check_acl("view:child_groups") \
@@ -215,12 +217,9 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                                         attribute="uuid",
                                         value="*",
                                         return_type="name")
-                if child_ags_result:
-                    row.append("\n".join(child_ags_result))
-                else:
-                    row.append("")
+                row.append(ListValue(child_ags_result))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Roles and tokens of this group. The ones that were added to it,
         # not the ones that reach it through a parent group: those are a
         # property of the parent, and the column of this group would say
@@ -258,9 +257,9 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                     msg = msg.format(roles_len=len(group_roles),
                                     roles_count=roles_count)
                     group_roles.append(msg)
-                row.append("\n".join(group_roles))
+                row.append(ListValue(group_roles))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         if "tokens" in output_fields:
             if check_acl("view:tokens") \
             or check_acl("add:token") \
@@ -291,16 +290,16 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                     msg = msg.format(tokens_len=len(group_tokens),
                                     tokens_count=tokens_count)
                     group_tokens.append(msg)
-                row.append("\n".join(group_tokens))
+                row.append(ListValue(group_tokens))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Max fail.
         if "maxfail" in output_fields:
             if check_acl("view:max_fail") \
             or check_acl("edit:max_fail"):
                 row.append(max_fail)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Max fail reset time.
         if "reset" in output_fields:
             if check_acl("view:max_fail_reset") \
@@ -312,7 +311,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                                                     time_unit="s")[0]
                 row.append(max_fail_reset)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # SOTP signing. Forced signing shares the column, it cannot be
         # enabled without SOTP signing anyway.
         if "sotp_signing" in output_fields:
@@ -324,7 +323,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                 else:
                     row.append(sotp_signing)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Sessions enabled.
         if "sessions" in output_fields:
             if check_acl("view:sessions_enabled") \
@@ -335,14 +334,14 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                 else:
                     row.append(_("Disabled"))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Max sessions.
         if "max" in output_fields:
             if check_acl("view:max_sessions") \
             or check_acl("edit:max_sessions"):
                 row.append(max_sessions)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Relogin timeout.
         if "relogin" in output_fields:
             if check_acl("view:relogin_timeout") \
@@ -354,7 +353,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                                                     time_unit="s")[0]
                 row.append(relogin_timeout)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Child sessions. The read ACL is the plural one, the way it is
         # registered (read_value_acls in classes/accessgroup.py): asking
         # for "view:child_session" asked for an ACL that does not exist,
@@ -372,12 +371,9 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                                         attribute="uuid",
                                         value="*",
                                         return_type="name")
-                if child_sessions_result:
-                    row.append("\n".join(child_sessions_result))
-                else:
-                    row.append("")
+                row.append(ListValue(child_sessions_result))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Timeout pass-on.
         if "to_pass_on" in output_fields:
             if check_acl("view:timeout_pass_on") \
@@ -388,7 +384,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                 else:
                     row.append("Disabled")
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Session timeout.
         if "timeout" in output_fields:
             if check_acl("view:session_timeout") \
@@ -400,7 +396,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                                                     time_unit="s")[0]
                 row.append(session_timeout)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Session unused timeout.
         if "utimeout" in output_fields:
             if check_acl("view:unused_session_timeout") \
@@ -412,7 +408,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                                                             time_unit="s")[0]
                 row.append(unused_session_timeout)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Policies.
         if "policies" in output_fields:
             if check_acl("view:policies") \
@@ -423,7 +419,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                                                     max_policies=max_policies)
                 row.append(policies_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Inherit.
         if "inherit" in output_fields:
             if check_acl("view:acl_inheritance") \
@@ -435,7 +431,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                     acl_inheritance_string = "Disabled"
                 row.append(acl_inheritance_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Description.
         if "description" in output_fields:
             if check_acl("view:description") \
@@ -446,7 +442,7 @@ def row_getter(realm, site, group_order, group_data, acls, table=None,
                     description_string = description
                 row.append(description_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Build row entry.
         entry = {
                 'uuid'              : ag_uuid,

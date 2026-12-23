@@ -17,6 +17,10 @@ def register():
 
 cmd_help = {
     '_need_command'             : True,
+    # The commands of the REST API (restd, see otpme/lib/rest). Not the
+    # signatures: they are made with the private key on the client.
+    '_rest_commands'            : ['add', 'password', 'ssh_public_key',
+                                    'card_type', 'key_type'],
     'add'    : {
                     '_cmd_usage_help' : _('Usage: otpme-token add [-r] {token} [public_key]'),
                     'cmd'   :   '-r :replace=True: <|object|> ["public_key"]',

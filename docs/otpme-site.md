@@ -52,9 +52,9 @@ object is created here; the machine itself still has to join, see
 **otpme-tool**(1). The site is created disabled, and it is enabled when
 that node has joined. A name a host or a node of the new site already
 has is refused.  
-*site_fqdn* becomes the auth, the management and the SSO FQDN of the
-site. **auth_fqdn**, **mgmt_fqdn** and **sso_fqdn** change each of them
-on its own afterwards.  
+*site_fqdn* becomes the auth, the management, the SSO and the REST FQDN
+of the site. **auth_fqdn**, **mgmt_fqdn**, **sso_fqdn** and
+**rest_fqdn** change each of them on its own afterwards.  
 *site_address* is the floating address of the site, the one its cluster
 answers on. Without it the address is looked up in DNS under
 *site_fqdn*; a name with more than one address is refused, and so is one
@@ -95,7 +95,10 @@ The status is **Master** for the master site of the realm, **Sub** for a
 sub site and **Slave** for every other one; a **(D)** behind it says the
 site is disabled.  
 The version is the OTPme version the site was last brought up to with
-**upgrade**. It is empty for a site that was not brought up to one yet.
+**upgrade**. It is empty for a site that was not brought up to one
+yet.  
+The REST FQDN is not shown unless it is asked for, with **--fields
++rest_fqdn**.
 
 **-a**  
 Also the sites you may only look at, not just the ones you may change.
@@ -376,6 +379,18 @@ pending. The upgrades so far:
 > it. Read it with **otpme-accessgroup dump_info --purpose
 > push_token_change --language en SSO** and change it with **info**. A
 > text you wrote there yourself stays as it is.
+>
+> **20 (0.3.0a299)**  
+> The commands **enable_sync_groups** and **disable_sync_groups** of a
+> host are **enable_sync_users** and **disable_sync_users** now, see
+> **otpme-host**(1). This renames the ACLs **enable:sync_groups** and
+> **disable:sync_groups**, and the entries of the ACL groups with them.
+>
+> **21 (0.3.0a299)**  
+> Gives the site the name, the certificate and the key of the REST API,
+> see **REST API** below. The name is **mgmt_fqdn**; the certificate is
+> made for it by the CA of the site. A name or a certificate that is set
+> already stays as it is.
 
 It stores the objects of the site in the format of the new version. A
 new version may store an object in another way. For example, the info
@@ -618,8 +633,23 @@ Every node and every host keeps the certificates of the sites it knows,
 those of other sites as well, in */etc/otpme/ssl/*realm*-*site*.pem*.
 What is in that file is not replaced by the sync. The certificate is
 pinned there on purpose: a host goes on trusting the one it has,
-whatever it is told later. A host that joins can be told the fingerprint
-to expect, see **--check-site-cert** in **otpme-tool**(1).
+whatever it is told later.
+
+When a node or a host removes a deleted site, it removes this file too.
+So a site that is deleted and added again with the same name gets its
+new certificate pinned with the next sync. Hosts, the nodes of the
+master site and the nodes of the site it was deleted on remove it. The
+nodes of other sites keep a deleted site. Delete it there by hand, on
+each node of such a site:
+
+> **otpme-site --api del *site***
+
+This also removes the certificate. Without **--api**, mgmtd only deletes
+a site on the master site or on its parent site. With **--api** the site
+is deleted on this node only, so run it on every node.
+
+A host that joins can be told the fingerprint to expect, see
+**--check-site-cert** in **otpme-tool**(1).
 
 This is not the certificate of the SSO portal, of RADIUS or of the
 management name; those have sections and commands of their own.
@@ -639,14 +669,41 @@ open it.
 Print the CA certificates the certificate of the site is checked with,
 up to the CA of the realm. No ACL of its own is asked for.
 
-**renew_cert *site***  
-Make a new key and a new certificate for the site. The old certificate
-is revoked.  
-No node and no host takes the new one by itself, because the old one is
-pinned. After a renewal, run this on every node and every host, in the
-other sites as well:
+**renew_cert \[**--valid** *days*\] \[**--key** \[**--key-len** *bits*\]\] *site***  
+Make a new certificate for the site, for the key it has. Use it when the
+certificate is about to run out. It is good for **5475** days (15 years)
+unless **--valid** says otherwise.  
+Nothing else has to be done: nodes and hosts only use the key of the
+certificate they have, and that key stays. The RADIUS server, if it has
+no certificate of its own, shows the new one.  
+The site CA, and the certificates of nodes and hosts it signed, stay as
+they are.
 
-> **otpme-tool sync --request-site-cert sites**
+With **--key**, the site gets a new key as well, and the old certificate
+is revoked. Use it only when the key of the site may be known to others.
+What changes with the new key:
+
+-   **Pinned certificate.** Every node and every host, of this site and
+    of the other sites, keeps the old certificate. Until it takes the
+    new one, its logins and connections to this site fail. Run this on
+    each of them:
+
+    > **otpme-tool sync --request-site-cert sites**
+
+-   **Encrypted config parameters.** These are encrypted with the key of
+    the site: **backup_key**, **backup_repo_password**,
+    **smtp_relay_password**, **push_token_api_key** and
+    **push_token_api_password**. **renew_cert --key** encrypts them
+    again with the new key, on every object that has them. If one of
+    them cannot be decrypted, nothing is changed.
+
+-   **RADIUS.** Devices that trust the CA of the realm go on working.
+    Devices that were told to trust the old certificate itself must be
+    given the new one.
+
+-   **Requests under way.** Logins, moves of objects to other sites,
+    jobs on other sites and backup mounts that are under way at that
+    moment fail once. Start them again.
 
 Asks first; the global option **-f** skips the question.  
 Needs the ACL **renew:cert**.
@@ -842,6 +899,53 @@ that are enrolled, their token secrets and the sessions stay. That is
 why this one does not ask.  
 Needs the ACL **edit:tiqr_secret**.
 
+## REST API
+
+The REST API runs on the master node of the site, see
+**otpme-restd**(8). It needs a name, and a certificate and a key for
+that name. A site has them from the start: the name is the *site_fqdn*
+of **add**, and the certificate is made by the CA of the site.
+
+The name has to point to the address of the site in DNS. That address
+moves with the master role, so a client reaches the master by this name,
+whichever node it is.
+
+Nodes get the certificate and the key, hosts do not. restd takes a new
+pair when it is reloaded, on the master node:
+
+> > **otpme-controld reload restd**
+
+It keeps the pair it has if the new one is missing or the certificate
+and key do not fit each other, and it does not start with such a pair.
+The log says so.
+
+The commands ask first; the global option **-f** skips the question.
+
+**rest_fqdn *site* *fqdn***  
+Change the name of the REST API.  
+A new certificate and key are made for that name, by the CA of the site,
+and they **replace** the ones that are set. A certificate of your own
+has to be set again afterwards.  
+Needs the ACL **edit:rest_fqdn**.
+
+**rest_cert** \[**--key** *key_file*\] *site* \[*cert_file*\]  
+Set the certificate restd shows, from a file in PEM format. The one the
+site makes itself is from the CA of the site, which a client has to
+trust. A certificate of a public CA goes here. Pass the full chain, as
+for **sso_cert**.  
+**--key** sets the key that belongs to it in the same call. A
+certificate and a key that do not fit each other are stored, and the
+command says so.  
+Without a file the certificate is taken away, and nothing is put in its
+place.  
+Needs the ACL **edit:rest_cert**, and **edit:rest_key** as well for
+**--key**.
+
+**rest_key *site* \[*key_file*\]**  
+Set the key of that certificate, from a file in PEM format. Without a
+file the key is taken away.  
+Needs the ACL **edit:rest_key**.
+
 ## OIDC OpenID Connect Provider
 
 OTPme can act as an OpenID Connect Provider (OP) per site. The OP is
@@ -943,14 +1047,19 @@ in **otpme**(7), and how an application is registered in
 
 ## Cluster
 
-The nodes of a site form a cluster, and the cluster key is what a node
-shows another one when it connects to its cluster daemon. A node that
-shows another key is turned away. A site gets a random key when it is
-created, and there is rarely a reason to change it.
+The nodes of a site form a cluster, and the cluster key proves to the
+cluster daemon of a node that the other node belongs to it. The key
+itself never goes over the wire. A node sends a one-time password made
+from the key. It goes inside the encrypted connection, and it is only
+good for this one connection. A node with another key is turned away. A
+site gets a random key of 64 characters when it is created, and there is
+rarely a reason to change it.
 
 **cluster_key *site* *cluster_key***  
 Set the cluster key. It is given on the command line, where others on
 the machine can see it, and is not made up for you.  
+The key needs at least 32 characters. Someone who records a one-time
+password could try to guess a short key from it.  
 **A node that does not get the new key drops out of the cluster.**  
 Asks first; the global option **-f** skips the question.  
 Needs the ACL **edit:cluster_key**.
@@ -1382,6 +1491,12 @@ Then, on every machine the portal runs on:
 ## A new certificate for the site
 
 **otpme-site renew_cert berlin**  
+The key stays, nothing else has to be done.
+
+## A new key for the site
+
+**otpme-site renew_cert --key berlin**  
+Only when the key may be known to others.
 
 Then, on every node and every host of every site:
 
@@ -1417,12 +1532,14 @@ brackets:
 > change_address (address), change_auth_fqdn (auth_fqdn),
 > change_cluster_key (cluster_key), change_mgmt_fqdn (mgmt_fqdn),
 > change_radius_cert (radius_cert), change_radius_key (radius_key),
-> change_site_cert (site_cert), change_sso_cert (sso_cert),
-> change_sso_csrf_secret (sso_csrf_secret), change_sso_fqdn (sso_fqdn),
-> change_sso_key (sso_key), change_sso_secret (sso_secret),
-> del_sso_logo, del_trust, disable_auth, disable_oidc, disable_sync,
-> dump_sso_logo, enable_auth, enable_oidc, enable_sync, remove_sso_host,
-> renew_cert, set_config_parameter (config).
+> change_rest_cert (rest_cert), change_rest_fqdn (rest_fqdn),
+> change_rest_key (rest_key), change_site_cert (site_cert),
+> change_sso_cert (sso_cert), change_sso_csrf_secret (sso_csrf_secret),
+> change_sso_fqdn (sso_fqdn), change_sso_key (sso_key),
+> change_sso_secret (sso_secret), del_sso_logo, del_trust, disable_auth,
+> disable_oidc, disable_sync, dump_sso_logo, enable_auth, enable_oidc,
+> enable_sync, remove_sso_host, renew_cert, set_config_parameter
+> (config).
 
 # FILES
 
@@ -1436,7 +1553,7 @@ replaced by the sync, see **renew_cert**.
 **otpme-node**(1), **otpme-host**(1), **otpme-ca**(1),
 **otpme-tool**(1), **otpme-client**(1), **otpme-scope**(1),
 **otpme-policy**(1), **otpme-dictionary**(1), **otpme-unit**(1),
-**otpme-pass**(1), **otpme-trash**(1)
+**otpme-pass**(1), **otpme-trash**(1), **otpme-restd**(8)
 
 # AUTHOR
 

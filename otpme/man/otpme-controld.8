@@ -1,4 +1,4 @@
-.TH OTPME-CONTROLD 8 "2026-11-15" "OTPme 0.3.0a289" "OTPme Manual"
+.TH OTPME-CONTROLD 8 "2026-11-15" "OTPme" "OTPme Manual"
 .SH NAME
 otpme-controld \- start, stop and watch the OTPme daemons
 .SH SYNOPSIS
@@ -35,7 +35,7 @@ On a node it starts, in this order:
 .BR hostd ", " mgmtd ", " joind ", " scriptd ", " syncd ", " authd ", " ssod ", " clusterd ", " httpd ", " fsd ", " backupd " and " confd .
 .B clusterd
 starts
-.BR ldapd ", " idled " and " racd
+.BR ldapd ", " idled ", " racd " and " restd
 when the cluster is ready, and controld watches them from then on.
 On a host it starts
 .B hostd

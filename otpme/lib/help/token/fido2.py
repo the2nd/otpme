@@ -17,6 +17,9 @@ def register():
 
 cmd_help = {
     '_need_command'             : True,
+    # The commands of the REST API (restd, see otpme/lib/rest). Not add
+    # and deploy: the token is made with the device on the client.
+    '_rest_commands'            : ['uv'],
     'add'    : {
                     '_cmd_usage_help' : _('Usage: otpme-token add [-r] {token}'),
                     'cmd'   :   '-r :replace=True: <|object|>',

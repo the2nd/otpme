@@ -1,4 +1,4 @@
-.TH OTPME-TOKEN 1 "2026-10-03" "OTPme 0.3.0a279" "OTPme Manual"
+.TH OTPME-TOKEN 1 "2026-10-03" "OTPme" "OTPme Manual"
 .SH NAME
 otpme-token \- manage OTPme authentication tokens
 .SH SYNOPSIS
@@ -138,6 +138,12 @@ Whoever signs in with it uses the credential of that token, which is how one per
 .br
 Not every type may be the destination: \fBpassword\fR, \fBhotp\fR, \fBtotp\fR, \fBmotp\fR, \fBssh\fR, \fBfido2\fR, \fByubikey_hmac\fR, \fByubikey_piv\fR, \fBscript_otp\fR and \fBscript_static\fR may, the others may not.
 A \fBpasskey\fR, a \fBu2f\fR token and a \fBtiqr\fR phone are bound to their owner when they are registered, and a link to a link would only chain.
+.TP
+.B jwt
+A token for programs that use the REST API.
+It holds one JWT, a signed string that a program sends with each request.
+It never logs in anywhere else.
+See \fBJWT Token\fR below.
 .SS Smartcard Types
 These say which device a token is deployed to, and they are what the
 .B deploy
@@ -172,6 +178,9 @@ Without them you get a note instead, and the token is added all the same.
 .br
 What each type adds to the line:
 .RS
+.TP
+.B jwt
+\fB\-\-valid\fR \fItime\fR \(em how long the JWT works that \fBadd\fR shows, see \fBJWT Token\fR below.
 .TP
 .B link
 \fBadd \f(BIuser\fB/\f(BIname\fB \f(BIdest_user\fB/\f(BIdest_name\fR \(em the token it points at.
@@ -420,6 +429,9 @@ Almost every type has it.
 and
 .B tiqr
 do not: both need a browser and a device that answers it, which a command line cannot stand in for.
+A
+.B jwt
+token asks for a JWT, see \fBJWT Token\fR below.
 .br
 Needs the ACL \fBtest\fR.
 A wrong password here is not counted as a failed login, so not everybody may do it.
@@ -748,6 +760,12 @@ Find the hosts the token is assigned to. Only direct assignments, the roles are 
 .TP
 \fBfind_nodes\fR [\fB\-\-return\-type\fR \fITYPE\fR] \fItoken\fR
 Find the nodes the token is assigned to. Only direct assignments, the roles are not followed. Needs the ACL \fBfind:nodes\fR.
+.TP
+\fBfind_clients\fR [\fB\-\-return\-type\fR \fITYPE\fR] \fItoken\fR
+Find the clients the token is assigned to. Only direct assignments, the roles are not followed. Needs the ACL \fBfind:clients\fR.
+.TP
+\fBfind_vlans\fR [\fB\-\-return\-type\fR \fITYPE\fR] \fItoken\fR
+Find the VLANs the token is assigned to. Only direct assignments, the roles are not followed. Needs the ACL \fBfind:vlans\fR.
 .TP
 .B find_acls \fItoken\fR
 Find the ACLs this token holds on other objects. Not the ACLs set on the token, those are
@@ -1139,6 +1157,50 @@ A host takes the signature of the link, for the user who owns the link, not the 
 A link takes the same signing commands as an SSH token, see
 .B Signing a token
 below.
+.SS JWT Token
+A JWT token is for a program, e.g. a script that adds users.
+The program sends the JWT with each REST request, see
+.BR otpme\-restd (8).
+What the program may do comes from the roles, groups and ACLs of the token, like with any other token.
+The token must also be in the access group \fBMGMT\fR, directly or through a role.
+.PP
+The token has one JWT at a time.
+OTPme keeps only its ID (the \fBjti\fR), never the JWT itself.
+So it shows the JWT once, when it is made.
+.TP
+\fB\-\-type jwt add\fR [\fB\-r\fR] [\fB\-\-valid\fR \fItime\fR] \f(BIuser\fB/\f(BIname\fR
+Add the token and show its JWT.
+This needs the ACL \fBgenerate:jwt\fR on the new token.
+To give it for every new token of a unit, add it to the unit as \fB++token:generate:jwt\fR, see
+.BR otpme\-unit (1).
+Without it the token is added all the same, without a JWT, and you get a note.
+With \fB\-r\fR the token gets a new JWT, and the old JWT stops working.
+.TP
+\fBgen_jwt\fR [\fB\-\-valid\fR \fItime\fR] \fItoken\fR
+Make a new JWT and show it.
+The JWT before it stops working at once.
+\fB\-\-valid\fR says how long the JWT works, e.g. \fB90D\fR for 90 days (\fBh\fR hours, \fBD\fR days, \fBW\fR weeks, \fBM\fR months, \fBY\fR years).
+Without it the JWT works until you make a new one, delete it or disable the token.
+Needs the ACL \fBgenerate:jwt\fR.
+.TP
+.B del_jwt \fItoken\fR
+Stop the JWT.
+The token stays, \fBgen_jwt\fR makes a new JWT for it.
+Needs the ACL \fBdelete:jwt\fR.
+.TP
+.B test \fItoken\fR
+Ask for a JWT and check it the way the REST API does.
+Unlike the REST API it says why a JWT is refused, e.g. that a newer JWT replaced it or that it ran out.
+With \fB\-\-stdin\-pass\fR the JWT is read from stdin, for a script.
+Needs the ACL \fBtest\fR.
+.PP
+\fBshow_config\fR shows \fBJWT_ID\fR, \fBJWT_ISSUED\fR and \fBJWT_EXPIRES\fR (0: never) with the ACL \fBview:jwt\fR.
+.PP
+A JWT also stops working when the token or its user is disabled or deleted.
+To swap a JWT without a gap, add a second JWT token with the same roles, move the program over, then delete the first one.
+.PP
+The JWT is signed with the key of the site.
+A new key of the site (\fBotpme\-site renew_cert \-\-key\fR) makes every JWT of the site stop working.
 .SS YubiKey HMAC
 .TP
 .B secret \fItoken\fR \fR[\fIsecret\fR]
@@ -1457,6 +1519,21 @@ above.
 .TP
 .B otpme-token find_hosts alice/ssh
 Which hosts the token is assigned to, without following its roles.
+.SS A token for a program
+.TP
+.B otpme-token \-\-type jwt add \-\-valid 90D alice/rest1
+Add the token and give the JWT it shows to the program.
+It is shown only this once.
+Then add the token to a role that has the rights the program needs, and to the access group \fBMGMT\fR.
+.TP
+.B otpme-token \-\-type jwt gen_jwt \-\-valid 90D alice/rest1
+A new JWT, e.g. when the old one runs out.
+.TP
+.B echo \(dq$JWT\(dq | otpme-token \-\-stdin\-pass test alice/rest1
+Is the JWT the program has still good?
+.TP
+.B otpme-token \-\-type jwt del_jwt alice/rest1
+The JWT got out: stop it.
 .SS Before you throw one away
 .TP
 .B otpme-token find_roles \-r alice/phone
@@ -1501,7 +1578,7 @@ A token has the hooks every object type has, and these; a command of another nam
 .PP
 .na
 .nh
-add_dynamic_group, add_sign, change_2f_token\ (2f_token), change_auth_script\ (auth_script), change_counter_check_range\ (counter_check_range), change_encrypt_public_key\ (encrypt_public_key), change_key_type\ (key_type), change_mode\ (mode), change_offline_expiry\ (offline_expiry), change_offline_unused_expiry\ (offline_unused_expiry), change_password\ (password), change_pin\ (pin), change_push_script\ (push_script), change_push_target\ (push_target), change_sign_public_key\ (sign_public_key), change_ssh_public_key\ (ssh_public_key), change_timedrift_tolerance\ (timedrift_tolerance), change_validity_time\ (validity_time), del_sign, deploy, disable_2f_token\ (disable_2f), disable_auth_script, disable_mschap, disable_offline, disable_pin, disable_portal_mgmt, disable_session_keep, disable_sso_deploy, dump_token_data, enable_2f_token\ (enable_2f), enable_auth_script, enable_mschap, enable_offline, enable_pin, enable_portal_mgmt, enable_session_keep, enable_sso_deploy, encrypt_public_key, gen_mschap, gen_qrcode, get_otp, key_type, move, remove_dynamic_group, resync, set_config_parameter\ (config), set_temp_password\ (temp_password), set_token_data, show_pin, show_secret, sign_public_key, ssh_public_key.
+add_dynamic_group, add_sign, change_2f_token\ (2f_token), change_auth_script\ (auth_script), change_counter_check_range\ (counter_check_range), change_encrypt_public_key\ (encrypt_public_key), change_key_type\ (key_type), change_mode\ (mode), change_offline_expiry\ (offline_expiry), change_offline_unused_expiry\ (offline_unused_expiry), change_password\ (password), change_pin\ (pin), change_push_script\ (push_script), change_push_target\ (push_target), change_sign_public_key\ (sign_public_key), change_ssh_public_key\ (ssh_public_key), change_timedrift_tolerance\ (timedrift_tolerance), change_validity_time\ (validity_time), del_jwt, del_sign, deploy, disable_2f_token\ (disable_2f), disable_auth_script, disable_mschap, disable_offline, disable_pin, disable_portal_mgmt, disable_session_keep, disable_sso_deploy, dump_token_data, enable_2f_token\ (enable_2f), enable_auth_script, enable_mschap, enable_offline, enable_pin, enable_portal_mgmt, enable_session_keep, enable_sso_deploy, encrypt_public_key, gen_jwt, gen_mschap, gen_qrcode, get_otp, key_type, move, remove_dynamic_group, resync, set_config_parameter\ (config), set_temp_password\ (temp_password), set_token_data, show_pin, show_secret, sign_public_key, ssh_public_key.
 .hy
 .ad
 .RE
@@ -1529,7 +1606,8 @@ Written by \fBhostd\fR from the tokens of the realm.
 .BR otpme\-vlan (1),
 .BR otpme\-tool (1),
 .BR otpme\-trash (1),
-.BR otpme\-site (1)
+.BR otpme\-site (1),
+.BR otpme\-restd (8)
 
 .SH AUTHOR
 the2nd <the2nd@otpme.org>

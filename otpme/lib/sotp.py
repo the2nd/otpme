@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
+import hmac
 import time
 
 try:
@@ -48,9 +49,31 @@ def derive_rsp(secret, hash_type, salt, rsp_len=None):
     rsp = result['hash'][0:rsp_len]
     return rsp
 
+def _secret(password_hash, session_uuid=None, access_group=None,
+    share=None, cluster_session_key=None):
+    """ What the OTP is made of: password_hash, in front of it what the
+    OTP is for, so an OTP for one thing is never good for another.
+
+    cluster_session_key is for the cluster key of a site (clusterd):
+    the session key of the connection, as bind_challenge() takes it.
+    The key itself never goes over the wire, and the OTP is good for
+    this one connection only. Hashed, as bind_challenge() does, so the
+    session key is in no MD5 input. """
+    if session_uuid is not None:
+        return f"RENEG:{password_hash}:{session_uuid}"
+    if cluster_session_key is not None:
+        binding = stuff.gen_sha256(cluster_session_key)
+        return f"CLUSTER:{binding}:{password_hash}"
+    if access_group:
+        return f"{access_group}:{password_hash}"
+    if share:
+        return f"{share}:{password_hash}"
+    return password_hash
+
 def verify(password_hash, epoch_time=None, validity_range=None,
     reneg=False, password=None, challenge=None, session_uuid=None,
-    response=None, sotp_len=None, access_group=None, share=None):
+    response=None, sotp_len=None, access_group=None, share=None,
+    cluster_session_key=None):
     """ Verify session OTP. """
     if sotp_len is None:
         sotp_len = config.sotp_len
@@ -75,25 +98,29 @@ def verify(password_hash, epoch_time=None, validity_range=None,
         if not session_uuid:
             msg = _("Missing session_uuid on reneg.")
             raise OTPmeException(msg)
-        secret = f"RENEG:{password_hash}:{session_uuid}"
-    elif access_group:
-        secret = f"{access_group}:{password_hash}"
-    elif share:
-        secret = f"{share}:{password_hash}"
+        secret = _secret(password_hash, session_uuid=session_uuid)
     else:
-        secret = password_hash
+        secret = _secret(password_hash, access_group=access_group,
+                        share=share, cluster_session_key=cluster_session_key)
 
     # If we got a password from a clear-text request we have to verify it
     # against all possible SOTPs for the given validity range.
     if password:
+        # Not str: no OTP of ours, and compare_digest() would raise.
+        if not isinstance(password, str):
+            return False
+        password = password.encode()
         valid_otps = motp.generate(epoch_time=epoch_time,
                                     secret=secret,
                                     otp_count=validity_range,
                                     otp_len=sotp_len)
+        # In constant time: an == stops at the first character that
+        # differs, and how soon it stops tells how much was right.
+        found = False
         for o in valid_otps:
-            if o == password:
-                return True
-        return False
+            if hmac.compare_digest(o.encode(), password):
+                found = True
+        return found
     else:
         # If we got a MSCHAP challenge/response pair we have to verify the hash
         # of all possible SOTPs for the given validity range.
@@ -108,7 +135,8 @@ def verify(password_hash, epoch_time=None, validity_range=None,
         return False, None, None, None
 
 def gen(epoch_time=None, password_hash=None, sotp_len=None, reneg=False,
-    session_uuid=None, rsp_hash_type=None, access_group=None, share=None):
+    session_uuid=None, rsp_hash_type=None, access_group=None, share=None,
+    cluster_session_key=None):
     """ Generate session OTP. """
     if not epoch_time:
         # We need SOTPs in 1 second timestep because fuse mount
@@ -126,14 +154,11 @@ def gen(epoch_time=None, password_hash=None, sotp_len=None, reneg=False,
         if not session_uuid:
             msg = _("Need session_uuid on reneg.")
             raise OTPmeException(msg)
-        secret = f"RENEG:{password_hash}:{session_uuid}"
+        secret = _secret(password_hash, session_uuid=session_uuid)
         reneg_salt = stuff.gen_secret(32)
-    elif access_group:
-        secret = f"{access_group}:{password_hash}"
-    elif share:
-        secret = f"{share}:{password_hash}"
     else:
-        secret = password_hash
+        secret = _secret(password_hash, access_group=access_group,
+                        share=share, cluster_session_key=cluster_session_key)
 
     # Generate OTP.
     otp = motp.generate(epoch_time=epoch_time,

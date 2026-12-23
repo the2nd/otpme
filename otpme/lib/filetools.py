@@ -401,6 +401,17 @@ def remove_dir(path, recursive=False,
         return
     x = path
     while True:
+        if x != path:
+            # The empty parents are only removed where it can be done.
+            # Others remove their own entries of the same parent at the
+            # same time (clusterd deleting several conf_result objects of
+            # a host): one of them takes the parent away, or puts a new
+            # entry into it, between our look and our rmdir. That was a
+            # failed commit of a delete that was done.
+            if not _remove_empty_parent(x):
+                break
+            x = "/".join(x.split("/")[:-1])
+            continue
         if len(os.listdir(x)) > 0:
             if fail_on_non_empty:
                 msg = _("Directory not empty: {directory}")
@@ -409,6 +420,20 @@ def remove_dir(path, recursive=False,
             break
         os.rmdir(x)
         x = "/".join(x.split("/")[:-1])
+
+def _remove_empty_parent(directory):
+    """ Remove an empty parent, True if it was removed. """
+    try:
+        if len(os.listdir(directory)) > 0:
+            return False
+        os.rmdir(directory)
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        if e.errno in (errno.ENOTEMPTY, errno.EEXIST):
+            return False
+        raise
+    return True
 
 def read_file(path, read_mode="r", compression=None):
     """ Atomic file read..

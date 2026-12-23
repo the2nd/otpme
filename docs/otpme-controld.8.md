@@ -21,10 +21,10 @@ as root. It starts the other daemons as the OTPme user, except
 On a node it starts, in this order: **hostd**, **mgmtd**, **joind**,
 **scriptd**, **syncd**, **authd**, **ssod**, **clusterd**, **httpd**,
 **fsd**, **backupd** and **confd**. **clusterd** starts **ldapd**,
-**idled** and **racd** when the cluster is ready, and controld watches
-them from then on. On a host it starts **hostd** and **confd**, plus
-**httpd** with **SSO_SERVER** and **backupd** with **BACKUP_SERVER**,
-see **otpme.conf**(5).
+**idled**, **racd** and **restd** when the cluster is ready, and
+controld watches them from then on. On a host it starts **hostd** and
+**confd**, plus **httpd** with **SSO_SERVER** and **backupd** with
+**BACKUP_SERVER**, see **otpme.conf**(5).
 
 Before the daemons it starts the index database and the cache server,
 see **AUTOSTART_INDEX** and **AUTOSTART_CACHE** in **otpme.conf**(5). On

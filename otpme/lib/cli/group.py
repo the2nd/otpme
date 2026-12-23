@@ -12,6 +12,8 @@ except Exception:
 
 from otpme.lib import config
 from otpme.lib import backend
+from otpme.lib.cli import HIDDEN
+from otpme.lib.cli import ListValue
 from otpme.lib.cli import register_cli
 from otpme.lib.cli import get_unit_string
 from otpme.lib.cli import get_policies_string
@@ -125,7 +127,7 @@ def row_getter(realm, site, group_order, group_data, acls,
                     enabled_string = _("Disabled")
                 row.append(enabled_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Roles/Tokens.
         get_roles = False
         role_access = False
@@ -170,12 +172,12 @@ def row_getter(realm, site, group_order, group_data, acls,
                         x = msg
                         member_roles.append(x)
                     break
-            row.append("\n".join(member_roles))
+            row.append(ListValue(member_roles))
         elif "roles" in output_fields:
             if role_access:
                 row.append("")
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Tokens.
         get_tokens = False
         token_access = False
@@ -217,12 +219,12 @@ def row_getter(realm, site, group_order, group_data, acls,
                 x = msg
                 member_tokens.append(x)
 
-            row.append("\n".join(member_tokens))
+            row.append(ListValue(member_tokens))
         elif "tokens" in output_fields:
             if token_access:
                 row.append("")
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Hosts.
         get_hosts = False
         host_access = False
@@ -263,12 +265,12 @@ def row_getter(realm, site, group_order, group_data, acls,
                 x = msg
                 member_hosts.append(x)
 
-            row.append("\n".join(member_hosts))
+            row.append(ListValue(member_hosts))
         elif "hosts" in output_fields:
             if host_access:
                 row.append("")
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Users.
         get_sync_users = False
         user_access = False
@@ -311,12 +313,12 @@ def row_getter(realm, site, group_order, group_data, acls,
                 x = msg
                 member_users.append(x)
 
-            row.append("\n".join(member_users))
+            row.append(ListValue(member_users))
         elif "sync_users" in output_fields:
             if user_access:
                 row.append("")
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Policies.
         if "policies" in output_fields:
             if check_acl("view:policies") \
@@ -327,7 +329,7 @@ def row_getter(realm, site, group_order, group_data, acls,
                                                     max_policies=max_policies)
                 row.append(policies_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Inherit.
         if "inherit" in output_fields:
             if check_acl("view:acl_inheritance") \
@@ -339,7 +341,7 @@ def row_getter(realm, site, group_order, group_data, acls,
                     acl_inheritance_string = _("Disabled")
                 row.append(acl_inheritance_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Description.
         if "description" in output_fields:
             if check_acl("view:description") \
@@ -350,7 +352,7 @@ def row_getter(realm, site, group_order, group_data, acls,
                     description_string = description
                 row.append(description_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Build row entry.
         entry = {
                 'uuid'              : group_uuid,

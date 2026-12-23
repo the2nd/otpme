@@ -1,4 +1,4 @@
-.TH OTPME-TOOL 1 "2026-10-25" "OTPme 0.3.0a287" "OTPme Manual"
+.TH OTPME-TOOL 1 "2026-10-25" "OTPme" "OTPme Manual"
 .SH NAME
 otpme-tool \- work on this machine and your session: join, login, sync, signers, backup
 .SH SYNOPSIS
@@ -835,6 +835,10 @@ The public key goes to its object, the private one into its key file, and OTPme 
 .B renew_cert
 Get a new certificate for this host or node, for the key it has, from the CA of its site.
 OTPme and otpme-agent are reloaded.
+.br
+A host also renews its certificate by itself, see \fBhost_cert_renew\fR in
+.BR otpme (7).
+A renewal by \fBhostd\fR that is under way is replaced by this one.
 .SS SSH Agent
 These commands run the agent script of the user.
 When you are logged in, the script comes from the server.

@@ -1008,6 +1008,13 @@ class OTPmeHost(OTPmeClientObject):
 
         self.cert = None
 
+        # A certificate a renewal by hostd left pending (host_cert_renew.py)
+        # goes with it. renew_cert() sets the new one after this.
+        if getattr(self, "pending_cert", None):
+            pending_cert = self.pending_cert
+            self.pending_cert = None
+            self.revoke_issued_cert(pending_cert, callback=callback)
+
         return self._cache(callback=callback)
 
     @check_acls(['renew:cert'])
@@ -1055,10 +1062,7 @@ class OTPmeHost(OTPmeClientObject):
                 return callback.error()
 
         if cert_valid is None:
-            if self.type == "host":
-                cert_valid = config.default_host_validity
-            if self.type == "node":
-                cert_valid = config.default_node_validity
+            cert_valid = self.get_cert_validity()
 
         # Load site CA.
         site = backend.get_object(object_type="site", uuid=config.site_uuid)
@@ -1110,12 +1114,64 @@ class OTPmeHost(OTPmeClientObject):
         # Set new cert.
         self.cert = cert
 
+        # A renewal by hostd that was under way is overtaken by this one.
+        # Its certificate is revoked, and the host throws its copy away
+        # when the node says it does not know it (host_cert_renew.py).
+        if getattr(self, "pending_cert", None):
+            pending_cert = self.pending_cert
+            self.pending_cert = None
+            self.revoke_issued_cert(pending_cert, callback=callback)
+
         self._cache(callback=callback)
 
         if _caller == "CLIENT":
             return callback.ok()
 
         return key, cert
+
+    def get_cert_validity(self):
+        """ How many days a new certificate of this host or node is good.
+
+        For a host host_cert_valid, where it is set. Not for a node: the
+        parameter is not one of a node, and a value on the site is meant
+        for the hosts. """
+        if self.type == "node":
+            return config.default_node_validity
+        cert_valid = self.get_config_parameter("host_cert_valid",
+                                                apply_getter=False)
+        if cert_valid is None:
+            return config.default_host_validity
+        return max(1, int(cert_valid) // 86400)
+
+    def revoke_issued_cert(
+        self,
+        cert: str,
+        callback: JobCallback=default_callback,
+        ):
+        """ Revoke a certificate of this host with the CA that issued it.
+
+        For certificates the host does not hold (any more): the old one
+        after a renewal, a pending one nobody wants. revoke_cert() is for
+        the one it holds. Returns False where it did not work, the caller
+        goes on: the certificate runs out by itself. """
+        try:
+            issuer = utils.get_issuer(cert)
+            ca = Ca(path=issuer)
+            if not ca.exists():
+                return False
+            ca.revoke_cert(cert=cert,
+                            force=True,
+                            verify_acls=False,
+                            callback=callback)
+        except CertAlreadyRevoked:
+            return True
+        except Exception as e:
+            config.raise_exception()
+            log_msg = _("Unable to revoke certificate: {error}", log=True)[1]
+            log_msg = log_msg.format(error=e)
+            logger.warning(log_msg)
+            return False
+        return True
 
     def gen_jotp(self):
         """ Gen realm join/leave OTP. """

@@ -1,4 +1,4 @@
-.TH OTPME 7 "2026-09-20" "OTPme 0.3.0a278" "OTPme Manual"
+.TH OTPME 7 "2026-09-20" "OTPme" "OTPme Manual"
 .SH NAME
 otpme \- OTPme authentication and authorization system architecture
 .SH DESCRIPTION
@@ -204,6 +204,12 @@ Remote access daemon.
 The two ends of a remote access session meet here: the host and the user who asked for a shell, see
 .BR otpme\-shell (1).
 It passes the bytes between them and reads none of them.
+.br
+Runs on: the master node only, like idled.
+.TP
+.B restd
+The REST API: a program runs commands over HTTPS with a JWT, see
+.BR otpme\-restd (8).
 .br
 Runs on: the master node only, like idled.
 .TP
@@ -1561,6 +1567,56 @@ The hash a certificate revocation list (CRL) is signed with.
 Same values as \fBcert_sign_algo\fR.
 .br
 Object types: site, unit, ca
+.TP
+.B host_cert_valid \fR(time, default: 15Y)
+How long a new host certificate is good.
+It takes time units, e.g. \fB1Y\fR or \fB180D\fR.
+The lowest value is one day.
+It is used when a host joins, for \fBotpme-tool renew_cert\fR and when \fBhostd\fR renews the certificate.
+A certificate the host has now keeps its end date until it is renewed.
+.br
+Not for nodes.
+.br
+Object types: site, unit, host
+.TP
+.B host_cert_renew \fR(time, default: 6M)
+How long before its end a host renews its certificate by itself.
+It takes time units, e.g. \fB30D\fR.
+The lowest value is one day.
+At most half of the lifetime of the certificate is used.
+So a certificate of one month is renewed after about two weeks, not right after it was made.
+.br
+The node decides when a host is due, \fBhostd\fR on the host asks once an hour.
+A host that is offline the whole time until the end of its certificate cannot connect any more and must join again.
+The default leaves room for a host that is away for some months.
+See \fBCertificates and Keys\fR in
+.BR otpme-host (1).
+.br
+Object types: site, unit, host
+.TP
+.B host_cert_key_renew \fR(bool, default: false)
+The host makes a new key when it renews its certificate.
+Without it the new certificate is for the key the host has.
+.br
+Object types: site, unit, host
+.TP
+.B host_cert_renew_at \fR(date, default: not set)
+A day on which every host certificate that was made before it is renewed.
+Write it as \fB02.12.2026\fR or \fB2026\-12\-02\fR.
+It counts from the start of that day, in the time of the node.
+.br
+A day in the past means the next hourly check of \fBhostd\fR.
+A day still to come means that day.
+A certificate made on that day or later is not renewed again, and a host that joins later is not affected.
+\fBhost_cert_renew\fR still works as well.
+.br
+Use it to renew all certificates at once, for example when a key may be known to others.
+Set \fBhost_cert_key_renew\fR with it to get new keys too.
+\fBconfig \-d\fR removes it.
+.br
+Example: \fBotpme\-site config berlin host_cert_renew_at 2026\-12\-20\fR
+.br
+Object types: site, unit, host
 .SS File Shares
 .TP
 .B default_share_add_script \fR(str, default: scripts/add_share.sh)

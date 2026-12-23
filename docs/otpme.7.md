@@ -186,6 +186,11 @@ the host and the user who asked for a shell, see **otpme-shell**(1). It
 passes the bytes between them and reads none of them.  
 Runs on: the master node only, like idled.
 
+**restd**  
+The REST API: a program runs commands over HTTPS with a JWT, see
+**otpme-restd**(8).  
+Runs on: the master node only, like idled.
+
 **confd**  
 Configuration daemon. It runs as root. It gets signed configuration jobs
 from the nodes, checks them and runs them. See **otpme-deploy**(1). It
@@ -1605,6 +1610,46 @@ Object types: site, unit, ca
 The hash a certificate revocation list (CRL) is signed with. Same values
 as **cert_sign_algo**.  
 Object types: site, unit, ca
+
+**host_cert_valid (time, default: 15Y)**  
+How long a new host certificate is good. It takes time units, e.g.
+**1Y** or **180D**. The lowest value is one day. It is used when a host
+joins, for **otpme-tool renew_cert** and when **hostd** renews the
+certificate. A certificate the host has now keeps its end date until it
+is renewed.  
+Not for nodes.  
+Object types: site, unit, host
+
+**host_cert_renew (time, default: 6M)**  
+How long before its end a host renews its certificate by itself. It
+takes time units, e.g. **30D**. The lowest value is one day. At most
+half of the lifetime of the certificate is used. So a certificate of one
+month is renewed after about two weeks, not right after it was made.  
+The node decides when a host is due, **hostd** on the host asks once an
+hour. A host that is offline the whole time until the end of its
+certificate cannot connect any more and must join again. The default
+leaves room for a host that is away for some months. See **Certificates
+and Keys** in **otpme-host**(1).  
+Object types: site, unit, host
+
+**host_cert_key_renew (bool, default: false)**  
+The host makes a new key when it renews its certificate. Without it the
+new certificate is for the key the host has.  
+Object types: site, unit, host
+
+**host_cert_renew_at (date, default: not set)**  
+A day on which every host certificate that was made before it is
+renewed. Write it as **02.12.2026** or **2026-12-02**. It counts from
+the start of that day, in the time of the node.  
+A day in the past means the next hourly check of **hostd**. A day still
+to come means that day. A certificate made on that day or later is not
+renewed again, and a host that joins later is not affected.
+**host_cert_renew** still works as well.  
+Use it to renew all certificates at once, for example when a key may be
+known to others. Set **host_cert_key_renew** with it to get new keys
+too. **config -d** removes it.  
+Example: **otpme-site config berlin host_cert_renew_at 2026-12-20**  
+Object types: site, unit, host
 
 ## File Shares
 

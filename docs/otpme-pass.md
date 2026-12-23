@@ -78,7 +78,8 @@ With **PIN_USER_KEYS** in **otpme.conf**(5), the host also checks the
 encrypt public key of each member against the one written down on the
 host. The host must know the members for this. **otpme-host
 add_sync_role** brings the users of a role to the host, without allowing
-them to log in, see **otpme-host**(1).
+them to log in. It counts only on a host with sync users enabled, see
+**otpme-host**(1).
 
 ## Who may do what
 

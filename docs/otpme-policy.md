@@ -587,12 +587,13 @@ A hook is an action on an object type, e.g. **user change_pin** or
 name is in brackets:
 
 > add, add_acl, add_attribute, add_extension, add_object_class,
-> add_policy, change_auto_disable (auto_disable), change_description
-> (description), change_info (info), change_unit (move), del_acl,
-> del_attribute, del_object_class, delete (del), disable,
-> disable_acl_inheritance, enable, enable_acl_inheritance, export,
-> get_acls (list_acls), modify, remove_extension, remove_orphans,
-> remove_policy, rename, show_config_parameters (show_config).
+> add_policy, change_auto_delete (auto_delete), change_auto_disable
+> (auto_disable), change_description (description), change_info (info),
+> change_unit (move), del_acl, del_attribute, del_object_class, delete
+> (del), disable, disable_acl_inheritance, enable,
+> enable_acl_inheritance, export, get_acls (list_acls), modify,
+> remove_extension, remove_orphans, remove_policy, rename,
+> show_config_parameters (show_config).
 
 The hooks an object type has on top of these are in its man page,
 section **AUTH ON ACTION HOOKS**.

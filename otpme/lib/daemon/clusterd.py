@@ -2696,6 +2696,9 @@ class ClusterDaemon(OTPmeDaemon):
             # told to meet at the floating IP, so the meeting point
             # goes where the role goes.
             self.send_daemon_command_logged("racd", "start")
+            # Start restd. It runs commands like mgmtd, and mgmtd takes
+            # them only on the master node.
+            self.send_daemon_command_logged("restd", "start")
             log_msg = _("Sending request to configure floating IP.", log=True)[1]
             self.logger.info(log_msg)
             self.comm_handler.send("controld", command="configure_floating_ip")
@@ -2704,6 +2707,8 @@ class ClusterDaemon(OTPmeDaemon):
             self.send_daemon_command_logged("idled", "stop")
             # Stop racd.
             self.send_daemon_command_logged("racd", "stop")
+            # Stop restd.
+            self.send_daemon_command_logged("restd", "stop")
             log_msg = _("Sending request to deconfigure floating IP.", log=True)[1]
             self.logger.info(log_msg)
             self.comm_handler.send("controld", command="deconfigure_floating_ip")

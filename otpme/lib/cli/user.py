@@ -11,6 +11,7 @@ except Exception:
     pass
 
 from otpme.lib import backend
+from otpme.lib.cli import HIDDEN
 from otpme.lib.cli import register_cli
 from otpme.lib.cli import get_unit_string
 from otpme.lib.cli import get_policies_string
@@ -146,7 +147,7 @@ def row_getter(realm, site, user_order, user_data, acls,
                     group_string = f"{group_name}{group_status_string}"
                 row.append(group_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Status.
         if "status" in output_fields:
             if check_acl("view_public:status") \
@@ -158,7 +159,7 @@ def row_getter(realm, site, user_order, user_data, acls,
                     enabled_string = _("Disabled")
                 row.append(enabled_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Authscript.
         if "authscript" in output_fields:
             if check_acl("view:auth_script") \
@@ -178,7 +179,7 @@ def row_getter(realm, site, user_order, user_data, acls,
                     auth_script_string = ""
                 row.append(auth_script_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Admin access. Reads the cached ``admin_access_enabled`` index
         # attribute -- set by user.enable_admin_access, cleared by
         # disable_admin_access. Source of truth is the
@@ -201,7 +202,7 @@ def row_getter(realm, site, user_order, user_data, acls,
                     admin_access_string = _("Disabled")
                 row.append(admin_access_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Policies.
         if "policies" in output_fields:
             if check_acl("view_public:policies") \
@@ -212,7 +213,7 @@ def row_getter(realm, site, user_order, user_data, acls,
                                                     max_policies=max_policies)
                 row.append(policies_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Inherit.
         if "inherit" in output_fields:
             if check_acl("view_public:acl_inheritance") \
@@ -224,7 +225,7 @@ def row_getter(realm, site, user_order, user_data, acls,
                     acl_inheritance_string = _("Disabled")
                 row.append(acl_inheritance_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Description.
         if "description" in output_fields:
             if check_acl("view_public:description") \
@@ -235,7 +236,7 @@ def row_getter(realm, site, user_order, user_data, acls,
                     description_string = description
                 row.append(description_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Build row entry.
         entry = {
                 'uuid'              : user_uuid,

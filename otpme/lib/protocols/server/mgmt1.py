@@ -200,6 +200,433 @@ def auth_session_valid(session_uuid):
         return False
     return True
 
+def get_default_unit(object_type):
+    """ The unit a new object goes to: from the defaultunits policy of
+    the user, else the default of the realm. """
+    object_unit = None
+    if config.auth_user:
+        result = config.auth_user.get_policies(policy_type="defaultunits",
+                                                ignore_hooks=True,
+                                                return_type="instance")
+        if result:
+            default_units_policy = result[0]
+            try:
+                object_unit = default_units_policy.get_default_unit(object_type)
+            except NoUnitFound:
+                pass
+    if not object_unit:
+        object_unit = config.get_default_unit(object_type)
+    return object_unit
+
+def resolve_command_object(command, subcommand, command_args, object_type):
+    """ Find the object a tree-object command is meant for.
+
+    The REST handler finds its objects through here too, so both find
+    the same object for the same name.
+
+    Returns a dict:
+
+        object      the object; a new one on add/init; or None
+        status      "exists", "missing" or "failure"
+        name        the name out of the identifier
+        unit        the unit out of the identifier, on add the default one
+        identifier  the identifier as the caller gave it
+        response    the answer if no command fits the status
+        error       a message that ends the command right here, or None
+    """
+    response = _("MGMT_INVALID_SYNTAX: Missing {cmd} name")
+    response = response.format(cmd=command)
+    result = {
+            'object'        : None,
+            'status'        : "missing",
+            'name'          : None,
+            'unit'          : None,
+            'identifier'    : None,
+            'response'      : response,
+            'error'         : None,
+            }
+
+    def fail(message):
+        result['error'] = message
+        return result
+
+    # Try to get object identifier from command.
+    try:
+        object_identifier = command_args['object_identifier']
+    except Exception:
+        object_identifier = None
+    result['identifier'] = object_identifier
+
+    if not object_identifier:
+        return result
+    if not object_type:
+        return result
+
+    if object_type == "session":
+        session_id = object_identifier
+        try:
+            o = backend.get_sessions(session_id=session_id,
+                                    return_type="instance")[0]
+            result['object'] = o
+            result['status'] = "exists"
+        except Exception:
+            result['response'] = f"MGMT_INVALID_SESSION_ID: {object_identifier}"
+        return result
+
+    # Check if we add a template.
+    template = False
+    if subcommand == "add":
+        try:
+            template = command_args['template']
+        except Exception:
+            pass
+
+    # Resolv object path (e.g. user/token)
+    object_name = None
+    object_unit = None
+    object_path = None
+    object_rel_path = None
+    # Whether the caller named a unit. The add below sets
+    # object_unit from the default unit, which is not the
+    # same thing and must not narrow the lookup.
+    unit_given = False
+    if "/" in object_identifier:
+        x = oid.resolve_path(object_identifier,
+                            object_type=object_type)
+        object_name = x['name']
+        object_unit = x['unit']
+        unit_given = bool(object_unit)
+        # For a relative path this is the identifier
+        # itself. An absolute one left it at None, and
+        # the types that look themselves up by rel_path
+        # (token, script, unit) then searched for None.
+        object_rel_path = x['rel_path']
+
+        if object_identifier.startswith("/"):
+            object_path = object_identifier
+    else:
+        object_name = object_identifier
+        object_rel_path = object_identifier
+
+    if subcommand == "add" and not object_unit:
+        try:
+            object_unit = command_args['_object_unit']
+        except Exception:
+            if template:
+                try:
+                    object_unit = config.get_default_unit("template")
+                except Exception:
+                    pass
+            else:
+                try:
+                    object_unit = get_default_unit(object_type)
+                except Exception:
+                    pass
+
+    result['name'] = object_name
+    result['unit'] = object_unit
+
+    # Check if object name does contain invalid chars.
+    if not oid.check_name(object_type, object_name):
+        if subcommand != "show":
+            response = _("MGMT_INVALID_OBJECT_NAME: {name}")
+            result['response'] = response.format(name=object_name)
+            result['status'] = "failure"
+        return result
+
+    found = None
+    attribute = "name"
+    search_value = object_name
+
+    # Tokens, scripts and units are always addressed
+    # by their relative path.
+    if object_type in ["token", "script", "unit"]:
+        attribute = "rel_path"
+        search_value = object_rel_path
+    elif unit_given:
+        # A unit was named, so it has to match. It
+        # used to be parsed and then dropped, and
+        # "anyunit/rolename" found the role anyway.
+        attribute = "rel_path"
+        search_value = object_rel_path
+
+    # Allow dump of public key for users from all sites (used by key script on share mount).
+    search_site = config.site
+    if command == "user" and subcommand == "dump_key":
+        search_site = None
+
+    # Check if we can find the object on our site.
+    if object_type != "realm" and object_type != "site":
+        # Search for existing object of our own site.
+        try:
+            found = backend.search(object_type=object_type,
+                                    attribute=attribute,
+                                    value=search_value,
+                                    return_type="instance",
+                                    realm=config.realm,
+                                    site=search_site)
+        except LockWaitTimeout as e:
+            message = _("Object locked: {error}")
+            return fail(message.format(error=e))
+        except OTPmeException as e:
+            message = _("Error: {error}")
+            return fail(message.format(error=e))
+    if found:
+        o = found[0]
+        result['object'] = o
+        if o.exists(run_policies=True):
+            result['status'] = "exists"
+        return result
+
+    # If we found no object we have to check if this is a
+    # request to add a new object.
+    if subcommand == "add" or subcommand == "init":
+        # Class getter for new object.
+        class_getter, \
+        getter_args = backend.get_class_getter(object_type)
+        # Get args to get class (e.g. policy type).
+        _getter_args = {}
+        if getter_args:
+            for x in getter_args:
+                x_arg = getter_args[x]
+                if x_arg not in command_args:
+                    message = _("Missing argument: {arg}")
+                    return fail(message.format(arg=x_arg))
+                _getter_args[x_arg] = command_args[x_arg]
+        # Get class.
+        oc = class_getter(**_getter_args)
+        # Instantiate class.
+        try:
+            result['object'] = oc(path=object_path,
+                                name=object_name,
+                                unit=object_unit,
+                                realm=config.realm,
+                                site=config.site,
+                                template=template)
+        except Exception as e:
+            config.raise_exception()
+            result['status'] = "failure"
+            response = _("Error loading object: {error}")
+            result['response'] = response.format(error=e)
+        return result
+
+    # If this is not a request to add a new object to our
+    # site we have to check if we can find the object on an
+    # other site.
+    if object_type == "realm":
+        search_realm = None
+        search_site = None
+    elif object_type == "site":
+        search_realm = config.realm
+        search_site = None
+    else:
+        search_realm = config.realm
+        search_site = config.site
+
+    # Search for existing object of all sites.
+    found = backend.search(object_type=object_type,
+                            attribute=attribute,
+                            value=object_identifier,
+                            return_type="instance",
+                            site=search_site,
+                            realm=search_realm)
+    if not found:
+        return result
+    o = found[0]
+    result['object'] = o
+    if o.exists(run_policies=True):
+        result['status'] = "exists"
+    if config.use_api:
+        return result
+    if o.type != "site":
+        return result
+    site_realm = backend.get_object(object_type="realm",
+                                    uuid=o.realm_uuid)
+    master_site = backend.get_object(object_type="site",
+                                    uuid=site_realm.master)
+    if not master_site:
+        message = _("Unknown site: {site}")
+        return fail(message.format(site=site_realm.master))
+    # On site delete we must redirect to the master site.
+    if subcommand == "del":
+        allow_site_del = False
+        if o.name.startswith(f"{config.site}."):
+            allow_site_del = True
+        if master_site.uuid == config.site_uuid:
+            allow_site_del = True
+        if not allow_site_del:
+            message = (_("You have to delete sites on the master site."))
+            return fail(message)
+    return result
+
+def get_command_sub_type(object_type, command_args):
+    """ The sub type a command names (e.g. the type of a policy). """
+    try:
+        sub_type_attribute = sub_types[object_type]
+        return command_args[sub_type_attribute]
+    except Exception:
+        return None
+
+def lookup_command(object_type, sub_type, object_status, subcommand):
+    """ The entry of a command in command_map, or None.
+
+    Each value is looked up for "<type>:<sub type>" first and for the
+    type alone after that, one by one: a sub type may bring its own
+    method and take the arguments of the type.
+
+    Returns a dict with method, args, oargs, dargs, job_type and
+    cache_update_interval. method is a name of a method of the object
+    or something to call.
+    """
+    x_type = object_type
+    if sub_type:
+        x_type = f"{object_type}:{sub_type}"
+
+    def get_value(key):
+        try:
+            return command_map[x_type][object_status][subcommand][key]
+        except Exception:
+            return command_map[object_type][object_status][subcommand][key]
+
+    try:
+        method = get_value('method')
+    except Exception:
+        return None
+
+    entry = {'method' : method}
+    for key, default in (('args', []), ('oargs', []), ('dargs', {}),
+                        ('cache_update_interval', None)):
+        try:
+            entry[key] = get_value(key)
+        except Exception:
+            entry[key] = default
+    # An entry without a job type has none here: the KeyError comes
+    # when the command is run, not when it is looked up.
+    try:
+        entry['job_type'] = get_value('job_type')
+    except Exception:
+        pass
+    return entry
+
+def get_command_args(subcommand, object_status, object_identifier):
+    """ The args a command gets from us and not from its caller.
+
+    Returns args and opt_args for get_method_args(). Only show has any:
+    the realm and site to show, and without an object the name given
+    as a pattern.
+    """
+    args = {}
+    opt_args = {}
+    if subcommand == "show":
+        args = { 'realm' : config.realm }
+        opt_args = { 'site' : config.site }
+        if object_status == "missing":
+            # With object_name given we will do a regex search.
+            if object_identifier:
+                opt_args['search_regex'] = object_identifier
+    return args, opt_args
+
+def get_method_args(command_args, args, _args, opt_args, _opt_args, _dargs):
+    """ Return requested args from command_args + global args.
+
+    The REST handler builds the arguments of a command through here
+    too, so a command gets the same arguments from both.
+    """
+    _method_args = {}
+    # Method arguments that will be passed to all methods (if present)
+    global_args = [ 'force', 'verbose_level' ]
+    # API callers that are allowed from remote. Class methods use them to
+    # decide e.g. which format the return value must have.
+    api_callers = [ 'CLIENT', 'RAPI' ]
+
+    try:
+        config.no_backend_writes = command_args.pop("_no_backend_writes")
+    except KeyError:
+        config.no_backend_writes = False
+
+    # Custom changelog text (--changelog). Consumed by the object_changelog
+    # decorator, not passed to the command method itself. Fall back to any
+    # value already set on config (e.g. API mode where the command does not
+    # round-trip through the client protocol).
+    config.changelog = command_args.pop("changelog", config.changelog)
+
+    # Get global method args.
+    for a in global_args:
+        try:
+            _method_args[a] = command_args.pop(a)
+        except Exception:
+            pass
+
+    # Get mandatory args.
+    for a in _args:
+        if a in global_args:
+            continue
+        try:
+            _method_args[a] = command_args.pop(a)
+        except KeyError:
+            try:
+                _method_args[a] = args[a]
+            except KeyError:
+                try:
+                    _method_args[a] = _dargs[a]
+                except KeyError as err:
+                    # If args and command_args misses a required arg the
+                    # command is incomplete.
+                    msg = _("Missing required argument: {arg}")
+                    msg = msg.format(arg=a)
+                    raise OTPmeException(msg) from err
+
+    # Get optional args.
+    for a in _opt_args:
+        if a in global_args:
+            continue
+        if a in args:
+            continue
+        try:
+            _method_args[a] = command_args.pop(a)
+        except KeyError:
+            try:
+                _method_args[a] = opt_args[a]
+            except KeyError:
+                try:
+                    _method_args[a] = _dargs[a]
+                except KeyError:
+                    pass
+
+    for a in _dargs:
+        if a in _method_args:
+            continue
+        _method_args[a] = _dargs[a]
+
+    # Make sure we pass only allowed API callers.
+    try:
+        _caller = command_args['_caller']
+    except Exception:
+        _caller = "CLIENT"
+
+    if _caller not in api_callers:
+        log_msg = _("Request contains invalid API caller: {caller}", log=True)[1]
+        log_msg = log_msg.format(caller=_caller)
+        config.logger.warning(log_msg)
+        _caller = "CLIENT"
+
+    _method_args['_caller'] = _caller
+
+    return _method_args
+
+def command_status_known(object_type, sub_type, object_status):
+    """ If there are commands for objects with this status at all. """
+    x_type = object_type
+    if sub_type:
+        x_type = f"{object_type}:{sub_type}"
+    try:
+        return bool(command_map[x_type][object_status])
+    except Exception:
+        try:
+            return bool(command_map[object_type][object_status])
+        except Exception:
+            return False
+
 class OTPmeMgmtP1(OTPmeServer1):
     """ Class that implements OTPme-mgmt-1.0 """
     def __init__(self, **kwargs):
@@ -384,87 +811,8 @@ class OTPmeMgmtP1(OTPmeServer1):
 
     def get_method_args(self, command_args, args, _args, opt_args, _opt_args, _dargs):
         """ Return requested args from command_args + global args """
-        _method_args = {}
-        # Method arguments that will be passed to all methods (if present)
-        global_args = [ 'force', 'verbose_level' ]
-        # API callers that are allowed from remote. Class methods use them to
-        # decide e.g. which format the return value must have.
-        api_callers = [ 'CLIENT', 'RAPI' ]
-
-        try:
-            config.no_backend_writes = command_args.pop("_no_backend_writes")
-        except KeyError:
-            config.no_backend_writes = False
-
-        # Custom changelog text (--changelog). Consumed by the object_changelog
-        # decorator, not passed to the command method itself. Fall back to any
-        # value already set on config (e.g. API mode where the command does not
-        # round-trip through the client protocol).
-        config.changelog = command_args.pop("changelog", config.changelog)
-
-        # Get global method args.
-        for a in global_args:
-            try:
-                _method_args[a] = command_args.pop(a)
-            except Exception:
-                pass
-
-        # Get mandatory args.
-        for a in _args:
-            if a in global_args:
-                continue
-            try:
-                _method_args[a] = command_args.pop(a)
-            except KeyError:
-                try:
-                    _method_args[a] = args[a]
-                except KeyError:
-                    try:
-                        _method_args[a] = _dargs[a]
-                    except KeyError as err:
-                        # If args and command_args misses a required arg the
-                        # command is incomplete.
-                        msg = _("Missing required argument: {arg}")
-                        msg = msg.format(arg=a)
-                        raise OTPmeException(msg) from err
-
-        # Get optional args.
-        for a in _opt_args:
-            if a in global_args:
-                continue
-            if a in args:
-                continue
-            try:
-                _method_args[a] = command_args.pop(a)
-            except KeyError:
-                try:
-                    _method_args[a] = opt_args[a]
-                except KeyError:
-                    try:
-                        _method_args[a] = _dargs[a]
-                    except KeyError:
-                        pass
-
-        for a in _dargs:
-            if a in _method_args:
-                continue
-            _method_args[a] = _dargs[a]
-
-        # Make sure we pass only allowed API callers.
-        try:
-            _caller = command_args['_caller']
-        except Exception:
-            _caller = "CLIENT"
-
-        if _caller not in api_callers:
-            log_msg = _("Request contains invalid API caller: {caller}", log=True)[1]
-            log_msg = log_msg.format(caller=_caller)
-            self.logger.warning(log_msg)
-            _caller = "CLIENT"
-
-        _method_args['_caller'] = _caller
-
-        return _method_args
+        return get_method_args(command_args, args, _args, opt_args,
+                                _opt_args, _dargs)
 
     def start_job(self, name, target_method, args=None, _args=None, opt_args=None,
         _opt_args=None, _dargs=None, command_args=None, thread=True, process=False,
@@ -732,20 +1080,7 @@ class OTPmeMgmtP1(OTPmeServer1):
         return job_status, job_response
 
     def get_default_unit(self, object_type):
-        object_unit = None
-        if config.auth_user:
-            result = config.auth_user.get_policies(policy_type="defaultunits",
-                                                    ignore_hooks=True,
-                                                    return_type="instance")
-            if result:
-                default_units_policy = result[0]
-                try:
-                    object_unit = default_units_policy.get_default_unit(object_type)
-                except NoUnitFound:
-                    pass
-        if not object_unit:
-            object_unit = config.get_default_unit(object_type)
-        return object_unit
+        return get_default_unit(object_type)
 
     def add_object(self, object_type, object_name,
         unit=None, callback=default_callback,
@@ -2215,7 +2550,8 @@ class OTPmeMgmtP1(OTPmeServer1):
                 search_regex = "*"
             status = True
             show_getter = cli.show_getter("job")
-            response = show_getter(search_regex=search_regex)
+            response = show_getter(search_regex=search_regex,
+                                    as_table=True)
             return self.build_response(status, response)
 
         if job_command == "del":
@@ -3358,17 +3694,8 @@ class OTPmeMgmtP1(OTPmeServer1):
         depending on the registered job_type. """
         args = {}
         opt_args = {}
-        sub_type = None
         status = False
-        object_status = "missing"
-        response = _("MGMT_INVALID_SYNTAX: Missing {cmd} name")
-        response = response.format(cmd=command)
-        object_name = None
-        object_unit = None
-        object_path = None
-        job_type = "thread"
         job_name = None
-        o = None
 
         # Make sure cached objects a thrown away.
         try:
@@ -3378,199 +3705,16 @@ class OTPmeMgmtP1(OTPmeServer1):
         if not self.use_cached_objects:
             cache.clear(object_type=object_type, keep_func_caches=True)
 
-        # Try to get object identifier from command.
-        try:
-            object_identifier = command_args['object_identifier']
-        except Exception:
-            object_identifier = None
-
-        if object_identifier:
-            # Handle tree objects.
-            if object_type:
-                if object_type == "session":
-                    session_id = object_identifier
-                    try:
-                        o = backend.get_sessions(session_id=session_id,
-                                                return_type="instance")[0]
-                        object_status = "exists"
-                    except Exception:
-                        response = f"MGMT_INVALID_SESSION_ID: {object_identifier}"
-                else:
-                    # Check if we add a template.
-                    template = False
-                    if subcommand == "add":
-                        try:
-                            template = command_args['template']
-                        except Exception:
-                            pass
-
-                    # Resolv object path (e.g. user/token)
-                    object_rel_path = None
-                    # Whether the caller named a unit. The add below sets
-                    # object_unit from the default unit, which is not the
-                    # same thing and must not narrow the lookup.
-                    unit_given = False
-                    if "/" in object_identifier:
-                        x = oid.resolve_path(object_identifier,
-                                            object_type=object_type)
-                        object_name = x['name']
-                        object_unit = x['unit']
-                        unit_given = bool(object_unit)
-                        # For a relative path this is the identifier
-                        # itself. An absolute one left it at None, and
-                        # the types that look themselves up by rel_path
-                        # (token, script, unit) then searched for None.
-                        object_rel_path = x['rel_path']
-
-                        if object_identifier.startswith("/"):
-                            object_path = object_identifier
-                    else:
-                        object_name = object_identifier
-                        object_rel_path = object_identifier
-
-                    if subcommand == "add" and not object_unit:
-                        try:
-                            object_unit = command_args['_object_unit']
-                        except Exception:
-                            if template:
-                                try:
-                                    object_unit = config.get_default_unit("template")
-                                except Exception:
-                                    pass
-                            else:
-                                try:
-                                    object_unit = self.get_default_unit(object_type)
-                                except Exception:
-                                    pass
-
-                    # Check if object name does contain invalid chars.
-                    if oid.check_name(object_type, object_name):
-                        result = None
-                        attribute = "name"
-                        search_value = object_name
-
-                        # Tokens, scripts and units are always addressed
-                        # by their relative path.
-                        if object_type in ["token", "script", "unit"]:
-                            attribute = "rel_path"
-                            search_value = object_rel_path
-                        elif unit_given:
-                            # A unit was named, so it has to match. It
-                            # used to be parsed and then dropped, and
-                            # "anyunit/rolename" found the role anyway.
-                            attribute = "rel_path"
-                            search_value = object_rel_path
-
-                        # Allow dump of public key for users from all sites (used by key script on share mount).
-                        search_site = config.site
-                        if command == "user" and subcommand == "dump_key":
-                            search_site = None
-
-                        # Check if we can find the object on our site.
-                        if object_type != "realm" and object_type != "site":
-                            # Search for existing object of our own site.
-                            try:
-                                result = backend.search(object_type=object_type,
-                                                        attribute=attribute,
-                                                        value=search_value,
-                                                        return_type="instance",
-                                                        realm=config.realm,
-                                                        site=search_site)
-                            except LockWaitTimeout as e:
-                                message = _("Object locked: {error}")
-                                message = message.format(error=e)
-                                return self.build_response(False, message)
-                            except OTPmeException as e:
-                                message = _("Error: {error}")
-                                message = message.format(error=e)
-                                return self.build_response(False, message)
-                        if result:
-                            o = result[0]
-                            if o.exists(run_policies=True):
-                                object_status = "exists"
-
-                        # If we found no object we have to check if this is a
-                        # request to add a new object.
-                        elif subcommand == "add" or subcommand == "init":
-                            # Class getter for new object.
-                            class_getter, \
-                            getter_args = backend.get_class_getter(object_type)
-                            # Get args to get class (e.g. policy type).
-                            _getter_args = {}
-                            if getter_args:
-                                for x in getter_args:
-                                    x_arg = getter_args[x]
-                                    if x_arg not in command_args:
-                                        message = _("Missing argument: {arg}")
-                                        message = message.format(arg=x_arg)
-                                        return self.build_response(False, message)
-                                _getter_args[x_arg] = command_args[x_arg]
-                            # Get class.
-                            oc = class_getter(**_getter_args)
-                            # Instantiate class.
-                            try:
-                                o = oc(path=object_path,
-                                        name=object_name,
-                                        unit=object_unit,
-                                        realm=config.realm,
-                                        site=config.site,
-                                        template=template)
-                            except Exception as e:
-                                config.raise_exception()
-                                object_status = "failure"
-                                response = _("Error loading object: {error}")
-                                response = response.format(error=e)
-
-                        # If this is not a request to add a new object to our
-                        # site we have to check if we can find the object on an
-                        # other site.
-                        else:
-                            if object_type == "realm":
-                                search_realm = None
-                                search_site = None
-                            elif object_type == "site":
-                                search_realm = config.realm
-                                search_site = None
-                            else:
-                                search_realm = config.realm
-                                search_site = config.site
-
-                            # Search for existing object of all sites.
-                            result = backend.search(object_type=object_type,
-                                                    attribute=attribute,
-                                                    value=object_identifier,
-                                                    return_type="instance",
-                                                    site=search_site,
-                                                    realm=search_realm)
-                            if result:
-                                o = result[0]
-                                if o.exists(run_policies=True):
-                                    object_status = "exists"
-                                if not config.use_api:
-                                    if o.type == "site":
-                                        site_realm = backend.get_object(object_type="realm",
-                                                                        uuid=o.realm_uuid)
-                                        master_site = backend.get_object(object_type="site",
-                                                                        uuid=site_realm.master)
-                                        if not master_site:
-                                            message = _("Unknown site: {site}")
-                                            message = message.format(site=site_realm.master)
-                                            return self.build_response(False, message)
-                                        # On site delete we must redirect to the master site.
-                                        if subcommand == "del":
-                                            allow_site_del = False
-                                            if o.name.startswith(f"{config.site}."):
-                                                allow_site_del = True
-                                            if master_site.uuid == config.site_uuid:
-                                                allow_site_del = True
-                                            if not allow_site_del:
-                                                message = (_("You have to delete sites on the master site."))
-                                                return self.build_response(False, message)
-
-                    elif subcommand != "show":
-                        response = _("MGMT_INVALID_OBJECT_NAME: {name}")
-                        response = response.format(name=object_name)
-                        object_status = "failure"
+        # Find the object, see resolve_command_object().
+        lookup = resolve_command_object(command, subcommand,
+                                        command_args, object_type)
+        if lookup['error'] is not None:
+            return self.build_response(False, lookup['error'])
+        o = lookup['object']
+        object_status = lookup['status']
+        object_name = lookup['name']
+        object_identifier = lookup['identifier']
+        response = lookup['response']
 
         # Handle some special commands.
         if object_type == "realm":
@@ -3629,28 +3773,17 @@ class OTPmeMgmtP1(OTPmeServer1):
                     }
 
         # Get object sub type.
-        try:
-            sub_type_attribute = sub_types[object_type]
-            #sub_type = getattr(o, sub_type_attribute)
-            sub_type = command_args[sub_type_attribute]
-        except Exception:
-            pass
+        sub_type = get_command_sub_type(object_type, command_args)
         # Try to get command methods.
-        try:
-            x_type = object_type
-            if sub_type:
-                x_type = f"{object_type}:{sub_type}"
-            try:
-                method = command_map[x_type][object_status][subcommand]['method']
-            except Exception:
-                method = command_map[object_type][object_status][subcommand]['method']
-
+        command_entry = lookup_command(object_type, sub_type,
+                                    object_status, subcommand)
+        command_method = None
+        if command_entry is not None:
+            method = command_entry['method']
             if isinstance(method, str):
-                command_method = getattr(o, method)
+                command_method = getattr(o, method, None)
             else:
                 command_method = method
-        except Exception:
-            command_method = None
 
         if object_name and not command_method and object_status != "failure":
             # Not on "failure": the lookup of the object already said
@@ -3660,15 +3793,7 @@ class OTPmeMgmtP1(OTPmeServer1):
             # one that got here most often ("MGMT_INVALID_OBJECT_NAME:
             # yubikey-" turned into "MGMT_UNKNOWN_COMMAND: token sign"),
             # and whoever reads that goes looking for the command.
-            try:
-                _test = command_map[x_type][object_status]
-            except Exception:
-                try:
-                    _test = command_map[object_type][object_status]
-                except Exception:
-                    _test = False
-
-            if _test:
+            if command_status_known(object_type, sub_type, object_status):
                 response = f"MGMT_UNKNOWN_OBJECT: {object_identifier}"
                 status = False
             else:
@@ -3678,51 +3803,17 @@ class OTPmeMgmtP1(OTPmeServer1):
         if command_method:
             # Show command needs special handling.
             if subcommand == "show":
-                args = { 'realm' : config.realm }
-                opt_args = { 'site' : config.site }
-                if object_status == "missing":
-                    # With object_name given we will do a regex search.
-                    if object_identifier:
-                        opt_args['search_regex'] = object_identifier
+                args, opt_args = get_command_args(subcommand, object_status,
+                                                object_identifier)
 
-            # Get required args.
-            try:
-                _args = command_map[x_type][object_status][subcommand]['args']
-            except KeyError:
-                try:
-                    _args = command_map[object_type][object_status][subcommand]['args']
-                except KeyError:
-                    _args = []
-            # Get optional args.
-            try:
-                _opt_args = command_map[x_type][object_status][subcommand]['oargs']
-            except Exception:
-                try:
-                    _opt_args = command_map[object_type][object_status][subcommand]['oargs']
-                except KeyError:
-                    _opt_args = []
-            # Get default args.
-            try:
-                _dargs = command_map[x_type][object_status][subcommand]['dargs']
-            except KeyError:
-                try:
-                    _dargs = command_map[object_type][object_status][subcommand]['dargs']
-                except KeyError:
-                    _dargs = {}
-            try:
-                job_type = command_map[x_type][object_status][subcommand]['job_type']
-            except Exception:
-                job_type = command_map[object_type][object_status][subcommand]['job_type']
-
+            # Required, optional and default args.
+            _args = command_entry['args']
+            _opt_args = command_entry['oargs']
+            _dargs = command_entry['dargs']
+            job_type = command_entry['job_type']
             # A command that can live with objects a few seconds behind
             # says so here. See OTPmeJob.start_job().
-            try:
-                job_cache_interval = command_map[x_type][object_status][subcommand]['cache_update_interval']
-            except Exception:
-                try:
-                    job_cache_interval = command_map[object_type][object_status][subcommand]['cache_update_interval']
-                except Exception:
-                    job_cache_interval = None
+            job_cache_interval = command_entry['cache_update_interval']
 
             if job_type == "thread":
                 job_thread = True

@@ -504,14 +504,6 @@ commands = {
                     },
                 },
             },
-    'disable_sessions'   : {
-            'default'    : {
-                'exists'    : {
-                    'method'            : 'disable_sessions',
-                    'job_type'          : 'process',
-                    },
-                },
-            },
     'key_script'   : {
             'default'    : {
                 'exists'    : {
@@ -613,7 +605,7 @@ commands = {
                 'exists'    : {
                     'method'            : 'add_token',
                     'args'              : ['token_name'],
-                    'oargs'             : ['token_type', 'destination_token', 'replace', 'gen_qrcode', 'mode', 'enable_mschap', 'password', 'weak_password', 'public_key'],
+                    'oargs'             : ['token_type', 'destination_token', 'replace', 'gen_qrcode', 'mode', 'enable_mschap', 'password', 'weak_password', 'public_key', 'valid'],
                     'job_type'          : 'process',
                     },
                 },
@@ -8230,7 +8222,8 @@ class User(OTPmeObject):
                                 site=self.site,
                                 show_all=True,
                                 search_regex=search_regex,
-                                id_attr="name")
+                                id_attr="name",
+                                as_table=True)
         for l in token_list.split("\n"):
             token_lines.append(" " * 8 + l)
 

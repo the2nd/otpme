@@ -19,6 +19,41 @@ cmd_help = {
     '_need_command'             : True,
     '_include_global_opts'      : True,
     '_usage_help'               : _("Usage: otpme-user {command} [user]"),
+    # The commands of the REST API (restd, see otpme/lib/rest). Not the
+    # keys of a user, nothing that shows a secret, no admin access.
+    '_rest_commands'            : [
+                                    'show', 'list', 'add', 'del', 'enable',
+                                    'disable', 'rename', 'move', 'touch',
+                                    'description', 'info', 'show_info',
+                                    'get_config', 'show_config', 'show_oid',
+                                    'show_uuid', 'changelog', 'auto_disable',
+                                    'auto_delete', 'remove_orphans',
+                                    'add_acl', 'del_acl', 'list_acls',
+                                    'enable_acl_inheritance',
+                                    'disable_acl_inheritance',
+                                    'add_policy', 'remove_policy',
+                                    'list_policies', 'language', 'unblock',
+                                    'show_sso_terms', 'reset_sso_terms',
+                                    'enable_auto_mount', 'disable_auto_mount',
+                                    'enable_disabled_login',
+                                    'disable_disabled_login',
+                                    'auth_script', 'enable_auth_script',
+                                    'disable_auth_script', 'key_script',
+                                    'agent_script', 'login_script',
+                                    'enable_login_script',
+                                    'disable_login_script', 'list_tokens',
+                                    'find_groups', 'find_roles',
+                                    'find_signatures', 'photo', 'dump_photo',
+                                    'del_photo',
+                                ],
+    # The REST commands that answer with a list in "data" too. show: a
+    # dict a row, without an object only (with one it is the details).
+    '_rest_data'                : [
+                                    'show', 'list',
+                                    'list_acls', 'list_policies',
+                                    'list_tokens', 'find_groups',
+                                    'find_roles', 'find_signatures',
+                                ],
 
     'show'      : {
                     '_cmd_usage_help' : _('Usage: otpme-user show [--fields <field1,field2,field3>] [--policy-limit <limit>] [-z <size_limit>] [-a] [-t] [--limit <limit>] [--sort-by <attribute>] [--reverse] [--raw] [--csv] [--csv-sep <separator>] [user] [token]'),

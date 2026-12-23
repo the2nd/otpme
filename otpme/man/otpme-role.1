@@ -1,4 +1,4 @@
-.TH OTPME-ROLE 1 "2026-10-18" "OTPme 0.3.0a283" "OTPme Manual"
+.TH OTPME-ROLE 1 "2026-10-18" "OTPme" "OTPme Manual"
 .SH NAME
 otpme-role \- manage OTPme roles
 .SH SYNOPSIS
@@ -332,6 +332,17 @@ Those are what say where a token of the role may log in at all.
 \fBfind_clients\fR [\fB\-\-return\-type\fR \fItype\fR] \fIrole\fR
 The clients this role is assigned to.
 .TP
+\fBfind_hosts\fR [\fB\-\-return\-type\fR \fItype\fR] \fIrole\fR
+The hosts this role is assigned to.
+Not the hosts that are in the role, those are
+.BR list_hosts .
+.TP
+\fBfind_nodes\fR [\fB\-\-return\-type\fR \fItype\fR] \fIrole\fR
+The nodes this role is assigned to.
+.TP
+\fBfind_vlans\fR [\fB\-\-return\-type\fR \fItype\fR] \fIrole\fR
+The VLANs this role is assigned to.
+.TP
 \fBfind_groups\fR [\fB\-\-return\-type\fR \fItype\fR] \fIrole\fR
 The groups this role is in.
 .TP
@@ -457,6 +468,7 @@ A host that names this role takes its sync users \(em \fBotpme\-host add_role\fR
 .B otpme\-role add_host\fR,
 which is for the VLAN and the shares.
 A sync group that names this role takes them as well, and so do the roles inside this one.
+All of this counts only on a host with sync users enabled (\fBotpme\-host enable_sync_users\fR).
 .PP
 A user who is to log in there needs a token in the role instead.
 That brings the account along with it.

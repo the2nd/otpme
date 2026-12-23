@@ -133,6 +133,11 @@ Not every type may be the destination: **password**, **hotp**, **totp**,
 **passkey**, a **u2f** token and a **tiqr** phone are bound to their
 owner when they are registered, and a link to a link would only chain.
 
+**jwt**  
+A token for programs that use the REST API. It holds one JWT, a signed
+string that a program sends with each request. It never logs in anywhere
+else. See **JWT Token** below.
+
 ## Smartcard Types
 
 These say which device a token is deployed to, and they are what the
@@ -169,6 +174,10 @@ every new token of a unit, add them to the unit as
 **otpme-unit**(1). Without them you get a note instead, and the token is
 added all the same.  
 What each type adds to the line:
+
+**jwt**  
+**--valid** *time* — how long the JWT works that **add** shows, see
+**JWT Token** below.
 
 **link**  
 **add *user*/*name* *dest_user*/*dest_name*** — the token it points at.
@@ -383,7 +392,7 @@ It is the real verification, not a dry run: an OTP tested here is spent,
 and the counter of a **hotp** token moves on.  
 Almost every type has it. **passkey** and **tiqr** do not: both need a
 browser and a device that answers it, which a command line cannot stand
-in for.  
+in for. A **jwt** token asks for a JWT, see **JWT Token** below.  
 Needs the ACL **test**. A wrong password here is not counted as a failed
 login, so not everybody may do it. The token itself and the default
 token of its user get the ACL from the policy **token_acls**, see
@@ -797,6 +806,14 @@ roles are not followed. Needs the ACL **find:hosts**.
 Find the nodes the token is assigned to. Only direct assignments, the
 roles are not followed. Needs the ACL **find:nodes**.
 
+**find_clients** \[**--return-type** *TYPE*\] *token*  
+Find the clients the token is assigned to. Only direct assignments, the
+roles are not followed. Needs the ACL **find:clients**.
+
+**find_vlans** \[**--return-type** *TYPE*\] *token*  
+Find the VLANs the token is assigned to. Only direct assignments, the
+roles are not followed. Needs the ACL **find:vlans**.
+
 **find_acls *token***  
 Find the ACLs this token holds on other objects. Not the ACLs set on the
 token, those are **list_acls**. Only an admin may run this.
@@ -1186,6 +1203,52 @@ who owns the link, not the one of the token it points at. A link takes
 the same signing commands as an SSH token, see **Signing a token**
 below.
 
+## JWT Token
+
+A JWT token is for a program, e.g. a script that adds users. The program
+sends the JWT with each REST request, see **otpme-restd**(8). What the
+program may do comes from the roles, groups and ACLs of the token, like
+with any other token. The token must also be in the access group
+**MGMT**, directly or through a role.
+
+The token has one JWT at a time. OTPme keeps only its ID (the **jti**),
+never the JWT itself. So it shows the JWT once, when it is made.
+
+**--type jwt add** \[**-r**\] \[**--valid** *time*\] ***user*/*name***  
+Add the token and show its JWT. This needs the ACL **generate:jwt** on
+the new token. To give it for every new token of a unit, add it to the
+unit as **++token:generate:jwt**, see **otpme-unit**(1). Without it the
+token is added all the same, without a JWT, and you get a note. With
+**-r** the token gets a new JWT, and the old JWT stops working.
+
+**gen_jwt** \[**--valid** *time*\] *token*  
+Make a new JWT and show it. The JWT before it stops working at once.
+**--valid** says how long the JWT works, e.g. **90D** for 90 days (**h**
+hours, **D** days, **W** weeks, **M** months, **Y** years). Without it
+the JWT works until you make a new one, delete it or disable the token.
+Needs the ACL **generate:jwt**.
+
+**del_jwt *token***  
+Stop the JWT. The token stays, **gen_jwt** makes a new JWT for it. Needs
+the ACL **delete:jwt**.
+
+**test *token***  
+Ask for a JWT and check it the way the REST API does. Unlike the REST
+API it says why a JWT is refused, e.g. that a newer JWT replaced it or
+that it ran out. With **--stdin-pass** the JWT is read from stdin, for a
+script. Needs the ACL **test**.
+
+**show_config** shows **JWT_ID**, **JWT_ISSUED** and **JWT_EXPIRES** (0:
+never) with the ACL **view:jwt**.
+
+A JWT also stops working when the token or its user is disabled or
+deleted. To swap a JWT without a gap, add a second JWT token with the
+same roles, move the program over, then delete the first one.
+
+The JWT is signed with the key of the site. A new key of the site
+(**otpme-site renew_cert --key**) makes every JWT of the site stop
+working.
+
 ## YubiKey HMAC
 
 **secret *token* \[*secret*\]**  
@@ -1496,6 +1559,22 @@ lets the key in with this, see **Signing a token** above.
 **otpme-token find_hosts alice/ssh**  
 Which hosts the token is assigned to, without following its roles.
 
+## A token for a program
+
+**otpme-token --type jwt add --valid 90D alice/rest1**  
+Add the token and give the JWT it shows to the program. It is shown only
+this once. Then add the token to a role that has the rights the program
+needs, and to the access group **MGMT**.
+
+**otpme-token --type jwt gen_jwt --valid 90D alice/rest1**  
+A new JWT, e.g. when the old one runs out.
+
+**echo "$JWT" \| otpme-token --stdin-pass test alice/rest1**  
+Is the JWT the program has still good?
+
+**otpme-token --type jwt del_jwt alice/rest1**  
+The JWT got out: stop it.
+
 ## Before you throw one away
 
 **otpme-token find_roles -r alice/phone**  
@@ -1541,14 +1620,14 @@ brackets:
 > change_push_script (push_script), change_push_target (push_target),
 > change_sign_public_key (sign_public_key), change_ssh_public_key
 > (ssh_public_key), change_timedrift_tolerance (timedrift_tolerance),
-> change_validity_time (validity_time), del_sign, deploy,
+> change_validity_time (validity_time), del_jwt, del_sign, deploy,
 > disable_2f_token (disable_2f), disable_auth_script, disable_mschap,
 > disable_offline, disable_pin, disable_portal_mgmt,
 > disable_session_keep, disable_sso_deploy, dump_token_data,
 > enable_2f_token (enable_2f), enable_auth_script, enable_mschap,
 > enable_offline, enable_pin, enable_portal_mgmt, enable_session_keep,
-> enable_sso_deploy, encrypt_public_key, gen_mschap, gen_qrcode,
-> get_otp, key_type, move, remove_dynamic_group, resync,
+> enable_sso_deploy, encrypt_public_key, gen_jwt, gen_mschap,
+> gen_qrcode, get_otp, key_type, move, remove_dynamic_group, resync,
 > set_config_parameter (config), set_temp_password (temp_password),
 > set_token_data, show_pin, show_secret, sign_public_key,
 > ssh_public_key.
@@ -1572,7 +1651,8 @@ Written by **hostd** from the tokens of the realm.
 
 **otpme**(1), **otpme**(7), **otpme-user**(1), **otpme-role**(1),
 **otpme-policy**(1), **otpme-accessgroup**(1), **otpme-vlan**(1),
-**otpme-tool**(1), **otpme-trash**(1), **otpme-site**(1)
+**otpme-tool**(1), **otpme-trash**(1), **otpme-site**(1),
+**otpme-restd**(8)
 
 # AUTHOR
 

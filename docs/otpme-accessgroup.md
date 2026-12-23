@@ -783,6 +783,10 @@ alone. Whoever controls the nodes of that site can produce a valid SOTP
 and can change the public key of the user there, but cannot touch the
 copy inside this access group.
 
+The signature is bound to the connection: the client signs the SOTP
+together with a hash of the session key. A node that receives a signed
+SOTP cannot use it to log in to another node.
+
 Only daemons that can handle a signed SOTP ask for it, which today means
 **mgmtd** — the daemon these commands talk to. A file share has a
 signing flag of its own, see **otpme-share**(1).

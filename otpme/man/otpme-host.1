@@ -1,4 +1,4 @@
-.TH OTPME-HOST 1 "2026-10-18" "OTPme 0.3.0a283" "OTPme Manual"
+.TH OTPME-HOST 1 "2026-10-18" "OTPme" "OTPme Manual"
 .SH NAME
 otpme-host \- manage OTPme hosts
 .SH SYNOPSIS
@@ -206,7 +206,8 @@ Only the lists you may see are shown (\fBview:tokens\fR, \fBview:roles\fR).
 .TP
 \fBadd_role\fR [\fB\-\-auto\-remove\fR \fItime\fR] \fIhost\fR \fIrole\fR
 Add a role to the host.
-Its tokens may then log in here, with the interfaces and options they were given in the role, and the users the role syncs are synced to this host.
+Its tokens may then log in here, with the interfaces and options they were given in the role.
+While sync users are enabled, the sync users of the role come to this host as well, see \fBSync Configuration\fR below.
 The tokens in the role get its dynamic groups, and those of the roles in it, when they log in here.
 Other users who log in here do not get them.
 .br
@@ -231,7 +232,7 @@ Opened up, every token of the REALM access group may log in, and the assignments
 Only let the tokens and roles assigned to this host log in.
 This is how a host starts.
 .br
-It also narrows what is synced to the host, see \fBenable_sync_by_login_token\fR below.
+It also decides which users and tokens are synced to the host, see \fBSync Configuration\fR below.
 .TP
 .B unlimit_logins \fIhost\fR
 Let every token of the REALM access group log in.
@@ -442,25 +443,40 @@ Deny is asked first.
 See
 .BR otpme.conf (5).
 .SS Sync Configuration
-A host does not hold the whole realm.
-Which users and tokens it gets is decided by two switches, and what each of them picks is added to the other:
+A host gets only the users it needs.
+There are two kinds:
+.IP \(bu 2
+\fBUsers who may log in.\fR
+They come with their tokens.
+.IP \(bu 2
+\fBSync users.\fR
+They come without tokens, so they cannot log in.
+The host only knows them, for example as the owner of a file.
 .PP
+Two switches turn this on and off:
+.TP
 .B sync_by_login_token
-is on from the start and picks the ones that can log in here.
-While logins are limited those are the tokens assigned to the host and to its roles, and their users; after \fBunlimit_logins\fR they are the tokens of the REALM access group and their users.
+On (the default): the host gets the users who may log in.
+.br
+Off: the host gets all users and tokens of the realm.
+.TP
+.B sync_users
+On: the host also gets the sync users.
+.br
+Off (the default): the host gets no sync users.
 .PP
-.B sync_groups
-is off from the start.
-It picks the members of the groups named with \fBadd_sync_group\fR: the sync users of each group, the owners of its tokens, those tokens, and the users whose default group it is.
+With \fBsync_by_login_token\fR off the host has all users anyway.
+So \fBsync_users\fR only makes a difference while \fBsync_by_login_token\fR is on.
 .PP
-Each of the two takes users and tokens out of the sync of whole object types, so a host gets every user and token of its site only while both are off.
+Who may log in: see \fBLogin Control\fR above.
+Who is a sync user: see \fBadd_sync_user\fR, \fBadd_sync_group\fR and \fBadd_sync_role\fR below.
 .PP
-The sync users of the host and of its roles always come along, and so do the default tokens of the users and the destinations of link tokens.
-.PP
-The users of the sync roles count with either switch, see \fBadd_sync_role\fR.
+Changes reach the host with its next sync, within a few minutes, or at once with \fBotpme\-tool sync\fR.
+A user the host no longer needs is then removed from it.
 .TP
 .B add_sync_user \fIhost\fR \fIuser\fR
-Sync this user to the host whether or not they ever log in there, so the machine can resolve them \(em where it holds their home directory, for one.
+Make this user a sync user of the host.
+The sync users of the roles added to the host (\fBadd_role\fR) are sync users of the host as well.
 .br
 Needs the ACL \fBadd:sync_user\fR.
 .TP
@@ -470,16 +486,15 @@ Remove a sync user from the host.
 Needs the ACL \fBremove:sync_user\fR.
 .TP
 .B add_sync_group \fIhost\fR \fIgroup\fR
-Name a group whose members are synced to the host.
-It is only read while sync groups are enabled.
+Make the users of this group sync users of the host.
+These are the sync users of the group and of its roles, the owners of its tokens, and the users whose default group it is.
 .TP
 .B remove_sync_group \fIhost\fR \fIgroup\fR
 Remove a sync group from the host.
 .TP
 .B add_sync_role \fIhost\fR [\fIsite\fB/\fR]\fIrole\fR
-Sync the users of this role to the host, without allowing them to log in.
+Make the users of this role sync users of the host.
 These are the sync users of the role and the owners of its tokens, also those of the roles in it.
-Of their tokens only the default token comes along.
 .br
 Use it for users the host has to know, for example the members of a password store, see
 .BR otpme\-pass (1).
@@ -495,19 +510,19 @@ A role that is gone can be given by its UUID.
 .br
 Needs the ACL \fBremove:sync_role\fR.
 .TP
-.B enable_sync_groups \fIhost\fR
-Start reading the sync groups.
+.B enable_sync_users \fIhost\fR
+Turn \fBsync_users\fR on.
 .TP
-.B disable_sync_groups \fIhost\fR
-Stop reading them.
-The list stays as it is.
+.B disable_sync_users \fIhost\fR
+Turn \fBsync_users\fR off.
+The sync users stay set on the host object.
 .TP
 .B enable_sync_by_login_token \fIhost\fR
-Sync the users and tokens that can log in here, which is how a host starts.
+Turn \fBsync_by_login_token\fR on.
 .TP
 .B disable_sync_by_login_token \fIhost\fR
-Sync every user and token of the site instead, for a host that has to resolve users who do not log in on it at all \(em the owners of files, for one.
-Switched off together with \fBsync_groups\fR this is the whole site; with sync groups on, those groups decide.
+Turn \fBsync_by_login_token\fR off.
+To make only a few more users known to the host, sync users are the better way.
 .SS Realm Join and Leave
 A machine joins the realm with
 .B otpme-tool join
@@ -583,6 +598,42 @@ The same key is the SSH host key of a remote shell \(em the host vouches for it,
 The certificate is renewed on the machine itself, with
 .BR "otpme-tool renew_cert" .
 The certificate request is made there, with the key of the host; this side only signs it.
+.PP
+The host also renews it by itself, before it runs out.
+Once an hour \fBhostd\fR asks \fBsyncd\fR on a node of its site whether the certificate is due.
+The node decides, with \fBhost_cert_renew\fR (default 6 months before the end, at most half of the lifetime).
+With \fBhost_cert_renew_at\fR it also renews every certificate that was made before a given day.
+Then it goes in two steps:
+.IP 1. 4
+The host sends a certificate request.
+The node signs it and keeps the new certificate on the host object as pending.
+The old certificate stays good.
+The host writes the new one to \fBcert\-new.pem\fR.
+.IP 2. 4
+The host opens a new connection with the new certificate.
+That shows that it has the certificate and its key.
+Now the node takes the new certificate and revokes the old one.
+After the node says ok, the host writes the new certificate to \fBcert.pem\fR and removes \fBcert\-new.pem\fR.
+.PP
+Each step can be done again.
+If the host stops in between (power off, suspend, no network), \fBhostd\fR finishes the renewal when it runs again.
+Until then, the host uses the new certificate where it has the key for it.
+So there is always a good certificate on the host.
+If the node does not know the new certificate any more, for example after an \fBotpme-tool renew_cert\fR, the host removes it and keeps the one it has.
+A disabled host gets no new certificate.
+.PP
+With \fBhost_cert_key_renew\fR the host makes a new key as well.
+It goes to \fBkey\-new.pem\fR before the request is sent, and to \fBkey.pem\fR with the certificate.
+.PP
+\fBhost_cert_valid\fR sets how long a new certificate is good.
+It is used for the join, for \fBotpme-tool renew_cert\fR and for the renewal by \fBhostd\fR.
+All four parameters are described in
+.BR otpme (7).
+.PP
+A host that is offline the whole time from the start of the renewal until its certificate runs out cannot connect any more and must join again.
+To find hosts whose certificate runs out soon, use
+\fBotpme-inventory search \-\-cert\-valid\-until\fR, see
+.BR otpme-inventory (1).
 .TP
 .B dump_cert \fIhost\fR
 Print the certificate of the host.
@@ -893,7 +944,13 @@ and
 .B inventory_site
 under \fBConfiguration Jobs and Inventory\fR,
 .B auto_sign
-under \fBToken and Role Assignment\fR, and
+under \fBToken and Role Assignment\fR,
+.BR host_cert_valid ,
+.BR host_cert_renew ,
+.B host_cert_renew_at
+and
+.B host_cert_key_renew
+under \fBCertificates and Keys\fR, and
 .B allow_changelog_clearing
 under \fBObject Changelog\fR.
 .PP
@@ -932,7 +989,7 @@ What the realm holds about it now: its unit, its tokens and roles, its sync user
 .SS Who may log in there
 .TP
 .B otpme-host add_role notebook1 office\-staff
-Everybody in the role may log in here, and the users the role syncs are copied to the machine.
+Everybody in the role may log in here, so their users come to the machine with their tokens.
 .TP
 .B otpme-host add_token notebook1 alice/login
 One token on top of that, for somebody the role does not cover.
@@ -963,6 +1020,10 @@ The VLAN the machine is answered with.
 See \fBotpme-vlan\fR(1).
 .SS What the machine gets from the realm
 .TP
+.B otpme-host enable_sync_users notebook1
+Let the host take sync users.
+Without this the next two lines change nothing.
+.TP
 .B otpme-host add_sync_user notebook1 alice
 Sync her user object even if she never logs in here, so the machine can resolve her as the owner of a file.
 .TP
@@ -973,7 +1034,7 @@ Sync the users of the role \fBpass\-users\fR of the site \fBberlin\fR. They cann
 Everybody who logs in here is put into that local group for the session.
 .TP
 .B otpme-host disable_sync_by_login_token notebook1
-Sync every user and token of the site instead of only the ones that can log in.
+Sync every user and token of the realm instead of only the ones that may log in.
 .SS Jobs and inventory
 .TP
 .B otpme-host config notebook1 allow_confd_jobs role|example.org/berlin/sw\-admins
@@ -1021,7 +1082,7 @@ A host has the hooks every object type has, and these; a command of another name
 .PP
 .na
 .nh
-add_dynamic_group, add_role, add_sync_group, add_sync_role, add_token, change_mac\ (mac), change_public_key\ (public_key), disable_jotp, disable_jotp_rejoin, disable_lotp, disable_sync_by_login_token, disable_sync_groups, enable_jotp, enable_jotp_rejoin, enable_lotp, enable_sync_by_login_token, enable_sync_groups, gen_jotp, join, leave, limit_logins, remove_dynamic_group, remove_role, remove_sync_group, remove_sync_role, remove_token, renew_cert, revoke_cert, set_config_parameter\ (config), unlimit_logins.
+add_dynamic_group, add_role, add_sync_group, add_sync_role, add_token, change_mac\ (mac), change_public_key\ (public_key), disable_jotp, disable_jotp_rejoin, disable_lotp, disable_sync_by_login_token, disable_sync_users, enable_jotp, enable_jotp_rejoin, enable_lotp, enable_sync_by_login_token, enable_sync_users, gen_jotp, join, leave, limit_logins, remove_dynamic_group, remove_role, remove_sync_group, remove_sync_role, remove_token, renew_cert, revoke_cert, set_config_parameter\ (config), unlimit_logins.
 .hy
 .ad
 .RE
@@ -1042,6 +1103,7 @@ Its own config file.
 .TP
 .I /etc/otpme/ssl/
 Its certificate and keys: \fBcert.pem\fR with \fBkey.pem\fR for TLS, \fBhostkey.pem\fR for the key pair the realm holds the public half of, \fBca.pem\fR for the chain and \fB<realm>\-<site>.pem\fR for the site.
+\fBcert\-new.pem\fR and \fBkey\-new.pem\fR are only there while \fBhostd\fR renews the certificate.
 .TP
 \fI/etc/otpme/signers/<type>/\fR
 The signers of the machine, one directory per signer type, as \fBotpme-tool add_signer\fR writes them.

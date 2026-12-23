@@ -221,10 +221,11 @@ the lists you may see are shown (**view:tokens**, **view:roles**).
 
 **add_role** \[**--auto-remove** *time*\] *host* *role*  
 Add a role to the host. Its tokens may then log in here, with the
-interfaces and options they were given in the role, and the users the
-role syncs are synced to this host. The tokens in the role get its
-dynamic groups, and those of the roles in it, when they log in here.
-Other users who log in here do not get them.  
+interfaces and options they were given in the role. While sync users are
+enabled, the sync users of the role come to this host as well, see
+**Sync Configuration** below. The tokens in the role get its dynamic
+groups, and those of the roles in it, when they log in here. Other users
+who log in here do not get them.  
 **--auto-remove** *time* takes the role away again at *time*, as with
 **add_token**.  
 Putting the host into a role is the other way round and another thing:
@@ -249,8 +250,8 @@ only say what else a token gets there.
 **limit_logins *host***  
 Only let the tokens and roles assigned to this host log in. This is how
 a host starts.  
-It also narrows what is synced to the host, see
-**enable_sync_by_login_token** below.
+It also decides which users and tokens are synced to the host, see
+**Sync Configuration** below.
 
 **unlimit_logins *host***  
 Let every token of the REALM access group log in. The assignments stay
@@ -448,34 +449,37 @@ first. See **otpme.conf**(5).
 
 ## Sync Configuration
 
-A host does not hold the whole realm. Which users and tokens it gets is
-decided by two switches, and what each of them picks is added to the
-other:
+A host gets only the users it needs. There are two kinds:
 
-**sync_by_login_token** is on from the start and picks the ones that can
-log in here. While logins are limited those are the tokens assigned to
-the host and to its roles, and their users; after **unlimit_logins**
-they are the tokens of the REALM access group and their users.
+-   **Users who may log in.** They come with their tokens.
 
-**sync_groups** is off from the start. It picks the members of the
-groups named with **add_sync_group**: the sync users of each group, the
-owners of its tokens, those tokens, and the users whose default group it
-is.
+-   **Sync users.** They come without tokens, so they cannot log in. The
+    host only knows them, for example as the owner of a file.
 
-Each of the two takes users and tokens out of the sync of whole object
-types, so a host gets every user and token of its site only while both
-are off.
+Two switches turn this on and off:
 
-The sync users of the host and of its roles always come along, and so do
-the default tokens of the users and the destinations of link tokens.
+**sync_by_login_token**  
+On (the default): the host gets the users who may log in.  
+Off: the host gets all users and tokens of the realm.
 
-The users of the sync roles count with either switch, see
-**add_sync_role**.
+**sync_users**  
+On: the host also gets the sync users.  
+Off (the default): the host gets no sync users.
+
+With **sync_by_login_token** off the host has all users anyway. So
+**sync_users** only makes a difference while **sync_by_login_token** is
+on.
+
+Who may log in: see **Login Control** above. Who is a sync user: see
+**add_sync_user**, **add_sync_group** and **add_sync_role** below.
+
+Changes reach the host with its next sync, within a few minutes, or at
+once with **otpme-tool sync**. A user the host no longer needs is then
+removed from it.
 
 **add_sync_user *host* *user***  
-Sync this user to the host whether or not they ever log in there, so the
-machine can resolve them — where it holds their home directory, for
-one.  
+Make this user a sync user of the host. The sync users of the roles
+added to the host (**add_role**) are sync users of the host as well.  
 Needs the ACL **add:sync_user**.
 
 **remove_sync_user *host* *user***  
@@ -483,17 +487,17 @@ Remove a sync user from the host.
 Needs the ACL **remove:sync_user**.
 
 **add_sync_group *host* *group***  
-Name a group whose members are synced to the host. It is only read while
-sync groups are enabled.
+Make the users of this group sync users of the host. These are the sync
+users of the group and of its roles, the owners of its tokens, and the
+users whose default group it is.
 
 **remove_sync_group *host* *group***  
 Remove a sync group from the host.
 
 **add_sync_role *host* \[*site***/**\]*role***  
-Sync the users of this role to the host, without allowing them to log
-in. These are the sync users of the role and the owners of its tokens,
-also those of the roles in it. Of their tokens only the default token
-comes along.  
+Make the users of this role sync users of the host. These are the sync
+users of the role and the owners of its tokens, also those of the roles
+in it.  
 Use it for users the host has to know, for example the members of a
 password store, see **otpme-pass**(1). To let the users log in, use
 **add_role**.  
@@ -505,21 +509,18 @@ Remove a sync role from the host. A role that is gone can be given by
 its UUID.  
 Needs the ACL **remove:sync_role**.
 
-**enable_sync_groups *host***  
-Start reading the sync groups.
+**enable_sync_users *host***  
+Turn **sync_users** on.
 
-**disable_sync_groups *host***  
-Stop reading them. The list stays as it is.
+**disable_sync_users *host***  
+Turn **sync_users** off. The sync users stay set on the host object.
 
 **enable_sync_by_login_token *host***  
-Sync the users and tokens that can log in here, which is how a host
-starts.
+Turn **sync_by_login_token** on.
 
 **disable_sync_by_login_token *host***  
-Sync every user and token of the site instead, for a host that has to
-resolve users who do not log in on it at all — the owners of files, for
-one. Switched off together with **sync_groups** this is the whole site;
-with sync groups on, those groups decide.
+Turn **sync_by_login_token** off. To make only a few more users known to
+the host, sync users are the better way.
 
 ## Realm Join and Leave
 
@@ -590,6 +591,46 @@ for it, and the other end holds that against the public key here (see
 The certificate is renewed on the machine itself, with **otpme-tool
 renew_cert**. The certificate request is made there, with the key of the
 host; this side only signs it.
+
+The host also renews it by itself, before it runs out. Once an hour
+**hostd** asks **syncd** on a node of its site whether the certificate
+is due. The node decides, with **host_cert_renew** (default 6 months
+before the end, at most half of the lifetime). With
+**host_cert_renew_at** it also renews every certificate that was made
+before a given day. Then it goes in two steps:
+
+1.  The host sends a certificate request. The node signs it and keeps
+    the new certificate on the host object as pending. The old
+    certificate stays good. The host writes the new one to
+    **cert-new.pem**.
+
+2.  The host opens a new connection with the new certificate. That shows
+    that it has the certificate and its key. Now the node takes the new
+    certificate and revokes the old one. After the node says ok, the
+    host writes the new certificate to **cert.pem** and removes
+    **cert-new.pem**.
+
+Each step can be done again. If the host stops in between (power off,
+suspend, no network), **hostd** finishes the renewal when it runs again.
+Until then, the host uses the new certificate where it has the key for
+it. So there is always a good certificate on the host. If the node does
+not know the new certificate any more, for example after an **otpme-tool
+renew_cert**, the host removes it and keeps the one it has. A disabled
+host gets no new certificate.
+
+With **host_cert_key_renew** the host makes a new key as well. It goes
+to **key-new.pem** before the request is sent, and to **key.pem** with
+the certificate.
+
+**host_cert_valid** sets how long a new certificate is good. It is used
+for the join, for **otpme-tool renew_cert** and for the renewal by
+**hostd**. All four parameters are described in **otpme**(7).
+
+A host that is offline the whole time from the start of the renewal
+until its certificate runs out cannot connect any more and must join
+again. To find hosts whose certificate runs out soon, use
+**otpme-inventory search --cert-valid-until**, see
+**otpme-inventory**(1).
 
 **dump_cert *host***  
 Print the certificate of the host.
@@ -903,8 +944,10 @@ Global options work with every command, see **otpme**(1).
 Each parameter is described with the thing it is about: **vlans** under
 **VLAN Assignment**, **allow_confd_jobs**, **allow_inventory** and
 **inventory_site** under **Configuration Jobs and Inventory**,
-**auto_sign** under **Token and Role Assignment**, and
-**allow_changelog_clearing** under **Object Changelog**.
+**auto_sign** under **Token and Role Assignment**, **host_cert_valid**,
+**host_cert_renew**, **host_cert_renew_at** and **host_cert_key_renew**
+under **Certificates and Keys**, and **allow_changelog_clearing** under
+**Object Changelog**.
 
 A host also carries the settings its own daemons read:
 **socket_backlog** and **max_decompressed_size** always,
@@ -936,8 +979,8 @@ sync users and groups, and whether logins are limited.
 ## Who may log in there
 
 **otpme-host add_role notebook1 office-staff**  
-Everybody in the role may log in here, and the users the role syncs are
-copied to the machine.
+Everybody in the role may log in here, so their users come to the
+machine with their tokens.
 
 **otpme-host add_token notebook1 alice/login**  
 One token on top of that, for somebody the role does not cover.
@@ -971,6 +1014,10 @@ The VLAN the machine is answered with. See **otpme-vlan**(1).
 
 ## What the machine gets from the realm
 
+**otpme-host enable_sync_users notebook1**  
+Let the host take sync users. Without this the next two lines change
+nothing.
+
 **otpme-host add_sync_user notebook1 alice**  
 Sync her user object even if she never logs in here, so the machine can
 resolve her as the owner of a file.
@@ -983,7 +1030,7 @@ cannot log in here by this.
 Everybody who logs in here is put into that local group for the session.
 
 **otpme-host disable_sync_by_login_token notebook1**  
-Sync every user and token of the site instead of only the ones that can
+Sync every user and token of the realm instead of only the ones that may
 log in.
 
 ## Jobs and inventory
@@ -1032,8 +1079,8 @@ brackets:
 > add_dynamic_group, add_role, add_sync_group, add_sync_role, add_token,
 > change_mac (mac), change_public_key (public_key), disable_jotp,
 > disable_jotp_rejoin, disable_lotp, disable_sync_by_login_token,
-> disable_sync_groups, enable_jotp, enable_jotp_rejoin, enable_lotp,
-> enable_sync_by_login_token, enable_sync_groups, gen_jotp, join, leave,
+> disable_sync_users, enable_jotp, enable_jotp_rejoin, enable_lotp,
+> enable_sync_by_login_token, enable_sync_users, gen_jotp, join, leave,
 > limit_logins, remove_dynamic_group, remove_role, remove_sync_group,
 > remove_sync_role, remove_token, renew_cert, revoke_cert,
 > set_config_parameter (config), unlimit_logins.
@@ -1058,6 +1105,8 @@ Its own config file. **VALID_LOGIN_USERS**, **DENY_LOGIN_USERS**,
 Its certificate and keys: **cert.pem** with **key.pem** for TLS,
 **hostkey.pem** for the key pair the realm holds the public half of,
 **ca.pem** for the chain and **&lt;realm\>-&lt;site\>.pem** for the site.
+**cert-new.pem** and **key-new.pem** are only there while **hostd**
+renews the certificate.
 
 */etc/otpme/signers/&lt;type\>/*  
 The signers of the machine, one directory per signer type, as

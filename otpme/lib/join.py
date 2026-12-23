@@ -384,10 +384,16 @@ class JoinHandler(object):
             raise OTPmeException(msg)
         self._my_site.add_base_groups(callback=callback)
         self._my_site.add_per_site_objects(callback=callback)
-        # Gen mgmt fqdn cert/key.
-        self._my_site.gen_mgmt_cert(callback=callback)
-        # Gen SSO fqdn cert/key.
-        self._my_site.gen_sso_cert(callback=callback)
+        # Gen mgmt, SSO and REST fqdn cert/key. Without them the
+        # daemons of the node have no cert to start with, e.g. when the
+        # site CA has no key: the join stops, like above.
+        for gen_cert in (self._my_site.gen_mgmt_cert,
+                        self._my_site.gen_sso_cert,
+                        self._my_site.gen_rest_cert):
+            if not gen_cert(callback=callback):
+                msg = _("Creating a certificate of the site failed: {error}")
+                msg = msg.format(error=callback.job.return_value)
+                raise OTPmeException(msg)
 
         # Finish node join and create node cert.
         self._my_host.join_realm(verify_acls=False,
@@ -1052,6 +1058,13 @@ class JoinHandler(object):
             if not keep_cert:
                 remove_files.append(config.ssl_key_file)
                 remove_files.append(config.ssl_cert_file)
+
+            # What a renewal by hostd left (host_cert_renew.py). Kept,
+            # the next join would come up with it instead of its own.
+            from otpme.lib import host_cert_renew
+            renew_paths = host_cert_renew.get_paths()
+            remove_files.append(renew_paths['new_cert'])
+            remove_files.append(renew_paths['new_key'])
 
             # The auth key goes with the host: its public key is taken
             # off the host object on leave, so a private key kept here

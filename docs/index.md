@@ -46,3 +46,4 @@ OTPme is an authentication system supporting hardware tokens, smartcards and one
 | [otpme](otpme.md) | Command overview and global options |
 | [otpme.conf.5](otpme.conf.5.md) | Configuration file reference |
 | [pam_otpme.8](pam_otpme.8.md) | PAM module reference |
+| [otpme-restd.8](otpme-restd.8.md) | REST API |

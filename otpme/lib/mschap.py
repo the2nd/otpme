@@ -183,3 +183,49 @@ def get_asymetric_start_key(master_key, session_key_len, is_send, is_server):
     m.update(shspad2[:40])
     session_key = m.digest()[:session_key_len]
     return session_key
+
+# The MS-CHAP2-Response attribute (RFC 2548 section 2.3.2): Ident (1),
+# Flags (1), Peer-Challenge (16), Reserved (8), Response (24).
+MSCHAPV2_RESPONSE_LEN = 50
+
+def split_mschapv2_response(response):
+    """ The peer challenge and the NT response of an MS-CHAP2-Response
+    attribute. """
+    if len(response) != MSCHAPV2_RESPONSE_LEN:
+        msg = _("MS-CHAP2-Response needs {length} bytes.")
+        msg = msg.format(length=MSCHAPV2_RESPONSE_LEN)
+        raise ValueError(msg)
+    peer_challenge = response[2:18]
+    nt_response = response[26:50]
+    return peer_challenge, nt_response
+
+def mschapv2_server_reply(nt_response, peer_challenge,
+    authenticator_challenge, username, password_hash_hash):
+    """ What the server answers when the NT response was right: the
+    authenticator response for the client (RFC 2759 section 5) and the
+    MPPE keys of the server (RFC 3079 section 3), from the server's side:
+    send_key encrypts what the server sends, recv_key what it receives.
+
+    The challenge the NT response was checked with is
+    challenge_hash(peer_challenge, authenticator_challenge, username),
+    and authd gives password_hash_hash (nt_key) for it. The RADIUS
+    module and restd both answer with this, so they answer alike.
+
+    Returns (authenticator_response, send_key, recv_key).
+    """
+    authenticator_response = generate_authenticator_response(nt_response,
+                                                    peer_challenge,
+                                                    authenticator_challenge,
+                                                    username,
+                                                    password_hash_hash=password_hash_hash)
+    master_key = get_master_key(nt_response=nt_response,
+                                password_hash_hash=password_hash_hash)
+    send_key = get_asymetric_start_key(master_key=master_key,
+                                    session_key_len=16,
+                                    is_send=True,
+                                    is_server=True)
+    recv_key = get_asymetric_start_key(master_key=master_key,
+                                    session_key_len=16,
+                                    is_send=False,
+                                    is_server=True)
+    return authenticator_response, send_key, recv_key

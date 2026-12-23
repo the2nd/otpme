@@ -14,6 +14,164 @@ Sections, if a version has any:
 
 ## Unreleased
 
+## 0.3.0a299 - 2026-12-23
+
+### Incompatible
+
+- A node no longer sends the cluster key to the cluster daemon of
+  another node, but a one-time password made from it (see Security). A
+  node with the old version is turned away by one with the new one and
+  the other way round. Update all nodes of a site together.
+- `otpme-site cluster_key` takes a key of 32 characters or more only.
+  A shorter key that is already set keeps working.
+- A client signs the SOTP bound to its connection (see Security). A
+  node with the new version turns away a signature of an old client,
+  and the other way round. Logins to an access group or share with
+  SOTP signing need clients and nodes of the same version.
+- `otpme-site renew_cert` keeps the key of the site and only makes a
+  new certificate for it. A new key needs `--key` now. Who renews
+  after the key may have become known to others must add `--key`.
+- `otpme-host enable_sync_groups` and `disable_sync_groups` are
+  `enable_sync_users` and `disable_sync_users`, and so are their ACLs.
+  The switch now turns all sync users of a host on and off: those of
+  the host and its roles, of the sync groups and of the sync roles.
+  They come without any token, not even their default token, and a
+  sync group no longer brings its tokens. Sync roles and the sync
+  users of the host count only with the switch on, and only with
+  `sync_by_login_token` on: without it the host gets every user
+  anyway. A host that had only sync groups on gets every user and
+  token now. `otpme-site upgrade` renames the ACLs (upgrade 20) and
+  the switch on the hosts. See Sync Configuration in otpme-host(1).
+
+### Security
+
+- A client signed the bare SOTP for an access group or share with SOTP
+  signing. A node it logged in to could pass the SOTP and its
+  signature on to another node of the site within a minute and log in
+  there as the user. Now the client signs the SOTP with a hash of the
+  session key appended, as with SSH, smartcard and FIDO2, and the
+  signature is good on this one connection only.
+
+- The cluster key of a site went over the wire in the preauth request
+  of a connection to clusterd. That request is encrypted with the RSA
+  key of the site only, and the outer TLS is classic on OpenSSL older
+  than 3.5 (Debian 12). Who records such a connection today could read
+  the key once RSA is broken. Now a node sends a one-time password made
+  from the key, in its host authentication, inside the encrypted
+  session. It is bound to the session key of the connection, so it is
+  of no use on any other connection. A session OTP is now also
+  compared in constant time.
+- A client could ask authd, mgmtd, syncd and clusterd for a session
+  without the post-quantum session encryption, with TLS only. These
+  daemons now refuse such a client. OTPme clients always ask for it.
+
+### Added
+
+- REST API: the daemon `restd` runs on the master node of a site, on
+  port 2032. A program sends `POST /api/v1/<type>/<command>` with a
+  JSON body and the JWT of a `jwt` token in access group `MGMT`. The
+  command runs as on the command line, with the rights of the token
+  and with force; one that wants to ask something is stopped (409).
+  The answer is the text of the command, in English. Open are commands
+  of user, group, role, token, host and accessgroup, without keys and
+  secrets; `GET /api/v1/openapi.json` lists them. Tokens of type hotp,
+  totp, motp, password, otp_push, ssh, link and jwt can be added, and
+  the password of a token can be set; tokens made with a device on the
+  client (fido2, u2f, yubikey) cannot. Commands that list or find
+  objects answer with a JSON list in `data` too, and `show` with a JSON
+  object for each row of its table. `auth/verify` is an auth request of
+  a user with password or OTP for a client, as RADIUS sends it, through
+  authd; it answers with the SLP of the session, and `auth/logout` ends
+  the session with it. `auth/verify_mschap` is the same for MS-CHAPv2:
+  it takes the challenges and the NT response and answers with the
+  authenticator response and the MPPE keys of the server, for a
+  program that ends MS-CHAPv2 itself; the hash of the password stays
+  in restd. A client with addresses takes these requests
+  only from them, and a MAC address as username and password (MAB) is
+  refused. A connection has 10 seconds for the TLS handshake and the
+  headers of each request, so slow clients cannot block restd.
+  Policies of type `authonaction` do not apply in restd. The site has
+  a name, a certificate and a key for the API: `otpme-site rest_fqdn`,
+  `rest_cert` and `rest_key`. A new site gets its site FQDN and a
+  certificate of the site CA; `otpme-site upgrade` gives a site from
+  before its `mgmt_fqdn` and a certificate (upgrade 21). `otpme-site
+  show --fields +rest_fqdn` shows the name. See otpme-restd(8).
+- Token type `jwt`, for programs that use the REST API. `add` shows
+  its JWT, `gen_jwt` makes a new one and stops the one before,
+  `del_jwt` stops it, `test` checks a JWT. A JWT is signed with the
+  key of the site; the token keeps only its ID. The token never logs
+  in. New ACLs `generate:jwt`, `delete:jwt` and `view:jwt`. See JWT
+  Token in otpme-token(1).
+- `otpme-token find_clients` and `find_vlans`, and `otpme-role
+  find_hosts`, `find_nodes` and `find_vlans`: where a token or a role
+  is assigned. Each needs the ACL `find:<type>s` on the token or role.
+  Every type that takes a token or a role with `add_token` or
+  `add_role` now has its `find_` command.
+- A host renews its certificate by itself. `hostd` asks `syncd` on a
+  node once an hour. The node decides with `host_cert_renew` (default
+  `6M` before the end, at most half of the lifetime). The new
+  certificate is kept as pending on the node and in `cert-new.pem` on
+  the host. It takes the place of the old one only after the host
+  confirmed it with a connection that uses it. A host that stops in
+  between finishes the renewal on its next run and always has a good
+  certificate. New config parameters for site, unit and host:
+  `host_cert_valid` (how long a new host certificate is good, also for
+  the join and `otpme-tool renew_cert`), `host_cert_renew` and
+  `host_cert_key_renew` (a new key with each renewal, default off).
+  `host_cert_renew_at` takes a day (`2026-12-20` or `20.12.2026`):
+  every host certificate made before that day is renewed once the day
+  has come, with `host_cert_key_renew` with a new key.
+  Processes of users, `otpme-agent` among them, take the renewed
+  certificate with their next connection.
+- `otpme-site renew_cert [--valid <days>] site` renews the certificate
+  of the site for the key it has, for a certificate that runs out.
+  Nodes and hosts need nothing for it. With `--key [--key-len <bits>]`
+  the site gets a new key as well. Both ask first and say what
+  follows, see otpme-site(1).
+
+### Fixed
+
+- The RADIUS module had the MPPE keys of MS-CHAPv2 the wrong way
+  round: MS-MPPE-Send-Key got the receive key of the server and
+  MS-MPPE-Recv-Key its send key. Now they are as in RFC 3079 and
+  FreeRADIUS rlm_mschap. This matters only for plain MS-CHAPv2 with
+  MPPE encryption, such as PPTP or L2TP VPNs; there the link did not
+  work. PEAP and EAP-TTLS take their keys from TLS.
+- A site that was deleted and added again with the same name could not
+  be reached from the other nodes and hosts: they kept the pinned
+  certificate of the old site ("Failed to decrypt preauth key"). A node
+  or host that removes a deleted site now removes its certificate in
+  `/etc/otpme/ssl/` too, and the next sync pins the new one.
+- When the site CA could not make the certificate for `mgmt_fqdn`,
+  `sso_fqdn` or `rest_fqdn`, for example without its key, the reason
+  was followed by "cannot unpack non-iterable bool object". Now only
+  the reason is shown. `otpme-site mgmt_fqdn` and `sso_fqdn` then no
+  longer keep the new name with the certificate of the old one, and
+  the join of the first node of a site and the realm init stop there
+  instead of going on without the certificate.
+- `otpme-site renew_cert` with a new key left the config parameters
+  that are encrypted with the key of the site unreadable:
+  `backup_key`, `backup_repo_password`, `smtp_relay_password`,
+  `push_token_api_key` and `push_token_api_password`. Backups stopped,
+  and without a copy of `backup_key` the old backups could not be read
+  any more. `renew_cert --key` now encrypts them again with the new
+  key, and changes nothing when one of them cannot be decrypted.
+- After a new key of the site, authd went on signing and decrypting
+  with the old one until it was restarted. It now reads the key again
+  when it changed.
+- After `otpme-site renew_cert` the RADIUS server went on showing the
+  old certificate of the site until it was reloaded for another
+  reason. It is now reloaded.
+
+- Deleting objects at the same time in the same directory (for example
+  several configuration job results of one host) could fail with "No
+  such file or directory": one delete removed the empty parent
+  directory while another one looked at it. Empty parents are now
+  removed only where it can be done.
+- Portal settings: the buttons and switches of a token (tiqr, security
+  keys, passkeys, TOTP, push) ran out of the page in a narrow window.
+  They now go below the name where the line is too short.
+
 ## 0.3.0a298 - 2026-12-15
 
 ### Incompatible

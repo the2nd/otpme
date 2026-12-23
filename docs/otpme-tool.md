@@ -856,7 +856,10 @@ are reloaded.
 
 **renew_cert**  
 Get a new certificate for this host or node, for the key it has, from
-the CA of its site. OTPme and otpme-agent are reloaded.
+the CA of its site. OTPme and otpme-agent are reloaded.  
+A host also renews its certificate by itself, see **host_cert_renew** in
+**otpme**(7). A renewal by **hostd** that is under way is replaced by
+this one.
 
 ## SSH Agent
 

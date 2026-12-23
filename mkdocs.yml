@@ -24,6 +24,7 @@ nav:
   - Configuration File: otpme.conf.5.md
   - Getting Started: getting-started.md
   - PAM Module: pam_otpme.8.md
+  - REST API: otpme-restd.8.md
   - Commands:
     - otpme-user: otpme-user.md
     - otpme-group: otpme-group.md

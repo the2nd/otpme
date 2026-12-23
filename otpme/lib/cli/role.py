@@ -12,6 +12,8 @@ except Exception:
 
 from otpme.lib import config
 from otpme.lib import backend
+from otpme.lib.cli import HIDDEN
+from otpme.lib.cli import ListValue
 from otpme.lib.cli import register_cli
 from otpme.lib.cli import get_unit_string
 from otpme.lib.classes.role import get_roles
@@ -135,7 +137,7 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                     enabled_string = _("Disabled")
                 row.append(enabled_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Roles.
         if "roles" in output_fields:
             if check_acl("view:roles") \
@@ -173,9 +175,9 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                             x = msg
                             role_roles.append(x)
                         break
-                row.append("\n".join(role_roles))
+                row.append(ListValue(role_roles))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Tokens.
         if "tokens" in output_fields:
             if check_acl("view:tokens") \
@@ -211,9 +213,9 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                             x = msg
                             role_tokens.append(x)
                         break
-                row.append("\n".join(role_tokens))
+                row.append(ListValue(role_tokens))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Hosts.
         if "hosts" in output_fields:
             if check_acl("view:hosts") \
@@ -249,9 +251,9 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                             x = msg
                             role_hosts.append(x)
                         break
-                row.append("\n".join(role_hosts))
+                row.append(ListValue(role_hosts))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Devices.
         if "devices" in output_fields:
             if check_acl("view:devices") \
@@ -287,9 +289,9 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                             x = msg
                             role_devices.append(x)
                         break
-                row.append("\n".join(role_devices))
+                row.append(ListValue(role_devices))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Scopes.
         if "scopes" in output_fields:
             processed_scopes = []
@@ -335,9 +337,9 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                         scope_strings.append(msg)
                         break
                     scope_strings.append(scope_string)
-                row.append("\n".join(scope_strings))
+                row.append(ListValue(scope_strings))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Sync users.
         if "sync_users" in output_fields:
             if check_acl("view:sync_users") \
@@ -373,9 +375,9 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                             x = msg
                             role_users.append(x)
                         break
-                row.append("\n".join(role_users))
+                row.append(ListValue(role_users))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Accessgroups.
         if "accessgroups" in output_fields:
             if check_acl("view:accessgroups"):
@@ -452,9 +454,9 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                         msg = msg.format(processed_ags=processed_ags, role_ags_count=role_ags_count)
                         x = msg
                         role_ag_strings.append(x)
-                row.append("\n".join(role_ag_strings))
+                row.append(ListValue(role_ag_strings))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Groups.
         if "groups" in output_fields:
             if check_acl("view:groups"):
@@ -531,9 +533,9 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                         msg = msg.format(processed_groups=processed_groups, role_groups_count=role_groups_count)
                         x = msg
                         role_group_stings.append(x)
-                row.append("\n".join(role_group_stings))
+                row.append(ListValue(role_group_stings))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Policies.
         if "policies" in output_fields:
             if check_acl("view:policies") \
@@ -544,7 +546,7 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                                                     max_policies=max_policies)
                 row.append(policies_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         ## Inherit.
         #if "inherit" in output_fields:
         #    if check_acl("view:acl_inheritance") \
@@ -556,7 +558,7 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
         #            acl_inheritance_string = _("Disabled")
         #        row.append(acl_inheritance_string)
         #    else:
-        #        row.append("-")
+        #        row.append(HIDDEN)
         # Description.
         if "description" in output_fields:
             if check_acl("view:description") \
@@ -567,7 +569,7 @@ def row_getter(realm, site, role_order, role_data, acls, max_roles=5,
                     description_string = description
                 row.append(description_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Build row entry.
         entry = {
                 'uuid'              : role_uuid,

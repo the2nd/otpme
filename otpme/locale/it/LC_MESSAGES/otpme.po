@@ -336,6 +336,16 @@ msgstr "Impossibile reinviare messaggio di log: {error}"
 msgid "Failed to remove spool file: {file}: {error}"
 msgstr "Impossibile rimuovere file di spool: {file}: {error}"
 
+#: otpme/lib/host.py:73
+#, python-brace-format
+msgid "Failed to remove site certificate: {site_cert_file}: {error}"
+msgstr "Impossibile rimuovere il certificato del sito: {site_cert_file}: {error}"
+
+#: otpme/lib/join.py:394
+#, python-brace-format
+msgid "Creating a certificate of the site failed: {error}"
+msgstr "Impossibile creare un certificato del sito: {error}"
+
 #: otpme/lib/audit.py:342
 msgid "Cannot start audit log. Site misses CA cert."
 msgstr "Impossibile avviare log di audit. Il sito non ha il certificato CA."
@@ -6198,13 +6208,338 @@ msgstr "Rimuovere il ruolo di sync '{role_name}' dall'host '{host_name}'?: "
 
 #: otpme/lib/classes/host.py:1844
 #, python-brace-format
-msgid "Enable sync groups for host '{host_name}'?: "
-msgstr "Abilitare i gruppi di sync per l'host '{host_name}'?: "
+msgid "Enable sync users for host '{host_name}'?: "
+msgstr "Abilitare gli utenti di sync per l'host '{host_name}'?: "
 
 #: otpme/lib/classes/host.py:1879
 #, python-brace-format
-msgid "Disable sync groups for host '{host_name}'?: "
-msgstr "Disabilitare i gruppi di sync per l'host '{host_name}'?: "
+msgid "Disable sync users for host '{host_name}'?: "
+msgstr "Disabilitare gli utenti di sync per l'host '{host_name}'?: "
+
+#, python-brace-format
+msgid "Renaming ACLs of {object}: {old} -> {new}"
+msgstr "Rinomina delle ACL di {object}: {old} -> {new}"
+
+#, python-brace-format
+msgid "Renaming entry of ACL group {aclgroup}: {old} -> {new}"
+msgstr "Rinomina di una voce del gruppo ACL {aclgroup}: {old} -> {new}"
+
+msgid "JWT: "
+msgstr "JWT: "
+
+msgid "Unable to get JWT."
+msgstr "Impossibile ottenere il JWT."
+
+#, python-brace-format
+msgid "JWT not valid: {error}"
+msgstr "JWT non valido: {error}"
+
+#, python-brace-format
+msgid "JWT is for another token: {token}"
+msgstr "Il JWT appartiene a un altro token: {token}"
+
+#, python-brace-format
+msgid "JWT verified: {token}"
+msgstr "JWT verificato: {token}"
+
+msgid "Check a JWT of the token the way the REST API does (asks for it)."
+msgstr "Verificare un JWT del token come fa l'API REST (lo chiede)."
+
+#, python-brace-format
+msgid "Delete the JWT of token '{token_path}'?: "
+msgstr "Eliminare il JWT del token '{token_path}'?: "
+
+#, python-brace-format
+msgid "The old JWT stops working. Generate a new JWT for token '{token_path}'?: "
+msgstr "Il JWT vecchio smette di funzionare. Generare un nuovo JWT per il token '{token_path}'?: "
+
+#, python-brace-format
+msgid "Invalid JWT: {error}"
+msgstr "JWT non valido: {error}"
+
+#, python-brace-format
+msgid "Invalid value for valid: {error}"
+msgstr "Valore non valido per valid: {error}"
+
+#, python-brace-format
+msgid "Invalid value for valid: {valid}"
+msgstr "Valore non valido per valid: {valid}"
+
+#, python-brace-format
+msgid "JWT no longer valid: {token}"
+msgstr "JWT non più valido: {token}"
+
+msgid "JWT not signed with the key of this site."
+msgstr "Il JWT non è firmato con la chiave di questo sito."
+
+#, python-brace-format
+msgid "Not a JWT token: {token}"
+msgstr "Non è un token JWT: {token}"
+
+#, python-brace-format
+msgid "Owner of token disabled: {token}"
+msgstr "Proprietario del token disabilitato: {token}"
+
+#, python-brace-format
+msgid "Site has no certificate: {site}"
+msgstr "Il sito non ha un certificato: {site}"
+
+msgid "The key of the site is not here."
+msgstr "La chiave del sito non è presente qui."
+
+#, python-brace-format
+msgid "Token disabled: {token}"
+msgstr "Token disabilitato: {token}"
+
+msgid "Token has no JWT."
+msgstr "Il token non ha un JWT."
+
+#, python-brace-format
+msgid "Unknown token: {uuid}"
+msgstr "Token sconosciuto: {uuid}"
+
+#, python-brace-format
+msgid "Wrong JWT algorithm: {alg}"
+msgstr "Algoritmo JWT errato: {alg}"
+
+#, python-brace-format
+msgid "Wrong JWT type: {typ}"
+msgstr "Tipo di JWT errato: {typ}"
+
+msgid "Usage: otpme-token gen_jwt [--valid <time>] {token}"
+msgstr "Uso: otpme-token gen_jwt [--valid <time>] {token}"
+
+msgid "Make a new JWT for the REST API. The JWT before stops working."
+msgstr "Creare un nuovo JWT per l'API REST. Il JWT precedente smette di funzionare."
+
+msgid "How long the JWT is valid, e.g. 90D. Without it the JWT does not expire."
+msgstr "Per quanto tempo il JWT è valido, ad es. 90D. Senza, il JWT non scade."
+
+msgid "Usage: otpme-token del_jwt {token}"
+msgstr "Uso: otpme-token del_jwt {token}"
+
+msgid "Stop the JWT of the token."
+msgstr "Invalidare il JWT del token."
+
+msgid "JWT not made. This needs the ACL generate:jwt, then use gen_jwt."
+msgstr "Nessun JWT creato. Serve l'ACL generate:jwt, poi usare gen_jwt."
+
+msgid "Usage: otpme-token add [-r] [--valid <time>] {token}"
+msgstr "Uso: otpme-token add [-r] [--valid <time>] {token}"
+
+msgid "Add new token and show its JWT."
+msgstr "Aggiungere un nuovo token e mostrarne il JWT."
+
+#, python-brace-format
+msgid "This also creates a new REST certificate. Change REST FQDN of site '{site_name}' to '{fqdn}'?: "
+msgstr "Questo crea anche un nuovo certificato REST. Cambiare l'FQDN REST del sito '{site_name}' in '{fqdn}'?: "
+
+#, python-brace-format
+msgid "Change REST certificate of site '{site_name}'?: "
+msgstr "Cambiare il certificato REST del sito '{site_name}'?: "
+
+#, python-brace-format
+msgid "Change REST key of site '{site_name}'?: "
+msgstr "Cambiare la chiave REST del sito '{site_name}'?: "
+
+msgid "WARNING: REST certificate and key do not match. restd keeps the old pair on a reload and does not start with this one."
+msgstr "ATTENZIONE: certificato REST e chiave non corrispondono. restd mantiene la coppia precedente al ricaricamento e non si avvia con questa."
+
+#, python-brace-format
+msgid "REST FQDN of site {site}: {fqdn}"
+msgstr "FQDN REST del sito {site}: {fqdn}"
+
+#, python-brace-format
+msgid "gunicorn did not exit gracefully within {timeout}s; sending SIGKILL"
+msgstr "gunicorn non è terminato correttamente entro {timeout}s; invio SIGKILL"
+
+#, python-brace-format
+msgid "Error stopping gunicorn: {error}"
+msgstr "Errore durante l'arresto di gunicorn: {error}"
+
+#, python-brace-format
+msgid "The site has no REST certificate/key: otpme-site rest_fqdn {site} <fqdn>"
+msgstr "Il sito non ha certificato/chiave REST: otpme-site rest_fqdn {site} <fqdn>"
+
+msgid "The auth service is not reachable."
+msgstr "Il servizio di autenticazione non è raggiungibile."
+
+msgid "The REST certificate and key of the site do not match."
+msgstr "Certificato REST e chiave del sito non corrispondono."
+
+#, python-brace-format
+msgid "REST API listening on: {sockets}"
+msgstr "API REST in ascolto su: {sockets}"
+
+#, python-brace-format
+msgid "Certificate reload skipped: {error}"
+msgstr "Ricaricamento del certificato saltato: {error}"
+
+#, python-brace-format
+msgid "Certificate reload failed: {error}"
+msgstr "Ricaricamento del certificato non riuscito: {error}"
+
+#, python-brace-format
+msgid "Unhandled error in restd: {error}"
+msgstr "Errore non gestito in restd: {error}"
+
+#, python-brace-format
+msgid "Usage: otpme-site rest_cert --key {rest_key} {site} [rest_cert]"
+msgstr "Uso: otpme-site rest_cert --key {rest_key} {site} [rest_cert]"
+
+msgid "Change the certificate of the REST API."
+msgstr "Cambiare il certificato dell'API REST."
+
+#, python-brace-format
+msgid "Usage: otpme-site rest_key {site} [rest_key]"
+msgstr "Uso: otpme-site rest_key {site} [rest_key]"
+
+msgid "Change the key of the REST certificate."
+msgstr "Cambiare la chiave del certificato REST."
+
+#, python-brace-format
+msgid "Usage: otpme-site rest_fqdn {site} {fqdn}"
+msgstr "Uso: otpme-site rest_fqdn {site} {fqdn}"
+
+msgid "Change the FQDN of the REST API."
+msgstr "Cambiare l'FQDN dell'API REST."
+
+#, python-brace-format
+msgid "REST request refused: {client}: {error}"
+msgstr "Richiesta REST rifiutata: {client}: {error}"
+
+#: otpme/lib/rest/userauth.py:202
+#, python-brace-format
+msgid "REST auth request refused: Client does not take requests from this address: {client}: {address}"
+msgstr "Richiesta di autenticazione REST rifiutata: il client non accetta richieste da questo indirizzo: {client}: {address}"
+
+#: otpme/lib/rest/userauth.py:241
+#, python-brace-format
+msgid "REST auth request refused: MAC authentication is for RADIUS only: {username}"
+msgstr "Richiesta di autenticazione REST rifiutata: l'autenticazione MAC è solo per RADIUS: {username}"
+
+#: otpme/lib/rest/userauth.py:328
+#, python-brace-format
+msgid "REST auth request failed: authd sent no NT key: {username}"
+msgstr "Richiesta di autenticazione REST non riuscita: authd non ha inviato la chiave NT: {username}"
+
+#: otpme/lib/rest/userauth.py:176
+#, python-brace-format
+msgid "Field needs {length} bytes in hex: {name}"
+msgstr "Il campo richiede {length} byte in esadecimale: {name}"
+
+#: otpme/lib/mschap.py:195
+#, python-brace-format
+msgid "MS-CHAP2-Response needs {length} bytes."
+msgstr "MS-CHAP2-Response richiede {length} byte."
+
+#: otpme/lib/freeradius/otpme.py:516
+#, python-brace-format
+msgid "Invalid MS-CHAP2-Response: {error}"
+msgstr "MS-CHAP2-Response non valida: {error}"
+
+#, python-brace-format
+msgid "REST request: {client}: {token}: {type} {command}"
+msgstr "Richiesta REST: {client}: {token}: {type} {command}"
+
+#, python-brace-format
+msgid "REST command failed: {type} {command}: {error}"
+msgstr "Comando REST non riuscito: {type} {command}: {error}"
+
+#, python-brace-format
+msgid "Token without user: {token}"
+msgstr "Token senza utente: {token}"
+
+#, python-brace-format
+msgid "Unknown access group: {access_group}"
+msgstr "Gruppo di accesso sconosciuto: {access_group}"
+
+#, python-brace-format
+msgid "Access group disabled: {access_group}"
+msgstr "Gruppo di accesso disabilitato: {access_group}"
+
+#, python-brace-format
+msgid "Token not valid for access group {access_group}: {token}"
+msgstr "Token non valido per il gruppo di accesso {access_group}: {token}"
+
+#, python-brace-format
+msgid "The command asked something, which the REST API cannot answer: {question}"
+msgstr "Il comando ha chiesto qualcosa a cui l'API REST non può rispondere: {question}"
+
+msgid "a request to the client"
+msgstr "una richiesta al client"
+
+msgid "Not the master node."
+msgstr "Non è il nodo master."
+
+#, python-brace-format
+msgid "Token needs user/name: {token}"
+msgstr "Il token deve essere utente/nome: {token}"
+
+msgid "The request needs a JSON object."
+msgstr "La richiesta deve contenere un oggetto JSON."
+
+msgid "Field needs a string: object"
+msgstr "Il campo deve essere una stringa: object"
+
+msgid "Unknown command."
+msgstr "Comando sconosciuto."
+
+#, python-brace-format
+msgid "Field needs a string: {name}"
+msgstr "Il campo deve essere una stringa: {name}"
+
+#, python-brace-format
+msgid "Unknown command: {type} {command}"
+msgstr "Comando sconosciuto: {type} {command}"
+
+#, python-brace-format
+msgid "Unknown object: {object}"
+msgstr "Oggetto sconosciuto: {object}"
+
+#, python-brace-format
+msgid "Field given twice: {name}"
+msgstr "Campo indicato due volte: {name}"
+
+#, python-brace-format
+msgid "Option without value in syntax: {option}"
+msgstr "Opzione senza valore nella sintassi: {option}"
+
+#, python-brace-format
+msgid "Invalid option value in syntax: {option} {value}"
+msgstr "Valore dell'opzione non valido nella sintassi: {option} {value}"
+
+#, python-brace-format
+msgid "Invalid parameter in syntax: {para}"
+msgstr "Parametro non valido nella sintassi: {para}"
+
+#, python-brace-format
+msgid "Field needs a list: {name}"
+msgstr "Il campo deve essere una lista: {name}"
+
+#, python-brace-format
+msgid "Field needs true or false: {name}"
+msgstr "Il campo deve essere true o false: {name}"
+
+#, python-brace-format
+msgid "Invalid value for field: {name}"
+msgstr "Valore non valido per il campo: {name}"
+
+#, python-brace-format
+msgid "Field needs a list of strings: {name}"
+msgstr "Il campo deve essere una lista di stringhe: {name}"
+
+#, python-brace-format
+msgid "Field needs an object: {name}"
+msgstr "Il campo deve essere un oggetto: {name}"
+
+#, python-brace-format
+msgid "Unknown field: {name}"
+msgstr "Campo sconosciuto: {name}"
+
+#, python-brace-format
+msgid "Missing field: {name}"
+msgstr "Campo mancante: {name}"
 
 #: otpme/lib/classes/login_handler.py:41
 #, python-brace-format
@@ -25201,21 +25536,21 @@ msgstr "Rimuovi ruolo di sincronizzazione."
 
 #: otpme/lib/help/host.py:722
 #, python-brace-format
-msgid "Usage: otpme-host enable_sync_groups {host}"
-msgstr "Uso: otpme-host enable_sync_groups {host}"
+msgid "Usage: otpme-host enable_sync_users {host}"
+msgstr "Uso: otpme-host enable_sync_users {host}"
 
 #: otpme/lib/help/host.py:725
-msgid "Enable sync groups."
-msgstr "Abilita gruppi di sincronizzazione."
+msgid "Sync the sync users, without their tokens."
+msgstr "Sincronizza gli utenti di sync, senza i loro token."
 
 #: otpme/lib/help/host.py:730
 #, python-brace-format
-msgid "Usage: otpme-host disable_sync_groups {host}"
-msgstr "Uso: otpme-host disable_sync_groups {host}"
+msgid "Usage: otpme-host disable_sync_users {host}"
+msgstr "Uso: otpme-host disable_sync_users {host}"
 
 #: otpme/lib/help/host.py:733
-msgid "Disable sync groups."
-msgstr "Disabilita gruppi di sincronizzazione."
+msgid "Stop syncing the sync users."
+msgstr "Non sincronizzare più gli utenti di sync."
 
 #: otpme/lib/help/host.py:738
 #, python-brace-format
@@ -29146,6 +29481,33 @@ msgstr "Utilizzo: otpme-role find_clients [--return-type <return_type>] {role}"
 msgid "Find clients this role is assigned to."
 msgstr "Trova i client a cui è assegnato questo ruolo."
 
+#: otpme/lib/help/role.py
+#, python-brace-format
+msgid "Usage: otpme-role find_hosts [--return-type <return_type>] {role}"
+msgstr "Utilizzo: otpme-role find_hosts [--return-type <return_type>] {role}"
+
+#: otpme/lib/help/role.py
+msgid "Find hosts this role is assigned to."
+msgstr "Trova gli host a cui è assegnato questo ruolo."
+
+#: otpme/lib/help/role.py
+#, python-brace-format
+msgid "Usage: otpme-role find_nodes [--return-type <return_type>] {role}"
+msgstr "Utilizzo: otpme-role find_nodes [--return-type <return_type>] {role}"
+
+#: otpme/lib/help/role.py
+msgid "Find nodes this role is assigned to."
+msgstr "Trova i nodi a cui è assegnato questo ruolo."
+
+#: otpme/lib/help/role.py
+#, python-brace-format
+msgid "Usage: otpme-role find_vlans [--return-type <return_type>] {role}"
+msgstr "Utilizzo: otpme-role find_vlans [--return-type <return_type>] {role}"
+
+#: otpme/lib/help/role.py
+msgid "Find VLANs this role is assigned to."
+msgstr "Trova le VLAN a cui è assegnato questo ruolo."
+
 #: otpme/lib/help/role.py:627
 #, python-brace-format
 msgid "Usage: otpme-role find_scopes [--return-type <return_type>] {role}"
@@ -32751,6 +33113,24 @@ msgstr ""
 #: otpme/lib/help/token/__init__.py:533
 msgid "Find shares this token is assigned to."
 msgstr "Trova le condivisioni a cui è assegnato questo token."
+
+#: otpme/lib/help/token/__init__.py
+#, python-brace-format
+msgid "Usage: otpme-token find_clients [--return-type <return_type>] {token}"
+msgstr "Utilizzo: otpme-token find_clients [--return-type <return_type>] {token}"
+
+#: otpme/lib/help/token/__init__.py
+msgid "Find clients this token is assigned to."
+msgstr "Trova i client a cui è assegnato questo token."
+
+#: otpme/lib/help/token/__init__.py
+#, python-brace-format
+msgid "Usage: otpme-token find_vlans [--return-type <return_type>] {token}"
+msgstr "Utilizzo: otpme-token find_vlans [--return-type <return_type>] {token}"
+
+#: otpme/lib/help/token/__init__.py
+msgid "Find VLANs this token is assigned to."
+msgstr "Trova le VLAN a cui è assegnato questo token."
 
 #: otpme/lib/help/token/__init__.py:539
 #, python-brace-format
@@ -45256,13 +45636,30 @@ msgstr "Impossibile leggere la voce dello snapshot: {rel_path}: {error}"
 msgid "Access denied by snapshot permissions: {snapshot}: {rel_path}"
 msgstr "Accesso negato dai permessi dello snapshot: {snapshot}: {rel_path}"
 
-#: otpme/lib/protocols/server/cluster1.py:101
-msgid "Missing cluster key."
-msgstr "Chiave cluster mancante."
+#: otpme/lib/protocols/server/cluster1.py
+msgid "Cluster connections must be encrypted."
+msgstr "Le connessioni del cluster devono essere cifrate."
 
-#: otpme/lib/protocols/server/cluster1.py:106
-msgid "Received invalid cluster key."
-msgstr "Ricevuta chiave cluster non valida."
+#: otpme/lib/protocols/server/cluster1.py
+msgid "Missing cluster OTP."
+msgstr "OTP del cluster mancante."
+
+#: otpme/lib/protocols/otpme_server.py
+msgid "This daemon only takes encrypted sessions."
+msgstr "Questo daemon accetta solo sessioni cifrate."
+
+#: otpme/lib/protocols/otpme_server.py
+#, python-brace-format
+msgid "Host auth check failed: {peer_name}: {error}"
+msgstr "Controllo dell'autenticazione dell'host non riuscito: {peer_name}: {error}"
+
+#: otpme/lib/protocols/server/cluster1.py
+msgid "Received invalid cluster OTP."
+msgstr "Ricevuto OTP del cluster non valido."
+
+#: otpme/lib/classes/site.py
+msgid "The cluster key needs at least {min_len} characters."
+msgstr "La chiave del cluster richiede almeno {min_len} caratteri."
 
 #: otpme/lib/protocols/server/cluster1.py:153
 msgid "Peer is not a node."
@@ -49409,6 +49806,154 @@ msgstr "L'host '{host}' riporta troppi pacchetti."
 #, python-brace-format
 msgid "Failed to update inventory of host '{host}': {e}"
 msgstr "Aggiornamento dell'inventario dell'host '{host}' fallito: {e}"
+
+#: otpme/lib/host_cert_renew.py
+#, python-brace-format
+msgid "Cannot ask for the host certificate renewal: {error}"
+msgstr "Impossibile chiedere il rinnovo del certificato dell'host: {error}"
+
+#: otpme/lib/host_cert_renew.py
+#, python-brace-format
+msgid "Cannot confirm the new host certificate, trying again later: {error}"
+msgstr "Impossibile confermare il nuovo certificato dell'host, nuovo tentativo più tardi: {error}"
+
+#: otpme/lib/protocols/otpme_client.py
+#, python-brace-format
+msgid "Failed to refresh host certificate: {error}"
+msgstr "Rilettura del certificato dell'host fallita: {error}"
+
+#: otpme/lib/daemon/hostd.py
+#, python-brace-format
+msgid "Failed to renew host certificate: {error}"
+msgstr "Rinnovo del certificato dell'host fallito: {error}"
+
+#: otpme/lib/daemon/hostd.py
+#, python-brace-format
+msgid "Failed to start host certificate renewal: {e}"
+msgstr "Avvio del rinnovo del certificato dell'host fallito: {e}"
+
+#: otpme/lib/host_cert_renew.py
+msgid "Host certificate is due, sending request..."
+msgstr "Il certificato dell'host è da rinnovare, invio della richiesta..."
+
+#: otpme/lib/protocols/server/sync1.py
+#, python-brace-format
+msgid "Host certificate renewal failed: {host}: {error}"
+msgstr "Rinnovo del certificato dell'host fallito: {host}: {error}"
+
+#: otpme/lib/host_cert_renew.py
+#, python-brace-format
+msgid "Host certificate renewal refused: {error}"
+msgstr "Rinnovo del certificato dell'host rifiutato: {error}"
+
+#: otpme/lib/protocols/server/sync1.py
+#, python-brace-format
+msgid "Host certificate renewal refused: {host}: {code}"
+msgstr "Rinnovo del certificato dell'host rifiutato: {host}: {code}"
+
+#: otpme/lib/host_cert_renew.py
+msgid "Host certificate renewed."
+msgstr "Certificato dell'host rinnovato."
+
+#: otpme/lib/classes/host.py
+msgid "Invalid host certificate renew time."
+msgstr "Tempo di rinnovo del certificato dell'host non valido."
+
+#: otpme/lib/classes/host.py
+msgid "Invalid host certificate validity."
+msgstr "Validità del certificato dell'host non valida."
+
+#: otpme/lib/host_cert_renew.py
+msgid "No key for the new host certificate, removing it."
+msgstr "Nessuna chiave per il nuovo certificato dell'host, viene rimosso."
+
+#: otpme/lib/host_cert_renew.py
+msgid "Received host certificate is not for our key."
+msgstr "Il certificato dell'host ricevuto non corrisponde alla nostra chiave."
+
+#: otpme/lib/host_cert_renew.py
+msgid "Received host certificate is not one of the site CA for this host."
+msgstr "Il certificato dell'host ricevuto non è della CA del sito per questo host."
+
+#: otpme/lib/classes/host.py
+msgid "The lowest value is one day."
+msgstr "Il valore minimo è un giorno."
+
+#: otpme/lib/host_cert_renew.py
+msgid "The node does not know the new host certificate, removing it."
+msgstr "Il nodo non conosce il nuovo certificato dell'host, viene rimosso."
+
+#: otpme/lib/classes/host.py
+#, python-brace-format
+msgid "Unable to revoke old certificate of host: {host}"
+msgstr "Impossibile revocare il vecchio certificato dell'host: {host}"
+
+#: otpme/lib/classes/host.py
+#, python-brace-format
+msgid "Unable to revoke pending certificate of host: {host}"
+msgstr "Impossibile revocare il certificato in sospeso dell'host: {host}"
+
+#: otpme/lib/classes/site.py
+msgid "Generating site certificate for the key of the site."
+msgstr "Generazione del certificato del sito per la chiave del sito."
+
+#: otpme/lib/classes/site.py
+msgid "--key-len needs --key."
+msgstr "--key-len richiede --key."
+
+#: otpme/lib/classes/site.py
+#, python-brace-format
+msgid "Renew the certificate and the key of site '{site_name}'? Every node and host, of this site and of the other sites, must then run 'otpme-tool sync --request-site-cert sites', else its logins to this site fail. See otpme-site(1), renew_cert: "
+msgstr "Rinnovare il certificato e la chiave del sito '{site_name}'? Poi ogni nodo e host, di questo sito e degli altri siti, deve eseguire 'otpme-tool sync --request-site-cert sites', altrimenti i suoi accessi a questo sito falliscono. Vedi otpme-site(1), renew_cert: "
+
+#: otpme/lib/classes/site.py
+#, python-brace-format
+msgid "Renew the certificate of site '{site_name}'? The key stays: "
+msgstr "Rinnovare il certificato del sito '{site_name}'? La chiave resta: "
+
+#: otpme/lib/classes/site.py
+msgid "Site certificate renewed. The key stays, nothing else has to be done."
+msgstr "Certificato del sito rinnovato. La chiave resta, non c'è altro da fare."
+
+#: otpme/lib/classes/site.py
+#, python-brace-format
+msgid "Encrypted again with the new key: {params}"
+msgstr "Cifrato di nuovo con la nuova chiave: {params}"
+
+#: otpme/lib/classes/site.py
+msgid "Site certificate and key renewed. Now run on every node and host, of this site and of the other sites: otpme-tool sync --request-site-cert sites. See otpme-site(1), renew_cert."
+msgstr "Certificato e chiave del sito rinnovati. Ora eseguire su ogni nodo e host, di questo sito e degli altri siti: otpme-tool sync --request-site-cert sites. Vedi otpme-site(1), renew_cert."
+
+#: otpme/lib/classes/site.py
+#, python-brace-format
+msgid "Cannot decrypt {param} of {object} with the key of the site: {error}. Nothing was changed."
+msgstr "Impossibile decifrare {param} di {object} con la chiave del sito: {error}. Non è stato modificato nulla."
+
+#: otpme/lib/classes/site.py
+#, python-brace-format
+msgid "Failed to release lock: {object}: {error}"
+msgstr "Impossibile rilasciare il blocco: {object}: {error}"
+
+#: otpme/lib/classes/site.py
+#, python-brace-format
+msgid "Failed to write object: {object}"
+msgstr "Impossibile scrivere l'oggetto: {object}"
+
+#: otpme/lib/help/site.py
+msgid "Usage: otpme-site renew_cert [--valid <days>] [--key [--key-len <bits>]] {site}"
+msgstr "Uso: otpme-site renew_cert [--valid <giorni>] [--key [--key-len <bit>]] {site}"
+
+#: otpme/lib/help/site.py
+msgid "Renew the certificate of the site, for the key it has."
+msgstr "Rinnovare il certificato del sito, per la chiave che ha."
+
+#: otpme/lib/help/site.py
+msgid "Make a new key as well. Only when the key may be known to others, see otpme-site(1)."
+msgstr "Generare anche una nuova chiave. Solo se altri potrebbero conoscere la chiave, vedi otpme-site(1)."
+
+#: otpme/lib/help/site.py
+msgid "Key length for the new key in bits."
+msgstr "Lunghezza della nuova chiave in bit."
 
 #: otpme/lib/protocols/server/sync1.py:1176
 #, python-brace-format

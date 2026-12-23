@@ -30,14 +30,22 @@ from otpme.lib.exceptions import *
 
 user_blocked_cache = {}
 
-_site_key_cache = {"uuid": None, "key": None}
+_site_key_cache = {"uuid": None, "pem": None, "key": None}
 
 def preload_site_key():
-    """ Load site RSA key into module cache (call from authd parent before fork). """
-    if _site_key_cache["uuid"] == config.site_uuid and _site_key_cache["key"] is not None:
-        return _site_key_cache["key"]
+    """ Load site RSA key into module cache (call from authd parent before fork).
+
+    Read again when the site has another key (otpme-site renew_cert
+    --key). It was kept for as long as authd ran: authd signed and
+    decrypted with the old key while everything else had the new one.
+    Only the PEM is compared, loading the key is what costs. """
     my_site = backend.get_object(object_type="site", uuid=config.site_uuid)
+    if _site_key_cache["uuid"] == config.site_uuid \
+    and _site_key_cache["key"] is not None \
+    and _site_key_cache["pem"] == my_site.key:
+        return _site_key_cache["key"]
     _site_key_cache["key"] = my_site._key
+    _site_key_cache["pem"] = my_site.key
     _site_key_cache["uuid"] = config.site_uuid
     return _site_key_cache["key"]
 

@@ -623,7 +623,7 @@ An auth on action policy can ask for a login again before these actions.
 See **Auth On Action Policy** in **otpme-policy**(1). An aclgroup has
 the hooks every object type has, and these:
 
-> add_aclgroup, add_entry, remove_aclgroup, remove_entry.
+> add_aclgroup, add_entry, remove_aclgroup, remove_entry, reset.
 
 # FILES
 

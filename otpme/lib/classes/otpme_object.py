@@ -537,7 +537,7 @@ HOST_SELF_SYNC_FIELDS = [
                     "LOGINS_LIMITED",
                     "TOKENS",
                     "ROLES",
-                    "SYNC_GROUPS_ENABLED",
+                    "SYNC_USERS_ENABLED",
                     "SYNC_GROUPS",
                     "SYNC_ROLES",
                     # Read by authorize_token(), which on a host asks the

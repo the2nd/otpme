@@ -482,6 +482,22 @@ cmd_help = {
                                 },
                 },
 
+    'rest_cert'   : {
+                    '_cmd_usage_help' : _('Usage: otpme-site rest_cert --key {rest_key} {site} [rest_cert]'),
+                    'cmd'   :   '--key :file:rest_key: <|object|> [file:rest_cert]',
+                    '_help' :   {
+                                    'cmd'                   : _('Change the certificate of the REST API.'),
+                                },
+                },
+
+    'rest_key'   : {
+                    '_cmd_usage_help' : _('Usage: otpme-site rest_key {site} [rest_key]'),
+                    'cmd'   :   '<|object|> [file:rest_key]',
+                    '_help' :   {
+                                    'cmd'                   : _('Change the key of the REST certificate.'),
+                                },
+                },
+
     'sso_secret'   : {
                     '_cmd_usage_help' : _('Usage: otpme-site sso_secret {site} {sso_secret}'),
                     'cmd'   :   '<|object|> <"secret">',
@@ -555,10 +571,13 @@ cmd_help = {
                 },
 
     'renew_cert'   : {
-                    '_cmd_usage_help' : _('Usage: otpme-site renew_cert {site}'),
-                    'cmd'   :   '<|object|>',
+                    '_cmd_usage_help' : _('Usage: otpme-site renew_cert [--valid <days>] [--key [--key-len <bits>]] {site}'),
+                    'cmd'   :   '--valid :valid: --key :new_key=True: --key-len :key_len: <|object|>',
                     '_help' :   {
-                                    'cmd'                   : _('Renew site\'s certificate'),
+                                    'cmd'                   : _('Renew the certificate of the site, for the key it has.'),
+                                    '--valid <days>'        : _('Certificate validity in days.'),
+                                    '--key'                 : _('Make a new key as well. Only when the key may be known to others, see otpme-site(1).'),
+                                    '--key-len <bits>'      : _('Key length for the new key in bits.'),
                                 },
                 },
 
@@ -626,6 +645,14 @@ cmd_help = {
                     'cmd'   :   '<|object|> <"fqdn">',
                     '_help' :   {
                                     'cmd'                   : _('Change site\'s SSO fqdn.'),
+                                },
+                },
+
+    'rest_fqdn'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-site rest_fqdn {site} {fqdn}'),
+                    'cmd'   :   '<|object|> <"fqdn">',
+                    '_help' :   {
+                                    'cmd'                   : _('Change the FQDN of the REST API.'),
                                 },
                 },
 

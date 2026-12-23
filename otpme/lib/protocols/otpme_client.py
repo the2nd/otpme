@@ -348,6 +348,15 @@ class OTPmeClient(OTPmeClientBase):
             key = None
             ca_data = None
             if self.use_ssl:
+                # A renewed certificate, see host.refresh_ssl_data().
+                if not self.cert:
+                    try:
+                        from otpme.lib import host
+                        host.refresh_ssl_data()
+                    except Exception as e:
+                        log_msg = _("Failed to refresh host certificate: {error}", log=True)[1]
+                        log_msg = log_msg.format(error=e)
+                        self.logger.warning(log_msg)
                 # Try to get SSL stuff of our host.
                 if self.cert:
                     cert = self.cert
@@ -3023,13 +3032,6 @@ class OTPmeClient1(OTPmeClientBase):
         if self.share:
             preauth_args['share'] = self.share
 
-        # Add cluster key.
-        if config.cluster_key:
-            if self.daemon == "clusterd":
-                if self.connection.peer_realm == config.realm:
-                    if self.connection.peer_site == config.site:
-                        preauth_args['cluster_key'] = config.cluster_key
-
         # By default we will verify the preauth response.
         if self.verify_preauth is None:
             self.verify_preauth = True
@@ -4168,8 +4170,13 @@ class OTPmeClient1(OTPmeClientBase):
 
         command_args['auth_type'] = self.auth_type
         if self.sotp_signing:
+            # Sign the SOTP bound to this connection: a node can make
+            # SOTPs of every session of its site, but not sign them, and
+            # a signature of the bare SOTP it got from us would be good
+            # at any other node of the site too.
             try:
-                sotp_sign = self.sotp_sign_method(password)
+                sign_data = bind_challenge(password, self.connection.session_key)
+                sotp_sign = self.sotp_sign_method(sign_data)
             except Exception as e:
                 msg = _("Failed to sign SOTP: {e}")
                 msg = msg.format(e=e)
@@ -4576,6 +4583,17 @@ class OTPmeClient1(OTPmeClientBase):
         command_args = {
                         'client_response'  : client_response,
                     }
+        # Prove the cluster key of our site to clusterd. Not the key
+        # itself: an OTP of it, bound to the session key of this
+        # connection, so nobody can use it on another one. It goes
+        # inside the encrypted session.
+        if config.cluster_key:
+            if self.daemon == "clusterd":
+                if self.connection.peer_realm == config.realm:
+                    if self.connection.peer_site == config.site:
+                        cluster_sotp = sotp.gen(password_hash=config.cluster_key,
+                                    cluster_session_key=self.connection.session_key)
+                        command_args['cluster_sotp'] = cluster_sotp
 
         # Send client response.
         status, \

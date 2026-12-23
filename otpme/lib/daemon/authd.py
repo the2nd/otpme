@@ -281,6 +281,15 @@ class AuthDaemon(OTPmeDaemon):
                     restart = self.configure()
                     if restart:
                         break
+                    # A new key of the site (renew_cert --key): the
+                    # children forked from now on get it already.
+                    try:
+                        from otpme.lib.classes.auth_handler import preload_site_key
+                        preload_site_key()
+                    except Exception as e:
+                        log_msg = _("Failed to preload site key: {error}", log=True)[1]
+                        log_msg = log_msg.format(error=e)
+                        self.logger.warning(log_msg)
                     self.comm_handler.send("controld", command="reload_done")
             except (KeyboardInterrupt, SystemExit):
                 pass

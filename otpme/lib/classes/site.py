@@ -103,6 +103,8 @@ SITE_UPGRADES = [
                 (17, "0.3.0a295", "upgrade_ldif_attribute_acls"),
                 (18, "0.3.0a296", "upgrade_token_test_acl"),
                 (19, "0.3.0a296", "upgrade_push_token_change_text"),
+                (20, "0.3.0a299", "upgrade_sync_users_acls"),
+                (21, "0.3.0a299", "upgrade_rest_cert"),
                 ]
 
 def get_upgrade_level_string(upgrade_level):
@@ -155,6 +157,11 @@ class UpgradeProgress(object):
 SSO_LOGO_TYPES = ['image/png', 'image/jpeg']
 SSO_LOGO_MAX_SIZE = 512 * 1024
 
+# The shortest cluster key "otpme-site cluster_key" takes. An OTP of
+# the key goes over the wire, and a short key could be guessed from it
+# offline. The key we make has 64.
+MIN_CLUSTER_KEY_LEN = 32
+
 # How long a retired OIDC signing key stays published, in seconds. The
 # default of the config parameter oidc_retired_max_age, and what a site
 # that does not have the parameter yet falls back to.
@@ -202,6 +209,9 @@ read_value_acls = {
                                 "mgmt_fqdn",
                                 "mgmt_cert",
                                 "mgmt_key",
+                                "rest_fqdn",
+                                "rest_cert",
+                                "rest_key",
                                 "sso_fqdn",
                                 "sso_cert",
                                 "sso_key",
@@ -278,6 +288,9 @@ write_value_acls = {
                                 "address",
                                 "auth_fqdn",
                                 "mgmt_fqdn",
+                                "rest_fqdn",
+                                "rest_cert",
+                                "rest_key",
                                 "sso_fqdn",
                                 "site_cert",
                                 "radius_cert",
@@ -698,6 +711,33 @@ commands = {
                     },
                 },
             },
+    'rest_fqdn'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_rest_fqdn',
+                    'args'              : ['fqdn'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
+    'rest_cert'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_rest_cert',
+                    'oargs'              : ['rest_cert', 'rest_key'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
+    'rest_key'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'change_rest_key',
+                    'oargs'              : ['rest_key'],
+                    'job_type'          : 'process',
+                    },
+                },
+            },
     'dump_cert'   : {
             'default'    : {
                 'exists'    : {
@@ -787,6 +827,7 @@ commands = {
             'default'    : {
                 'exists'    : {
                     'method'            : 'renew_cert',
+                    'oargs'             : ['valid', 'key_len', 'new_key'],
                     'job_type'          : 'process',
                     },
                 },
@@ -1307,6 +1348,8 @@ def register_config():
     config.register_index_attribute("mgmt_fqdn", sync=site_sync,
                                     object_types=site_types)
     config.register_index_attribute("sso_fqdn", sync=site_sync,
+                                    object_types=site_types)
+    config.register_index_attribute("rest_fqdn", sync=site_sync,
                                     object_types=site_types)
     config.register_index_attribute("sso_host", sync=site_sync,
                                     object_types=site_types)
@@ -3809,6 +3852,9 @@ def register_hooks():
     config.register_auth_on_action_hook("site", "change_radius_cert")
     config.register_auth_on_action_hook("site", "change_radius_key")
     config.register_auth_on_action_hook("site", "change_sso_fqdn")
+    config.register_auth_on_action_hook("site", "change_rest_fqdn")
+    config.register_auth_on_action_hook("site", "change_rest_cert")
+    config.register_auth_on_action_hook("site", "change_rest_key")
     config.register_auth_on_action_hook("site", "change_sso_cert")
     config.register_auth_on_action_hook("site", "change_sso_key")
     config.register_auth_on_action_hook("site", "change_sso_secret")
@@ -3913,6 +3959,10 @@ class Site(OTPmeObject):
         self.mgmt_cert = None
         self.mgmt_key = None
         self.sso_fqdn = None
+        # The name, certificate and key of the REST API (restd).
+        self.rest_fqdn = None
+        self.rest_cert = None
+        self.rest_key = None
         self.address = None
         self.auth_enabled = True
         self.sync_enabled = True
@@ -4224,6 +4274,26 @@ class Site(OTPmeObject):
                                             'var_name'  : 'sso_fqdn',
                                             'type'      : str,
                                             'required'  : False,
+                                        },
+
+            'REST_FQDN'                 : {
+                                            'var_name'  : 'rest_fqdn',
+                                            'type'      : str,
+                                            'required'  : False,
+                                        },
+
+            'REST_CERT'                 : {
+                                            'var_name'  : 'rest_cert',
+                                            'type'      : str,
+                                            'required'  : False,
+                                            'encoding'  : 'BASE64',
+                                        },
+
+            'REST_KEY'                  : {
+                                            'var_name'  : 'rest_key',
+                                            'type'      : str,
+                                            'required'  : False,
+                                            'encryption': config.disk_encryption,
                                         },
 
             'AUTH_FQDN'                 : {
@@ -4703,8 +4773,7 @@ class Site(OTPmeObject):
         # Try to create cert.
         cert_valid = config.default_node_validity
         try:
-            cert, \
-            key = site_ca.create_host_cert(cn=self.mgmt_fqdn,
+            result = site_ca.create_host_cert(cn=self.mgmt_fqdn,
                                         host_type="node",
                                         valid=cert_valid,
                                         verify_acls=False,
@@ -4715,6 +4784,11 @@ class Site(OTPmeObject):
             msg = _("Unable to create new certificate: {error}")
             msg = msg.format(error=e)
             return callback.error(msg)
+        # On an error the CA gives False and has said why already, e.g.
+        # a site CA without its key.
+        if not result:
+            return callback.error()
+        cert, key = result
 
         self.mgmt_cert = cert
         self.mgmt_key = key
@@ -4746,8 +4820,7 @@ class Site(OTPmeObject):
         # Try to create cert.
         cert_valid = config.default_node_validity
         try:
-            cert, \
-            key = site_ca.create_host_cert(cn=self.sso_fqdn,
+            result = site_ca.create_host_cert(cn=self.sso_fqdn,
                                         host_type="node",
                                         valid=cert_valid,
                                         verify_acls=False,
@@ -4758,9 +4831,60 @@ class Site(OTPmeObject):
             msg = _("Unable to create new certificate: {error}")
             msg = msg.format(error=e)
             return callback.error(msg)
+        # On an error the CA gives False and has said why already, see
+        # gen_mgmt_cert().
+        if not result:
+            return callback.error()
+        cert, key = result
 
         self.sso_cert = cert
         self.sso_key = key
+
+        return self._cache(callback=callback)
+
+    def gen_rest_cert(
+        self,
+        force: bool=False,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ A certificate of the site CA for rest_fqdn, for restd. """
+        site = backend.get_object(object_type="site", uuid=config.site_uuid)
+        site_ca = backend.get_object(object_type="ca", uuid=site.ca)
+        if not site_ca:
+            msg = _("Problem loading site CA '{site_ca_path}'.")
+            msg = msg.format(site_ca_path=config.site_ca_path)
+            return callback.error(msg)
+
+        msg, log_msg = _("Generating new certificate...", log=True)
+        logger.debug(log_msg)
+        callback.send(msg)
+        # Wait a moment before starting CPU intensive job to prevent delay
+        # when transmitting above message to user.
+        time.sleep(0.01)
+
+        cert_valid = config.default_node_validity
+        try:
+            result = site_ca.create_host_cert(cn=self.rest_fqdn,
+                                        host_type="node",
+                                        valid=cert_valid,
+                                        verify_acls=False,
+                                        callback=callback,
+                                        _caller=_caller)
+        except Exception as e:
+            config.raise_exception()
+            msg = _("Unable to create new certificate: {error}")
+            msg = msg.format(error=e)
+            return callback.error(msg)
+        # On an error the CA gives False and has said why already, see
+        # gen_mgmt_cert().
+        if not result:
+            return callback.error()
+        cert, key = result
+
+        self.rest_cert = cert
+        self.rest_key = key
 
         return self._cache(callback=callback)
 
@@ -4804,8 +4928,10 @@ class Site(OTPmeObject):
         self.mgmt_fqdn = fqdn
         # Update index.
         self.update_index("mgmt_fqdn", self.mgmt_fqdn)
-        # Gen mgmt fqdn cert/key.
-        self.gen_mgmt_cert(callback=callback)
+        # Gen mgmt fqdn cert/key. Without it the FQDN is not changed:
+        # the old cert is not for the new name.
+        if not self.gen_mgmt_cert(callback=callback):
+            return callback.error()
         return self._write(callback=callback)
 
     @check_acls(['edit:sso_fqdn'])
@@ -4848,8 +4974,52 @@ class Site(OTPmeObject):
         self.sso_fqdn = fqdn
         # Update index.
         self.update_index("sso_fqdn", self.sso_fqdn)
-        # Gen SSO fqdn cert/key.
-        self.gen_sso_cert(callback=callback)
+        # Gen SSO fqdn cert/key. Without it the FQDN is not changed,
+        # see change_mgmt_fqdn().
+        if not self.gen_sso_cert(callback=callback):
+            return callback.error()
+        return self._write(callback=callback)
+
+    @check_acls(['edit:rest_fqdn'])
+    @object_lock()
+    @backend.transaction
+    @audit_log()
+    @object_changelog("change REST FQDN to {fqdn}")
+    def change_rest_fqdn(
+        self,
+        fqdn: str,
+        force: bool=False,
+        run_policies: bool=True,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ Change the name of the REST API. """
+        if not force:
+            if fqdn == self.rest_fqdn:
+                msg = _("Fqdn already set to: {fqdn}")
+                msg = msg.format(fqdn=fqdn)
+                return callback.error(msg)
+
+        msg = _("This also creates a new REST certificate. Change REST FQDN of site '{site_name}' to '{fqdn}'?: ")
+        msg = msg.format(site_name=self.name, fqdn=fqdn)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies("change_rest_fqdn",
+                                callback=callback,
+                                _caller=_caller)
+            except Exception as e:
+                return callback.error()
+        self.rest_fqdn = fqdn
+        self.update_index("rest_fqdn", self.rest_fqdn)
+        if not self.gen_rest_cert(callback=callback):
+            return callback.error()
         return self._write(callback=callback)
 
     @check_acls(['edit:radius_cert'])
@@ -5071,6 +5241,97 @@ class Site(OTPmeObject):
             msg = _("WARNING: SSO certificate and key do not match. The portal keeps the old pair on a reload and does not start with this one.")
             callback.send(msg)
 
+    @check_acls(['edit:rest_cert'])
+    @object_lock()
+    @backend.transaction
+    @audit_log(ignore_args=['rest_key'])
+    @object_changelog("change REST certificate")
+    def change_rest_cert(
+        self,
+        rest_cert: Union[str,None]=None,
+        rest_key: Union[str,None]=None,
+        force: bool=False,
+        verify_acls: bool=True,
+        run_policies: bool=True,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ Change the certificate of the REST API. """
+        # The key has a command and an ACL of its own, as with the SSO
+        # certificate above.
+        if verify_acls:
+            if rest_key and not self.verify_acl("edit:rest_key"):
+                msg = denied_msg(self, "edit:rest_key")
+                return callback.error(msg, exception=PermissionDenied)
+
+        msg = _("Change REST certificate of site '{site_name}'?: ")
+        msg = msg.format(site_name=self.name)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies("change_rest_cert",
+                                callback=callback,
+                                _caller=_caller)
+            except Exception as e:
+                return callback.error()
+        self.rest_cert = rest_cert
+        if rest_key:
+            self.rest_key = rest_key
+        self.warn_rest_cert_key(callback=callback)
+        return self._cache(callback=callback)
+
+    @check_acls(['edit:rest_key'])
+    @object_lock()
+    @backend.transaction
+    @audit_log(ignore_args=['rest_key'])
+    @object_changelog("change REST key")
+    def change_rest_key(
+        self,
+        rest_key: Union[str,None]=None,
+        force: bool=False,
+        run_policies: bool=True,
+        callback: JobCallback=default_callback,
+        _caller: str="API",
+        **kwargs,
+        ):
+        """ Change the key of the REST certificate. """
+        msg = _("Change REST key of site '{site_name}'?: ")
+        msg = msg.format(site_name=self.name)
+        if not self.ask_change_confirmation(msg, force=force, callback=callback):
+            return callback.abort()
+
+        if run_policies:
+            try:
+                self.run_policies("modify",
+                                callback=callback,
+                                _caller=_caller)
+                self.run_policies("change_rest_key",
+                                callback=callback,
+                                _caller=_caller)
+            except Exception as e:
+                return callback.error()
+        self.rest_key = rest_key
+        self.warn_rest_cert_key(callback=callback)
+        return self._cache(callback=callback)
+
+    def warn_rest_cert_key(self, callback: JobCallback=default_callback):
+        """ Tell the user about a REST certificate and key that do not
+        fit. restd keeps the old pair on a reload and does not start
+        with it (see otpme/lib/daemon/restd.py). """
+        if not self.rest_cert or not self.rest_key:
+            return
+        try:
+            check_ssl_cert_key(self.rest_cert, self.rest_key)
+        except Exception:
+            msg = _("WARNING: REST certificate and key do not match. restd keeps the old pair on a reload and does not start with this one.")
+            callback.send(msg)
+
     @check_acls(['edit:sso_secret'])
     @object_lock()
     @backend.transaction
@@ -5269,6 +5530,14 @@ class Site(OTPmeObject):
                                 _caller=_caller)
             except Exception as e:
                 return callback.error()
+        # Nodes send an OTP of the key, and the OTP is md5 of the time
+        # and the key: who records one can try keys offline, fast. The
+        # key we make ourselves has 64 characters.
+        if not isinstance(cluster_key, str) \
+        or len(cluster_key) < MIN_CLUSTER_KEY_LEN:
+            msg = _("The cluster key needs at least {min_len} characters.")
+            msg = msg.format(min_len=MIN_CLUSTER_KEY_LEN)
+            return callback.error(msg)
         msg = _("Nodes that do not get the new key drop out of the cluster. Change cluster key of site '{name}'?: ")
         msg = msg.format(name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
@@ -5982,10 +6251,11 @@ class Site(OTPmeObject):
         self,
         valid: Union[int,None]=None,
         key_len: Union[int,None]=None,
+        key: Union[str,None]=None,
         callback: JobCallback=default_callback,
         **kwargs,
         ):
-        """ Create site certificate """
+        """ Create site certificate, with <key> for that key. """
         from otpme.lib.classes.ca import Ca
         if key_len is None:
             key_len = config.default_site_key_len
@@ -5994,14 +6264,18 @@ class Site(OTPmeObject):
         site_ca = Ca(path=config.site_ca_path)
         site_ca.exists()
 
-        msg = _("Generating site certificate ({key_len} bits).")
-        msg = msg.format(key_len=key_len)
+        if key:
+            msg = _("Generating site certificate for the key of the site.")
+        else:
+            msg = _("Generating site certificate ({key_len} bits).")
+            msg = msg.format(key_len=key_len)
         callback.send(msg)
 
         cn = f"{self.name}.{self.realm}"
         try:
             cert, \
             key = site_ca.create_server_cert(cn=cn,
+                                            key=key,
                                             key_len=key_len,
                                             valid=valid,
                                             self_signed=False,
@@ -6022,6 +6296,7 @@ class Site(OTPmeObject):
         self,
         valid: Union[int,None]=None,
         key_len: Union[int,None]=None,
+        new_key: bool=False,
         force: bool=False,
         run_policies: bool=True,
         verbose_level: int=0,
@@ -6029,8 +6304,25 @@ class Site(OTPmeObject):
         _caller: str="API",
         **kwargs,
         ):
-        """ Renew site certificate """
-        msg = _("The old certificate gets revoked. Renew certificate of site '{site_name}'?: ")
+        """ Renew the site certificate, for the key the site has.
+
+        With <new_key> the key as well: the old certificate is revoked,
+        and what is encrypted with the old key is encrypted with the new
+        one (site_key.py). A site without a key yet (init, join) gets
+        one in any case. What else follows, see otpme-site(1).
+        """
+        # The first certificate of a site (init, join).
+        first_cert = not self.key or not self.cert
+        if first_cert:
+            new_key = True
+        if key_len is not None and not new_key:
+            msg = _("--key-len needs --key.")
+            return callback.error(msg)
+
+        if new_key and not first_cert:
+            msg = _("Renew the certificate and the key of site '{site_name}'? Every node and host, of this site and of the other sites, must then run 'otpme-tool sync --request-site-cert sites', else its logins to this site fail. See otpme-site(1), renew_cert: ")
+        else:
+            msg = _("Renew the certificate of site '{site_name}'? The key stays: ")
         msg = msg.format(site_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -6046,13 +6338,28 @@ class Site(OTPmeObject):
             except Exception as e:
                 return callback.error()
 
-        if verbose_level > 0:
-            msg = _("Generating new site certificate ({key_len} bits).")
-            msg = msg.format(key_len=key_len)
+        # The RADIUS server shows the certificate of the site, unless
+        # it has one of its own (_write()).
+        self.radius_reload = True
+
+        if not new_key:
+            # Nodes and hosts use only the public key of the certificate
+            # they have pinned, so the old one goes on working: it is
+            # not revoked.
+            try:
+                cert = self.create_site_cert(valid=valid,
+                                            key=self.key,
+                                            callback=callback)[0]
+            except Exception as e:
+                msg = str(e)
+                return callback.error(msg)
+            self.cert = cert
+            result = self._write(callback=callback)
+            if result is False:
+                return result
+            msg = _("Site certificate renewed. The key stays, nothing else has to be done.")
             callback.send(msg)
-            # Wait a moment before starting CPU intensive job to prevent delay
-            # when transmitting above message to user.
-            time.sleep(0.01)
+            return result
 
         # Create new site certificate.
         try:
@@ -6063,6 +6370,17 @@ class Site(OTPmeObject):
         except Exception as e:
             msg = str(e)
             return callback.error(msg)
+
+        # Encrypted again before anything is changed: a value the old
+        # key does not open stops it here.
+        reencrypted = {}
+        if not first_cert:
+            try:
+                reencrypted = self.reencrypt_site_key_params(new_key=key,
+                                                        callback=callback)
+            except OTPmeException as e:
+                msg = str(e)
+                return callback.error(msg)
 
         # Try to revoke old certificate.
         if self.cert:
@@ -6075,14 +6393,138 @@ class Site(OTPmeObject):
                                 verify_acls=False,
                                 callback=callback)
             except Exception as e:
+                self.release_reencrypt_locks(reencrypted)
                 msg = _("Unable to revoke certificate: {e}")
                 msg = msg.format(e=e)
                 return callback.error(msg)
 
+        # Write the other objects, then the site with its new key.
+        try:
+            written = self.write_reencrypted(reencrypted, callback=callback)
+        finally:
+            self.release_reencrypt_locks(reencrypted)
+        if written is False:
+            return callback.error()
+
         # Set new key/cert.
         self.cert = cert
         self.key = key
-        return self._write(callback=callback)
+        result = self._write(callback=callback)
+        if result is False or first_cert:
+            return result
+
+        if written:
+            counts = ", ".join(f"{x} ({written[x]})" for x in sorted(written))
+            msg = _("Encrypted again with the new key: {params}")
+            msg = msg.format(params=counts)
+            callback.send(msg)
+        msg = _("Site certificate and key renewed. Now run on every node and host, of this site and of the other sites: otpme-tool sync --request-site-cert sites. See otpme-site(1), renew_cert.")
+        callback.send(msg)
+        return result
+
+    def reencrypt_site_key_params(
+        self,
+        new_key: str,
+        callback: JobCallback=default_callback,
+        ):
+        """ The config parameters of this site and its objects that are
+        encrypted with the key of the site, encrypted for <new_key>.
+
+        Returns {object: new values}, the site itself as self. Every
+        object but the site is locked until release_reencrypt_locks().
+        Raises OTPmeException, with the locks given back, when a value
+        cannot be decrypted: nothing is changed then.
+        """
+        from otpme.lib.classes.data_objects.rsa_key import OTPmeRSAKey
+        from otpme.lib.site_key import SITE_KEY_PARAMETERS
+        from otpme.lib.site_key import SITE_KEY_OBJECT_TYPES
+        from otpme.lib.site_key import ReencryptError
+        from otpme.lib.site_key import reencrypt_params
+        old_key = self._key
+        new_key = OTPmeRSAKey(realm=self.realm, site=self.name, key=new_key)
+
+        # The index knows which objects have a parameter set (the
+        # index attribute "config"), so only those are loaded.
+        candidates = []
+        for x_type in SITE_KEY_OBJECT_TYPES:
+            if x_type == "site":
+                continue
+            for x_param in SITE_KEY_PARAMETERS:
+                x_uuids = backend.search(object_type=x_type,
+                                        attribute="config",
+                                        value=x_param,
+                                        realm=self.realm,
+                                        site=self.name,
+                                        return_type="uuid")
+                for x_uuid in x_uuids:
+                    if x_uuid in candidates:
+                        continue
+                    candidates.append(x_uuid)
+
+        reencrypted = {}
+        try:
+            for x_uuid in [None] + candidates:
+                if x_uuid is None:
+                    x_object = self
+                else:
+                    # Loaded again and locked right away, the way
+                    # walk_for_upgrade() does: the values are the ones
+                    # that get written.
+                    x_object = backend.get_object(uuid=x_uuid,
+                                                add_to_cache=False)
+                    if not x_object:
+                        continue
+                    x_object.acquire_lock(lock_caller="renew_cert")
+                    reencrypted[x_object] = {}
+                try:
+                    new_values = reencrypt_params(x_object.config_params,
+                                                old_key, new_key)
+                except ReencryptError as e:
+                    msg = _("Cannot decrypt {param} of {object} with the key of the site: {error}. Nothing was changed.")
+                    msg = msg.format(param=e.name, object=x_object.oid,
+                                    error=e.error)
+                    raise OTPmeException(msg) from None
+                if new_values:
+                    reencrypted[x_object] = new_values
+        except Exception:
+            self.release_reencrypt_locks(reencrypted)
+            raise
+        return reencrypted
+
+    def release_reencrypt_locks(self, reencrypted):
+        """ Give back the locks of reencrypt_site_key_params(). """
+        for x_object in list(reencrypted):
+            if x_object is self:
+                continue
+            try:
+                x_object.release_lock(lock_caller="renew_cert")
+            except Exception as e:
+                log_msg = _("Failed to release lock: {object}: {error}", log=True)[1]
+                log_msg = log_msg.format(object=x_object.oid, error=e)
+                logger.warning(log_msg)
+            reencrypted.pop(x_object)
+
+    def write_reencrypted(
+        self,
+        reencrypted: dict,
+        callback: JobCallback=default_callback,
+        ):
+        """ Put the new values of reencrypt_site_key_params() in place
+        and write the objects; the site is written by its caller.
+        Returns {parameter: number of objects}, or False. """
+        counts = {}
+        for x_object, new_values in reencrypted.items():
+            for name, value in new_values.items():
+                x_object.config_params[name] = value
+                counts[name] = counts.get(name, 0) + 1
+            if x_object is self or not new_values:
+                continue
+            if x_object._write(callback=callback) is False:
+                msg = _("Failed to write object: {object}")
+                msg = msg.format(object=x_object.oid)
+                callback.send(msg, error=True)
+                return False
+        return counts
 
     @object_lock(full_lock=True)
     def create_site_ca(
@@ -7264,6 +7706,7 @@ class Site(OTPmeObject):
         self.update_index("auth_fqdn", self.auth_fqdn)
         self.update_index("mgmt_fqdn", self.mgmt_fqdn)
         self.update_index("sso_fqdn", self.sso_fqdn)
+        self.update_index("rest_fqdn", self.rest_fqdn)
         self.update_index("auth_enabled", self.auth_enabled)
         self.update_index("sync_enabled", self.sync_enabled)
         self.update_index("otpme_version", self.otpme_version)
@@ -7478,6 +7921,7 @@ class Site(OTPmeObject):
         self.auth_fqdn = site_fqdn
         self.mgmt_fqdn = site_fqdn
         self.sso_fqdn = site_fqdn
+        self.rest_fqdn = site_fqdn
 
         # Set site address.
         self.address = site_address
@@ -8194,6 +8638,102 @@ class Site(OTPmeObject):
         return self.walk_for_upgrade("token_test_acl", token_uuids,
                                     give_test_acl, procs=procs,
                                     callback=callback)
+
+    def upgrade_sync_users_acls(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ enable_sync_groups and disable_sync_groups of a host are
+        enable_sync_users and disable_sync_users now, see
+        Host.get_sync_parameters(). Give every ACL and every entry of an
+        ACL group with the old name the new one. The old one would grant
+        nothing any more.
+
+        <procs> is not used, see run_site_upgrades(). """
+        renamed = {
+                "enable:sync_groups"    : "enable:sync_users",
+                "disable:sync_groups"   : "disable:sync_users",
+                }
+        for old_id, new_id in renamed.items():
+            old_suffix = f":{old_id}"
+            objects = backend.search(attribute="acl",
+                                    value=f"*{old_suffix}",
+                                    realm=self.realm,
+                                    site=self.name,
+                                    return_type="instance")
+            for x_object in objects:
+                old_acls = [x for x in x_object.acls
+                            if x.endswith(old_suffix)]
+                if not old_acls:
+                    continue
+                new_acls = [x[:-len(old_id)] + new_id for x in old_acls]
+                msg = _("Renaming ACLs of {object}: {old} -> {new}")
+                msg = msg.format(object=x_object.oid,
+                                old=old_id,
+                                new=new_id)
+                callback.send(msg)
+                add_result = x_object.add_acl(raw_acls=new_acls,
+                                            force=True,
+                                            verify_acls=False,
+                                            callback=callback)
+                if not add_result:
+                    return callback.error()
+                del_result = x_object.del_acl(raw_acls=old_acls,
+                                            force=True,
+                                            verify_acls=False,
+                                            callback=callback)
+                if not del_result:
+                    return callback.error()
+            old_entry = f"host:{old_id}"
+            new_entry = f"host:{new_id}"
+            aclgroups = backend.search(object_type="aclgroup",
+                                    attribute="entry",
+                                    value=old_entry,
+                                    realm=self.realm,
+                                    site=self.name,
+                                    return_type="instance")
+            for aclgroup in aclgroups:
+                msg = _("Renaming entry of ACL group {aclgroup}: {old} -> {new}")
+                msg = msg.format(aclgroup=aclgroup.name,
+                                old=old_entry,
+                                new=new_entry)
+                callback.send(msg)
+                add_result = aclgroup.add_entry(new_entry,
+                                            force=True,
+                                            run_policies=False,
+                                            verify_acls=False,
+                                            callback=callback)
+                if not add_result:
+                    return callback.error()
+                remove_result = aclgroup.remove_entry(old_entry,
+                                            force=True,
+                                            run_policies=False,
+                                            verify_acls=False,
+                                            callback=callback)
+                if not remove_result:
+                    return callback.error()
+        callback.write_modified_objects()
+        cache.flush()
+        return callback.ok()
+
+    def upgrade_rest_cert(self, procs: Union[int,None]=None,
+        callback: JobCallback=default_callback):
+        """ The name, certificate and key of the REST API (restd). A new
+        site gets the site FQDN and a certificate for it, like the SSO
+        portal; one from before gets mgmt_fqdn, which is the site FQDN
+        unless it was changed. A name or a certificate set already is
+        kept. run_site_upgrades() writes the site.
+
+        <procs> is not used, see run_site_upgrades(). """
+        if not self.rest_fqdn:
+            self.rest_fqdn = self.mgmt_fqdn
+            self.update_index("rest_fqdn", self.rest_fqdn)
+            msg = _("REST FQDN of site {site}: {fqdn}")
+            msg = msg.format(site=self.name, fqdn=self.rest_fqdn)
+            callback.send(msg)
+        if self.rest_cert and self.rest_key:
+            return callback.ok()
+        if not self.gen_rest_cert(callback=callback):
+            return callback.error()
+        return callback.ok()
 
     def upgrade_ldap_timestamps(self, procs: Union[int,None]=None,
         callback: JobCallback=default_callback):
@@ -9906,6 +10446,12 @@ class Site(OTPmeObject):
         else:
             lines.append('SSO_FQDN=""')
 
+        if self.verify_acl("view:rest_fqdn") \
+        or self.verify_acl("edit:rest_fqdn"):
+            lines.append(f'REST_FQDN="{self.rest_fqdn}"')
+        else:
+            lines.append('REST_FQDN=""')
+
         if self.verify_acl("view_all:sso_secret") \
         or self.verify_acl("edit:sso_secret"):
             lines.append(f'SSO_SECRET="{self.sso_secret}"')
@@ -9941,6 +10487,16 @@ class Site(OTPmeObject):
             lines.append(f'MGMT_KEY="{self.mgmt_key}"')
         else:
             lines.append('MGMT_KEY=""')
+
+        if self.verify_acl("view:rest_cert"):
+            lines.append(f'REST_CERT="{self.rest_cert}"')
+        else:
+            lines.append('REST_CERT=""')
+
+        if self.verify_acl("view_all:rest_key"):
+            lines.append(f'REST_KEY="{self.rest_key}"')
+        else:
+            lines.append('REST_KEY=""')
 
         if self.verify_acl("view:sso_cert"):
             lines.append(f'SSO_CERT="{self.sso_cert}"')

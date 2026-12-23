@@ -19,6 +19,48 @@ cmd_help = {
     '_need_command'             : True,
     '_include_global_opts'      : True,
     '_usage_help'               : _("Usage: otpme-token [--type <token_type>] {command} [token]"),
+    # The commands of the REST API (restd, see otpme/lib/rest). add is
+    # a command of each token type, see their help files. Not test,
+    # nothing that shows or sets the secret of a token, no deploy.
+    '_rest_commands'            : [
+                                    'show', 'list', 'del', 'enable',
+                                    'disable', 'rename', 'move', 'touch',
+                                    'description', 'device_name', 'info',
+                                    'show_info', 'get_config',
+                                    'show_config', 'show_oid', 'show_uuid',
+                                    'changelog', 'auto_disable',
+                                    'auto_delete', 'remove_orphans',
+                                    'add_acl', 'del_acl', 'list_acls',
+                                    'enable_acl_inheritance',
+                                    'disable_acl_inheritance',
+                                    'add_policy', 'remove_policy',
+                                    'list_policies', 'add_dynamic_group',
+                                    'remove_dynamic_group',
+                                    'list_dynamic_groups', 'auth_script',
+                                    'enable_auth_script',
+                                    'disable_auth_script',
+                                    'enable_portal_mgmt',
+                                    'disable_portal_mgmt', 'enable_offline',
+                                    'disable_offline', 'offline_expiry',
+                                    'offline_unused_expiry',
+                                    'enable_session_keep',
+                                    'disable_session_keep', 'find_hosts',
+                                    'find_nodes', 'find_groups',
+                                    'find_accessgroups', 'find_roles',
+                                    'find_scopes', 'find_shares',
+                                    'find_clients', 'find_vlans',
+                                ],
+    # The REST commands that answer with a list in "data" too. show: a
+    # dict a row, without an object only.
+    '_rest_data'                : [
+                                    'show', 'list',
+                                    'list_acls', 'list_policies',
+                                    'list_dynamic_groups', 'find_hosts',
+                                    'find_nodes', 'find_groups',
+                                    'find_accessgroups', 'find_roles',
+                                    'find_scopes', 'find_shares',
+                                    'find_clients', 'find_vlans',
+                                ],
 
     'show'      : {
                     '_cmd_usage_help' : _('Usage: otpme-token show [--policy-limit <limit>] [--role-limit <limit>] [--scope-limit <limit>] [--fields <field1,field2,field3>] [-z <size_limit>] [-a] [--limit <limit>] [token]'),
@@ -542,6 +584,30 @@ cmd_help = {
                                 },
                     '_help' :   {
                                     'cmd'                   : _('Find shares this token is assigned to.'),
+                                    '--return-type'         : _('Attribute to return.'),
+                                },
+                },
+
+    'find_clients'   : {
+                    '_cmd_usage_help' : _('Usage: otpme-token find_clients [--return-type <return_type>] {token}'),
+                    'cmd'   :   '--return-type :"return_type": <|object|>',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
+                    '_help' :   {
+                                    'cmd'                   : _('Find clients this token is assigned to.'),
+                                    '--return-type'         : _('Attribute to return.'),
+                                },
+                },
+
+    'find_vlans'   : {
+                    '_cmd_usage_help' : _('Usage: otpme-token find_vlans [--return-type <return_type>] {token}'),
+                    'cmd'   :   '--return-type :"return_type": <|object|>',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
+                    '_help' :   {
+                                    'cmd'                   : _('Find VLANs this token is assigned to.'),
                                     '--return-type'         : _('Attribute to return.'),
                                 },
                 },

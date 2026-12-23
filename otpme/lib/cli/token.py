@@ -13,6 +13,8 @@ except Exception:
 
 from otpme.lib import config
 from otpme.lib import backend
+from otpme.lib.cli import HIDDEN
+from otpme.lib.cli import ListValue
 from otpme.lib.cli import register_cli
 from otpme.lib.cli import get_policies_string
 from otpme.lib.cli import get_auth_script_string
@@ -243,7 +245,7 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                     enabled_string = _("Disabled")
                 row.append(enabled_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Offline status.
         if "offline" in output_fields:
             if check_acl("view:offline_status") \
@@ -254,7 +256,7 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                 else:
                     row.append(_("Disabled"))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Session keep status.
         if "keep" in output_fields:
             if check_acl("view:session_keep") \
@@ -265,7 +267,7 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                 else:
                     row.append(_("Disabled"))
             else:
-                row.append("-")
+                row.append(HIDDEN)
 
         get_roles = False
         show_roles = False
@@ -349,9 +351,9 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                     x = msg
                     token_roles_string.append(x)
                     break
-            row.append("\n".join(token_roles_string))
+            row.append(ListValue(token_roles_string))
         elif "roles" in output_fields:
-            row.append("-")
+            row.append(HIDDEN)
 
         # Accessgroups.
         if show_accessgroups:
@@ -409,9 +411,9 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
 
                 group_strings.append(group_string)
 
-            row.append("\n".join(group_strings))
+            row.append(ListValue(group_strings))
         elif "accessgroups" in output_fields:
-            row.append("-")
+            row.append(HIDDEN)
 
         # Groups.
         if "groups" in output_fields:
@@ -457,9 +459,9 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                     if group_uuid in role_groups_result:
                         group_string = f"({group_string})"
                     group_strings.append(group_string)
-                row.append("\n".join(group_strings))
+                row.append(ListValue(group_strings))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Scopes.
         if "scopes" in output_fields:
             if check_acl("view:scopes"):
@@ -513,9 +515,9 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                         scope_strings.append(msg)
                         break
                     scope_strings.append(scope_string)
-                row.append("\n".join(scope_strings))
+                row.append(ListValue(scope_strings))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Authscript.
         if "authscript" in output_fields:
             if check_acl("view:auth_script") \
@@ -532,7 +534,7 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                         auth_script_string = ""
                     row.append(auth_script_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Policies.
         if "policies" in output_fields:
             if check_acl("view:policies") \
@@ -545,7 +547,7 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                                                         max_policies=max_policies)
                 row.append(policies_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Inherit.
         if "inherit" in output_fields:
             if check_acl("view:acl_inheritance") \
@@ -557,7 +559,7 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                     acl_inheritance_string = _("Disabled")
                 row.append(acl_inheritance_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Description.
         if "description" in output_fields:
             if check_acl("view:description") \
@@ -568,7 +570,7 @@ def row_getter(realm, site, token_order, token_data, acls, id_attr=None,
                     description_string = description
                 row.append(description_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         entry = {
                 'uuid'  : token_uuid,
                 'name'  : token_name,

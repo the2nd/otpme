@@ -18,6 +18,14 @@ def register():
 cmd_help = {
     '_need_command'             : True,
     '_usage_help'               : _("Usage: otpme-token --type password {command} [token]"),
+    # The commands of the REST API (restd, see otpme/lib/rest). password
+    # with a password or --generate: without either it asks, and restd
+    # refuses a command that asks.
+    '_rest_commands'            : ['add', 'password', 'upgrade_pass_hash',
+                                    '2f_token', 'enable_2f', 'disable_2f',
+                                    'enable_sso_deploy', 'disable_sso_deploy',
+                                    'enable_mschap', 'disable_mschap',
+                                    'remove_nt_hash'],
     'add'    : {
                     '_cmd_usage_help' : _('Usage: otpme-token --type password add [-r] [--password <password>] [--weak-password] [--enable-mschap] {token}'),
                     'cmd'   :   '-r :replace=True: --password :"password": --weak-password :weak_password=True: --enable-mschap :enable_mschap=True: <|object|>',

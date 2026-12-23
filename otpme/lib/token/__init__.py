@@ -17,6 +17,7 @@ REGISTER_AFTER = []
 
 modules = [
         'otpme.lib.token.hotp.hotp',
+        'otpme.lib.token.jwt.jwt',
         'otpme.lib.token.link.link',
         'otpme.lib.token.motp.motp',
         'otpme.lib.token.otp_push.otp_push',

@@ -19,6 +19,54 @@ cmd_help = {
     '_need_command'             : True,
     '_include_global_opts'      : True,
     '_usage_help'               : _("Usage: otpme-host {command} [host]"),
+    # The commands of the REST API (restd, see otpme/lib/rest). Not
+    # renew_cert, public_key or show_password.
+    '_rest_commands'            : [
+                                    'show', 'list', 'add', 'del', 'enable',
+                                    'disable', 'move', 'touch',
+                                    'description', 'info', 'show_info',
+                                    'config', 'get_config', 'show_config',
+                                    'show_oid', 'show_uuid', 'changelog',
+                                    'auto_disable', 'auto_delete',
+                                    'remove_orphans', 'add_acl', 'del_acl',
+                                    'add_policy', 'remove_policy',
+                                    'list_policies', 'mac', 'add_role',
+                                    'remove_role', 'add_token',
+                                    'remove_token', 'add_dynamic_group',
+                                    'remove_dynamic_group', 'add_sync_user',
+                                    'remove_sync_user', 'add_sync_group',
+                                    'remove_sync_group', 'add_sync_role',
+                                    'remove_sync_role', 'enable_sync_users',
+                                    'disable_sync_users',
+                                    'enable_sync_by_login_token',
+                                    'disable_sync_by_login_token',
+                                    'limit_logins', 'unlimit_logins',
+                                    'enable_jotp', 'disable_jotp',
+                                    'enable_lotp', 'disable_lotp',
+                                    'enable_jotp_rejoin',
+                                    'disable_jotp_rejoin', 'gen_jotp',
+                                    'list_auto_remove', 'list_users',
+                                    'list_tokens', 'list_roles',
+                                    'list_dynamic_groups',
+                                    'list_sync_users', 'list_sync_groups',
+                                    'list_sync_roles', 'find_roles',
+                                    'find_groups', 'find_accessgroups',
+                                    'find_shares', 'find_passwords',
+                                    'dump_cert', 'dump_ca_chain',
+                                    'get_public_key',
+                                    'get_ssh_authorized_keys',
+                                ],
+    # The REST commands that answer with a list in "data" too. show: a
+    # dict a row, without an object only (with one it is the config).
+    '_rest_data'                : [
+                                    'show', 'list',
+                                    'list_policies', 'list_users',
+                                    'list_tokens', 'list_roles',
+                                    'list_sync_users', 'list_sync_groups',
+                                    'list_sync_roles', 'find_roles',
+                                    'find_groups', 'find_accessgroups',
+                                    'find_shares', 'find_passwords',
+                                ],
 
     'show'      : {
                     '_cmd_usage_help' : _('Usage: otpme-host show [--policy-limit <limit>] [--token-limit <limit>] [--role-limit <limit>] [--fields <field1,field2,field3>] [-z <size_limit>] [-t] [-a] [--limit <limit>] [--sort-by <attribute>] [--reverse] [--raw] [--csv] [--csv-sep <separator>] [host]'),
@@ -401,6 +449,9 @@ cmd_help = {
     'list_users'   : {
                     '_cmd_usage_help' : _('Usage: otpme-host list_users [--return-type <type>] {host}'),
                     'cmd'   :   '--return-type :"return_type": [|object|]',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                       : _('List users.'),
                                     '--return-type'             : _('Attribute to return.'),
@@ -409,6 +460,9 @@ cmd_help = {
     'list_tokens'   : {
                     '_cmd_usage_help' : _('Usage: otpme-host list_tokens [--return-type <type>] [--token-types <hotp,totp>] {host}'),
                     'cmd'   :   '--return-type :"return_type": --token-types :[token_types]: [|object|]',
+                    'ovals' :   {
+                                'return_type'   : ['rel_path', 'read_oid', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                   : _('List assigned tokens.'),
                                     '--return-type'             : _('Attribute to return.'),
@@ -494,6 +548,9 @@ cmd_help = {
     'list_sync_users'   : {
                     '_cmd_usage_help' : _('Usage: otpme-host list_sync_users [--return-type <type>] {host}'),
                     'cmd'   :   '--return-type :"return_type": [|object|]',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                       : _('List sync users.'),
                                     '--return-type'             : _('Attribute to return.'),
@@ -503,6 +560,9 @@ cmd_help = {
     'list_sync_groups'   : {
                     '_cmd_usage_help' : _('Usage: otpme-host list_sync_groups [--return-type <type>] {host}'),
                     'cmd'   :   '--return-type :"return_type": [|object|]',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                       : _('List sync groups.'),
                                     '--return-type'             : _('Attribute to return.'),
@@ -512,6 +572,9 @@ cmd_help = {
     'list_sync_roles'   : {
                     '_cmd_usage_help' : _('Usage: otpme-host list_sync_roles [--return-type <type>] {host}'),
                     'cmd'   :   '--return-type :"return_type": [|object|]',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                       : _('List sync roles.'),
                                     '--return-type'             : _('Attribute to return.'),
@@ -729,19 +792,19 @@ cmd_help = {
                                 },
                 },
 
-    'enable_sync_groups'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-host enable_sync_groups {host}'),
+    'enable_sync_users'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-host enable_sync_users {host}'),
                     'cmd'   :   '<|object|>',
                     '_help' :   {
-                                    'cmd'                   : _('Enable sync groups.'),
+                                    'cmd'                   : _('Sync the sync users, without their tokens.'),
                                 },
                 },
 
-    'disable_sync_groups'    : {
-                    '_cmd_usage_help' : _('Usage: otpme-host disable_sync_groups {host}'),
+    'disable_sync_users'    : {
+                    '_cmd_usage_help' : _('Usage: otpme-host disable_sync_users {host}'),
                     'cmd'   :   '<|object|>',
                     '_help' :   {
-                                    'cmd'                   : _('Disable sync groups.'),
+                                    'cmd'                   : _('Stop syncing the sync users.'),
                                 },
                 },
 

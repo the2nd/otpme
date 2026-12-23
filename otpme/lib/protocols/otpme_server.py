@@ -278,6 +278,11 @@ class OTPmeServer1(object):
             self.preauth_status = True
             # No encryption in API mode
             self.encrypt_session = False
+        # What the protocol handler wants. The client says in its
+        # preauth_check if it encrypts, and may only ask for more: a
+        # recorded preauth sent again without encryption would get
+        # around everything bound to the session key.
+        self.require_encryption = self.encrypt_session
 
         # Make sure we got a client certificate.
         if self.require_client_cert and not self.peer_cert:
@@ -567,6 +572,25 @@ class OTPmeServer1(object):
 
     def _end_host_auth(self, command, command_args, auth_status, auth_response):
         """ Override in protocol handler. """
+        pass
+
+    def get_encrypt_session(self, command_args):
+        """ If the client of a preauth_check wants the session encrypted.
+        It may ask for more than the protocol handler wants, never for
+        less (require_encryption). """
+        try:
+            encrypt_session = command_args['encrypt_session']
+        except KeyError:
+            encrypt_session = False
+        if self.require_encryption and not encrypt_session:
+            msg = _("This daemon only takes encrypted sessions.")
+            raise OTPmeException(msg)
+        return encrypt_session
+
+    def _host_auth_check(self, command_args):
+        """ Override in protocol handler: raise to refuse a peer whose
+        host key was verified. command_args are those of the last
+        auth_host request, the one with the client response. """
         pass
 
     def _start_user_auth(self, command, command_args, **kwargs):
@@ -870,9 +894,11 @@ class OTPmeServer1(object):
                 log_msg = log_msg.format(client=self.client_name)
                 self.logger.debug(log_msg)
             try:
-                self.encrypt_session = command_args['encrypt_session']
-            except KeyError:
-                self.encrypt_session = False
+                self.encrypt_session = self.get_encrypt_session(command_args)
+            except OTPmeException as e:
+                status = False
+                message = str(e)
+                return self.build_response(status, message)
             try:
                 enc_key = command_args['enc_key']
             except KeyError:
@@ -2045,6 +2071,15 @@ class OTPmeServer1(object):
                 self.logger.warning(log_msg)
                 raise OTPmeException("AUTH_FAILED")
 
+            # What the protocol handler wants on top of the host key.
+            try:
+                self._host_auth_check(command_args)
+            except Exception as e:
+                log_msg = _("Host auth check failed: {peer_name}: {error}", log=True)[1]
+                log_msg = log_msg.format(peer_name=self.peer.name, error=e)
+                self.logger.warning(log_msg)
+                raise OTPmeException("AUTH_FAILED") from e
+
             log_msg = _("Peer response verification successful: {peer_name}", log=True)[1]
             log_msg = log_msg.format(peer_name=self.peer.name)
             if config.debug_level("host_auth") > 0:
@@ -2366,9 +2401,13 @@ class OTPmeServer1(object):
                 msg = _("Unable to load user public key: {e}")
                 msg = msg.format(e=e)
                 raise OTPmeException(msg) from e
-            # Verify signature.
+            # Verify signature. It is over the SOTP bound to this
+            # connection: a node could pass on a signature of the bare
+            # SOTP to any other node of the site. bind_challenge() raises
+            # without a session key.
             try:
-                verify_status = key.verify(sotp_signature, password)
+                sign_data = bind_challenge(password, self.session_key)
+                verify_status = key.verify(sotp_signature, sign_data)
             except Exception as e:
                 msg = _("Invalid SOTP signature: {e}")
                 msg = msg.format(e=e)

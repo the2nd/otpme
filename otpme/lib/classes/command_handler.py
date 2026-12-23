@@ -5860,8 +5860,19 @@ class CommandHandler(object):
             msg = msg.format(e=e)
             raise OTPmeException(msg) from e
 
-        # Update host cert in files.
-        host.update_data(host_cert=host_cert)
+        # A renewal by hostd that was under way is overtaken by this one:
+        # the node revoked its certificate. Kept, it would be taken in
+        # place of ours (host_cert_renew.pick_pair()).
+        from otpme.lib import host_cert_renew
+        renew_paths = host_cert_renew.get_paths()
+        for x_file in (renew_paths['new_cert'], renew_paths['new_key']):
+            if os.path.exists(x_file):
+                os.remove(x_file)
+
+        # Update host cert in files. The key with it: where a renewal
+        # with a new key was under way, it is that key the request was
+        # made with, and key.pem still has the old one.
+        host.update_data(host_cert=host_cert, host_key=host_key)
 
         # We need to reload daemon and agent after renewing key.
         self.handle_command(command="controld", command_line=["reload"])

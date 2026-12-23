@@ -29,6 +29,7 @@ from otpme.lib.classes.device import OTPmeDevice
 from otpme.lib.classes.otpme_host import OTPmeHost
 from otpme.lib.classes.otpme_object import name_len_setter
 from otpme.lib.protocols.utils import register_commands
+from otpme.lib.host_cert_renew import HOST_CERT_RENEW
 
 from otpme.lib.classes.otpme_host import \
                     get_acls as _get_acls
@@ -98,11 +99,11 @@ write_value_acls = {
                                 "dynamic_group",
                             ],
                 "enable"    : [
-                                "sync_groups",
+                                "sync_users",
                                 "sync_by_login_token",
                             ],
                 "disable"   : [
-                                "sync_groups",
+                                "sync_users",
                                 "sync_by_login_token",
                              ],
             }
@@ -580,18 +581,18 @@ commands = {
                     },
                 },
             },
-    'enable_sync_groups'   : {
+    'enable_sync_users'   : {
             'default'    : {
                 'exists'    : {
-                    'method'            : 'enable_sync_groups',
+                    'method'            : 'enable_sync_users',
                     'job_type'          : 'thread',
                     },
                 },
             },
-    'disable_sync_groups'   : {
+    'disable_sync_users'   : {
             'default'    : {
                 'exists'    : {
-                    'method'            : 'disable_sync_groups',
+                    'method'            : 'disable_sync_users',
                     'job_type'          : 'thread',
                     },
                 },
@@ -1062,6 +1063,7 @@ def register():
                                     default_value=64,
                                     setter=name_len_setter,
                                     object_types=['site', 'unit'])
+    register_cert_renew_parameters()
     register_hooks()
     register_backend()
     register_template()
@@ -1106,6 +1108,60 @@ def register():
     config.register_recursive_default_acl("site", "+host")
     config.register_default_acl("unit", "+host")
     config.register_recursive_default_acl("unit", "+host")
+
+def register_cert_renew_parameters():
+    """ How long a host certificate is good and when it is renewed, see
+    host_cert_renew.py. Read on the node, from the host object up to the
+    site: the host is told, it does not decide. """
+    object_types = ['site', 'unit', 'host']
+    def make_time_setter(error_msg):
+        def time_setter(value, **kwargs):
+            from otpme.lib.humanize import units
+            try:
+                value = units.time2int(value, time_unit="s")
+            except Exception as err:
+                raise ValueError(error_msg) from err
+            if value < 86400:
+                msg = _("The lowest value is one day.")
+                raise ValueError(msg)
+            return value
+        return time_setter
+    def time_getter(value, **kwargs):
+        from otpme.lib.humanize import units
+        return units.int2time(value, time_unit="s")[0]
+    # Unset, a host certificate is good for default_host_validity days.
+    config.register_config_parameter(name="host_cert_valid",
+                                    ctype=int,
+                                    setter=make_time_setter(_("Invalid host certificate validity.")),
+                                    getter=time_getter,
+                                    object_types=object_types)
+    config.register_config_parameter(name="host_cert_renew",
+                                    ctype=int,
+                                    setter=make_time_setter(_("Invalid host certificate renew time.")),
+                                    getter=time_getter,
+                                    default_value=HOST_CERT_RENEW,
+                                    object_types=object_types)
+    config.register_config_parameter(name="host_cert_key_renew",
+                                    ctype=bool,
+                                    default_value=False,
+                                    object_types=object_types)
+    # A day every host certificate made before it is renewed on, see
+    # host_cert_renew.renew_due(). Written like a date of otpme-inventory
+    # and kept as the start of that day.
+    def renew_at_setter(value, **kwargs):
+        from otpme.lib.inventory import parse_date
+        try:
+            return parse_date(str(value))
+        except Exception as err:
+            raise ValueError(str(err)) from err
+    def renew_at_getter(value, **kwargs):
+        import time
+        return time.strftime("%Y-%m-%d", time.localtime(int(value)))
+    config.register_config_parameter(name="host_cert_renew_at",
+                                    ctype=int,
+                                    setter=renew_at_setter,
+                                    getter=renew_at_getter,
+                                    object_types=object_types)
 
 def register_template():
     config.register_object_template("host", HOST_TEMPLATE)
@@ -1173,8 +1229,8 @@ def register_hooks():
     config.register_auth_on_action_hook("host", "remove_sync_group")
     config.register_auth_on_action_hook("host", "add_sync_role")
     config.register_auth_on_action_hook("host", "remove_sync_role")
-    config.register_auth_on_action_hook("host", "enable_sync_groups")
-    config.register_auth_on_action_hook("host", "disable_sync_groups")
+    config.register_auth_on_action_hook("host", "enable_sync_users")
+    config.register_auth_on_action_hook("host", "disable_sync_users")
     config.register_auth_on_action_hook("host", "enable_sync_by_login_token")
     config.register_auth_on_action_hook("host", "disable_sync_by_login_token")
     config.register_auth_on_action_hook("host", "set_config_parameter")
@@ -1196,9 +1252,10 @@ def register_backend():
         return backend.rebuild_object_index("host", objects, after)
     # Register object to config.
     # Version 2: the public key is in the index, see
-    # OTPmeHost.upgrade_to_2().
+    # OTPmeHost.upgrade_to_2(). Version 4: SYNC_USERS_ENABLED, see
+    # Host.upgrade_to_4().
     config.register_object_type(object_type="host",
-                            version=3,
+                            version=4,
                             tree_object=True,
                             uniq_name=True,
                             add_after=["node"],
@@ -1289,8 +1346,11 @@ class Host(OTPmeHost, OTPmeDevice):
 
         self.logins_limited = True
         self.sync_by_login_token = True
-        self.sync_groups_enabled = False
+        self.sync_users_enabled = False
         self.mac_address = None
+        # The certificate signed for the host and not yet confirmed by
+        # it, see host_cert_renew.py.
+        self.pending_cert = None
 
         self.handle_cert_loading = True
         self.handle_key_loading = True
@@ -1373,8 +1433,8 @@ class Host(OTPmeHost, OTPmeDevice):
                                                         'required'  : False,
                                                     },
 
-                        'SYNC_GROUPS_ENABLED'      : {
-                                                        'var_name'  : 'sync_groups_enabled',
+                        'SYNC_USERS_ENABLED'       : {
+                                                        'var_name'  : 'sync_users_enabled',
                                                         'type'      : bool,
                                                         'required'  : False,
                                                     },
@@ -1382,6 +1442,12 @@ class Host(OTPmeHost, OTPmeDevice):
                                                         'var_name'  : 'sync_by_login_token',
                                                         'type'      : bool,
                                                         'required'  : False,
+                                                    },
+                        'PENDING_CERT'              : {
+                                                        'var_name'  : 'pending_cert',
+                                                        'type'      : str,
+                                                        'required'  : False,
+                                                        'encoding'  : 'BASE64',
                                                     },
                         }
 
@@ -1418,13 +1484,16 @@ class Host(OTPmeHost, OTPmeDevice):
                 valid_object_types = sync_params['valid_object_types']
                 if "accessgroup" not in valid_object_types:
                     valid_object_types.append("accessgroup")
-        # Sync token/users by login token: only the ones that can log in
-        # here. With logins limited those assigned to the host (directly
-        # or via roles), otherwise those of the REALM accessgroup. Without
-        # it all users and tokens are synced.
+        # The users this host only has to know, without their tokens.
+        sync_user_uuids = []
+        # Sync token/users by login token: only the ones that may log in
+        # here. With logins limited the tokens assigned to the host
+        # (directly or via roles), otherwise these and the tokens of the
+        # REALM accessgroup. Without it all users and tokens are synced,
+        # and the sync users would add nothing to that.
         if self.sync_by_login_token:
-            # Taken out of the full sync in both cases, or the selection
-            # below would be covered by it.
+            # Taken out of the full sync, or the selection below would be
+            # covered by it.
             try:
                 sync_object_types.remove("user")
             except ValueError:
@@ -1457,10 +1526,6 @@ class Host(OTPmeHost, OTPmeDevice):
                 user_uuids += realm_access_group.get_token_users(include_roles=True,
                                                                 skip_disabled=False,
                                                                 return_type="uuid")
-            # Get users to sync from host.
-            user_uuids += self.get_sync_users(include_roles=True,
-                                            skip_disabled=False,
-                                            return_type="uuid")
             # Get token users to sync from host.
             user_uuids += self.get_token_users(include_roles=True,
                                             skip_disabled=False,
@@ -1469,53 +1534,8 @@ class Host(OTPmeHost, OTPmeDevice):
             token_uuids += self.get_tokens(include_roles=True,
                                         skip_disabled=False,
                                         return_type="uuid")
-
-        # Sync users by sync groups.
-        if self.sync_groups_enabled:
-            try:
-                sync_object_types.remove("user")
-            except ValueError:
-                pass
-            checksum_only_types.append("user")
-            try:
-                sync_object_types.remove("token")
-            except ValueError:
-                pass
-            checksum_only_types.append("token")
-            for group_uuid in self.sync_groups:
-                x_group = backend.get_object(uuid=group_uuid)
-                if not x_group:
-                    continue
-                # Get users.
-                user_uuids += x_group.get_sync_users(include_roles=True,
-                                                    skip_disabled=False,
-                                                    return_type="uuid")
-                # Get token users.
-                user_uuids += x_group.get_token_users(include_roles=True,
-                                                    skip_disabled=False,
-                                                    return_type="uuid")
-                # Get tokens
-                token_uuids += x_group.get_tokens(include_roles=True,
-                                                skip_disabled=False,
-                                                return_type="uuid")
-                # Get default group users.
-                user_uuids += x_group.default_group_users
-
-        # The users of the sync roles, e.g. the members of a password
-        # store, whose public keys this host needs. Outside the two
-        # blocks above because it counts in both, and only the users:
-        # a role here says who the host knows, not who may log in, which
-        # is what the roles and tokens of the host say.
-        for role_uuid in self.sync_roles:
-            x_role = backend.get_object(uuid=role_uuid)
-            if not x_role:
-                continue
-            user_uuids += x_role.get_sync_users(include_roles=True,
-                                                skip_disabled=False,
-                                                return_type="uuid")
-            user_uuids += x_role.get_token_users(include_roles=True,
-                                                skip_disabled=False,
-                                                return_type="uuid")
+            if self.sync_users_enabled:
+                sync_user_uuids = self.get_sync_user_uuids()
 
         # Check for admin user/token to sync.
         admin_user = None
@@ -1532,12 +1552,17 @@ class Host(OTPmeHost, OTPmeDevice):
                     token_uuids.remove(admin_token.uuid)
                 except ValueError:
                     pass
+                sync_user_uuids = [x for x in sync_user_uuids
+                                    if x != admin_user.uuid]
             else:
                 if admin_user.uuid not in user_uuids:
                     user_uuids.append(admin_user.uuid)
                 if admin_token.uuid not in token_uuids:
                     token_uuids.append(admin_token.uuid)
 
+        # The default tokens of the users who may log in, and the
+        # destinations of their link tokens. Not of the sync users: no
+        # token of theirs comes to the host.
         return_attributes = ['default_token']
         result = backend.search(object_type="user",
                                 attribute="uuid",
@@ -1554,6 +1579,7 @@ class Host(OTPmeHost, OTPmeDevice):
         if result:
             token_uuids += result
 
+        user_uuids += sync_user_uuids
         if user_uuids:
             include_uuids['user'] = list(set(user_uuids))
         if token_uuids:
@@ -1564,6 +1590,189 @@ class Host(OTPmeHost, OTPmeDevice):
         sync_params['object_types'] = sync_object_types
         sync_params['checksum_only_types'] = checksum_only_types
         return sync_params
+
+    def get_sync_user_uuids(self):
+        """ The sync users of this host: the users it only has to know,
+        e.g. the owner of a file or the member of a password store whose
+        public key it needs. Only the users, so they do not log in here
+        by this. Who may log in is what the tokens and roles of the host
+        and the REALM accessgroup say, see get_sync_parameters(). """
+        user_uuids = []
+        # The sync users of the host and of its roles.
+        user_uuids += self.get_sync_users(include_roles=True,
+                                        skip_disabled=False,
+                                        return_type="uuid")
+        for group_uuid in self.sync_groups:
+            x_group = backend.get_object(uuid=group_uuid)
+            if not x_group:
+                continue
+            # The sync users of the group and of its roles.
+            user_uuids += x_group.get_sync_users(include_roles=True,
+                                                skip_disabled=False,
+                                                return_type="uuid")
+            # The owners of its tokens.
+            user_uuids += x_group.get_token_users(include_roles=True,
+                                                skip_disabled=False,
+                                                return_type="uuid")
+            # The users whose default group it is.
+            user_uuids += x_group.default_group_users
+        for role_uuid in self.sync_roles:
+            x_role = backend.get_object(uuid=role_uuid)
+            if not x_role:
+                continue
+            # The sync users of the role and the owners of its tokens,
+            # also those of the roles in it.
+            user_uuids += x_role.get_sync_users(include_roles=True,
+                                                skip_disabled=False,
+                                                return_type="uuid")
+            user_uuids += x_role.get_token_users(include_roles=True,
+                                                skip_disabled=False,
+                                                return_type="uuid")
+        return user_uuids
+
+    def upgrade_to_4(self, object_config):
+        """ Version 4: SYNC_GROUPS_ENABLED is SYNC_USERS_ENABLED. It
+        switches all sync users on and off now, not only those of the
+        sync groups, see get_sync_parameters(). """
+        try:
+            enabled = object_config.pop('SYNC_GROUPS_ENABLED')
+        except KeyError:
+            return
+        object_config['SYNC_USERS_ENABLED'] = enabled
+
+    def downgrade_to_3(self, object_config):
+        """ A peer of version 3 knows the old name. """
+        try:
+            enabled = object_config.pop('SYNC_USERS_ENABLED')
+        except KeyError:
+            return
+        object_config['SYNC_GROUPS_ENABLED'] = enabled
+
+    def get_cert_renew_settings(self):
+        """ host_cert_renew (seconds), host_cert_key_renew and
+        host_cert_renew_at (timestamp or None), as they are for this
+        host. """
+        cert_renew = self.get_config_parameter("host_cert_renew",
+                                                apply_getter=False)
+        if cert_renew is None:
+            cert_renew = HOST_CERT_RENEW
+        key_renew = self.get_config_parameter("host_cert_key_renew")
+        renew_at = self.get_config_parameter("host_cert_renew_at",
+                                            apply_getter=False)
+        if renew_at is not None:
+            renew_at = int(renew_at)
+        return int(cert_renew), bool(key_renew), renew_at
+
+    def get_cert_renew_status(self):
+        """ What syncd tells the host on get_cert_renew. The fingerprints
+        let a host that cannot confirm see what the node holds. """
+        from otpme.lib import host_cert_renew
+        cert_renew, \
+        key_renew, \
+        renew_at = self.get_cert_renew_settings()
+        renew = False
+        if self.cert:
+            renew = host_cert_renew.renew_due(self.cert, cert_renew,
+                                            renew_at=renew_at)
+        status = {
+                'renew'         : renew,
+                'key_renew'     : key_renew,
+                'cert_fp'       : host_cert_renew.fingerprint(self.cert),
+                'pending_fp'    : host_cert_renew.fingerprint(self.pending_cert),
+                }
+        return status
+
+    def _revoke_pending_cert(self, callback: JobCallback=default_callback):
+        """ Revoke the pending certificate, it is of no use any more. """
+        if not self.pending_cert:
+            return
+        pending_cert = self.pending_cert
+        self.pending_cert = None
+        self._cache(callback=callback)
+        if self.revoke_issued_cert(pending_cert, callback=callback):
+            return
+        log_msg = _("Unable to revoke pending certificate of host: {host}", log=True)[1]
+        log_msg = log_msg.format(host=self.fqdn)
+        logger.warning(log_msg)
+
+    @object_lock(full_lock=True)
+    @backend.transaction
+    def request_renew_cert(
+        self,
+        cert_req: str,
+        callback: JobCallback=default_callback,
+        **kwargs,
+        ):
+        """ Step 1 of the renewal by the host, see host_cert_renew.py:
+        sign the request and keep the certificate as pending. The old one
+        stays good. """
+        from otpme.lib import host_cert_renew
+        from otpme.lib.host_cert_renew import CertRenewRefused
+        if not self.enabled:
+            raise CertRenewRefused(host_cert_renew.CERT_HOST_DISABLED)
+        cert_renew, \
+        key_renew, \
+        renew_at = self.get_cert_renew_settings()
+        action = host_cert_renew.check_request(fqdn=self.fqdn,
+                                            cert_req=cert_req,
+                                            current_cert=self.cert,
+                                            pending_cert=self.pending_cert,
+                                            renew=cert_renew,
+                                            key_renew=key_renew,
+                                            renew_at=renew_at)
+        if action == "pending":
+            return self.pending_cert
+        # Another request: the certificate of the last one is not wanted.
+        self._revoke_pending_cert(callback=callback)
+        site = backend.get_object(object_type="site", uuid=config.site_uuid)
+        site_ca = backend.get_object(object_type="ca", uuid=site.ca)
+        if not site_ca:
+            raise CertRenewRefused(host_cert_renew.CERT_RENEW_FAILED,
+                                    _("Problem loading site CA."))
+        cert, \
+        key = site_ca.create_host_cert(cn=self.fqdn,
+                                    host_type=self.type,
+                                    valid=self.get_cert_validity(),
+                                    cert_req=cert_req,
+                                    verify_acls=False,
+                                    callback=callback)
+        self.pending_cert = cert
+        self._cache(callback=callback)
+        return cert
+
+    @object_lock(full_lock=True)
+    @backend.transaction
+    def confirm_renew_cert(
+        self,
+        cert: str,
+        callback: JobCallback=default_callback,
+        **kwargs,
+        ):
+        """ Step 2: the host showed the pending certificate as its TLS
+        client certificate (<cert>). It is now the one of the host, and
+        the old one is revoked.
+
+        A certificate that already is the one of the host is confirmed
+        again: the host stopped before the answer arrived. Also when the
+        host was disabled since, it was confirmed before that. """
+        from otpme.lib import host_cert_renew
+        from otpme.lib.host_cert_renew import CertRenewRefused
+        action = host_cert_renew.check_confirm(current_cert=self.cert,
+                                            pending_cert=self.pending_cert,
+                                            peer_cert=cert)
+        if action == "done":
+            return True
+        if not self.enabled:
+            raise CertRenewRefused(host_cert_renew.CERT_HOST_DISABLED)
+        old_cert = self.cert
+        self.cert = self.pending_cert
+        self.pending_cert = None
+        self._cache(callback=callback)
+        if not self.revoke_issued_cert(old_cert, callback=callback):
+            log_msg = _("Unable to revoke old certificate of host: {host}", log=True)[1]
+            log_msg = log_msg.format(host=self.fqdn)
+            logger.warning(log_msg)
+        return True
 
     @check_acls(['enable:sync_by_login_token'])
     @object_lock()
@@ -1835,12 +2044,12 @@ class Host(OTPmeHost, OTPmeDevice):
         self.del_index('sync_role', role_uuid)
         return self._cache(callback=callback)
 
-    @check_acls(['enable:sync_groups'])
+    @check_acls(['enable:sync_users'])
     @object_lock()
     @backend.transaction
     @audit_log()
-    @object_changelog("enable sync groups")
-    def enable_sync_groups(
+    @object_changelog("enable sync users")
+    def enable_sync_users(
         self,
         force: bool=False,
         run_policies: bool=True,
@@ -1848,11 +2057,11 @@ class Host(OTPmeHost, OTPmeDevice):
         _caller: str="API",
         **kwargs,
         ):
-        """ Enable sync groups. """
-        if self.sync_groups_enabled:
+        """ Sync the sync users as well, see get_sync_parameters(). """
+        if self.sync_users_enabled:
             return callback.error(_("Already enabled."))
 
-        msg = _("Enable sync groups for host '{host_name}'?: ")
+        msg = _("Enable sync users for host '{host_name}'?: ")
         msg = msg.format(host_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -1862,20 +2071,20 @@ class Host(OTPmeHost, OTPmeDevice):
                 self.run_policies("modify",
                                 callback=callback,
                                 _caller=_caller)
-                self.run_policies("enable_sync_groups",
+                self.run_policies("enable_sync_users",
                                 callback=callback,
                                 _caller=_caller)
             except Exception as e:
                 return callback.error()
-        self.sync_groups_enabled = True
+        self.sync_users_enabled = True
         return self._cache(callback=callback)
 
-    @check_acls(['disable:sync_groups'])
+    @check_acls(['disable:sync_users'])
     @object_lock()
     @backend.transaction
     @audit_log()
-    @object_changelog("disable sync groups")
-    def disable_sync_groups(
+    @object_changelog("disable sync users")
+    def disable_sync_users(
         self,
         force: bool=False,
         run_policies: bool=True,
@@ -1883,11 +2092,11 @@ class Host(OTPmeHost, OTPmeDevice):
         _caller: str="API",
         **kwargs,
         ):
-        """ Disable sync groups. """
-        if not self.sync_groups_enabled:
+        """ Stop syncing the sync users. The lists stay as they are. """
+        if not self.sync_users_enabled:
             return callback.error(_("Already disabled."))
 
-        msg = _("Disable sync groups for host '{host_name}'?: ")
+        msg = _("Disable sync users for host '{host_name}'?: ")
         msg = msg.format(host_name=self.name)
         if not self.ask_change_confirmation(msg, force=force, callback=callback):
             return callback.abort()
@@ -1897,12 +2106,12 @@ class Host(OTPmeHost, OTPmeDevice):
                 self.run_policies("modify",
                                 callback=callback,
                                 _caller=_caller)
-                self.run_policies("disable_sync_groups",
+                self.run_policies("disable_sync_users",
                                 callback=callback,
                                 _caller=_caller)
             except Exception as e:
                 return callback.error()
-        self.sync_groups_enabled = False
+        self.sync_users_enabled = False
         return self._cache(callback=callback)
 
     @cli.check_rapi_opts()
@@ -2212,7 +2421,7 @@ class Host(OTPmeHost, OTPmeDevice):
         lines.append(f'PUBLIC_KEY="{public_key}"')
 
         lines.append(f'SYNC_BY_LOGIN_TOKEN="{self.sync_by_login_token}"')
-        lines.append(f'SYNC_GROUPS_ENABLED="{self.sync_groups_enabled}"')
+        lines.append(f'SYNC_USERS_ENABLED="{self.sync_users_enabled}"')
         if self.verify_acl("view:sync_groups") \
         or self.verify_acl("add:sync_group") \
         or self.verify_acl("remove:sync_group"):

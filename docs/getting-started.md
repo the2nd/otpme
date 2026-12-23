@@ -42,7 +42,10 @@ node1          A   192.168.1.1
 node2          A   192.168.1.2
 mgmt           A   192.168.1.100
 sso            A   192.168.1.100
+rest           A   192.168.1.100
 ```
+
+`rest` is the name of the REST API (chapter 38).
 
 `node1`, `node2` etc. must match the hostnames and IPs of your actual nodes.
 
@@ -2607,7 +2610,15 @@ id: 'alice': no such user
 ### Controlling Which Users Are Synced
 
 Without unlimiting logins, there are several ways to bring users to a host.
-They do not let the users log in.
+These users are sync users: they come without their tokens, so they cannot
+log in. A host takes sync users only after `enable_sync_users`. Leave it on
+for `host1`, chapter 34 needs it again:
+
+```console
+# Let host1 take sync users.
+dave@host1:~$ otpme-host enable_sync_users host1
+Enable sync users for host 'host1'?: y
+```
 
 A single user:
 
@@ -2672,10 +2683,6 @@ Adding user user|otpme.org/munich/management/users/user2 to group sync-users.
 dave@host1:~$ otpme-host add_sync_group host1 sync-users
 Add sync group 'sync-users' to host 'host1'?: y
 
-# Start reading the sync groups of the host.
-dave@host1:~$ otpme-host enable_sync_groups host1
-Enable sync groups for host 'host1'?: y
-
 # Get the users.
 root@host1:~# otpme-tool sync
 Command queued: sync_objects
@@ -2686,9 +2693,9 @@ Command queued: sync_ssh_authorized_keys
 root@host1:~# id user2
 uid=80001(user2) gid=70002(management) groups=70002(management),70000(realmusers),70001(munich),70003(employees)
 
-# Stop reading the sync groups.
-dave@host1:~$ otpme-host disable_sync_groups host1
-Disable sync groups for host 'host1'?: y
+# Remove the group from the list again.
+dave@host1:~$ otpme-host remove_sync_group host1 sync-users
+Remove sync group 'sync-users' from host 'host1'?: y
 
 # Sync again, so the test users leave the host.
 root@host1:~# otpme-tool sync
@@ -2698,10 +2705,11 @@ Command queued: sync_ssh_authorized_keys
 ```
 
 A role with sync users (`otpme-role add_sync_user`) brings them only to hosts
-that have this role with `add_role`, and `add_role` also lets its tokens log
-in. If you use sync groups, you can turn off `sync_by_login_token`. Then only
-the groups decide, so dave and joe must be in one. Do not do this on `host1`
-now.
+that have this role with `add_role` and take sync users. `add_role` also lets
+the tokens of the role log in.
+
+Turning off `sync_by_login_token` brings every user and token of the realm to
+the host. Sync users then make no difference.
 
 ## 20. Offline Logins
 
@@ -4935,6 +4943,29 @@ dave@host1:~$ otpme-host config host1 vlans guests
 dave@host1:~$ otpme-vlan add_acl guests role management-admin assign
 Add ACL 'assign' to vlan 'guests'?: y
 ```
+
+The members are kept on the VLAN, not on the role or the token. To see from
+the other side where a role or a token is in, use the `find_` commands. They
+show only what the object itself is put into: the token of alice is in
+`guests` through its role, not on its own. So ask the token for its roles, and
+the roles for their VLANs:
+
+```console
+# Show the VLANs the role wlan-user is in.
+dave@host1:~$ otpme-role find_vlans wlan-user
+guests
+
+# The token of alice is in no VLAN on its own. This shows nothing.
+dave@host1:~$ otpme-token find_vlans alice/notebook-wlan
+
+# Show the roles of the token.
+dave@host1:~$ otpme-token find_roles alice/notebook-wlan
+wlan-user
+```
+
+`find_clients`, `find_hosts` and `find_nodes` work the same way, for tokens
+and roles. Each needs the ACL `find:<type>s` on the token or the role, e.g.
+`find:vlans`.
 
 With a second site, an object can name one VLAN per site, as `<site>/<vlan>`.
 The site that answers the RADIUS request decides with its parameter
@@ -7461,8 +7492,9 @@ OTPme first shows who comes in (`+`) and who goes (`-`), then the data your
 key signs.
 
 The host must know the members to write down their keys. A sync role brings
-the users of a role to the host, without allowing them to log in. For a role
-of another site use `<site>/<role>`:
+the users of a role to the host, without allowing them to log in. It counts
+only on a host that takes sync users; `host1` does since chapter 19
+(`enable_sync_users`). For a role of another site use `<site>/<role>`:
 
 ```console
 # Bring the users of the role to host1, without letting them log in.
@@ -8312,13 +8344,450 @@ Both commands print nothing else. `otpme-unit show_config users` then shows
 
 See `otpme-swbundle(1)` for all commands.
 
-## 38. Updating OTPme
+## 38. REST API
+
+The goal of this chapter: an HR program adds the users of `management/users`
+and disables them when they leave, and a web app checks the logins of joe.
+Both talk to OTPme over HTTPS with JSON.
+
+`restd` runs on the master node of the site, on port 2032. A program sends a
+JWT with each request instead of a login. The JWT comes from a token of type
+`jwt`. What the program may do comes from the roles, groups and ACLs of that
+token, like for a user on the command line. A command does over REST what it
+does on the command line. See `otpme-restd(8)` for everything.
+
+### The Name of the API
+
+`init` made the FQDN of the site the name of the REST API too, with a
+certificate of the site CA. Give it a name of its own, as for the management
+and the SSO FQDN in chapter 4. The name needs a DNS record for the floating
+IP (see *Prerequisites*), so a program reaches the master node by it after a
+failover too:
+
+```console
+# Set the name of the REST API, and create its certificate.
+root@node1:~# otpme-site rest_fqdn munich rest.munich.otpme.org
+
+# Let restd load the new certificate. Run this on the master node, only it runs restd.
+root@node1:~# otpme-controld reload restd
+
+# Show the name. site show shows it only when asked for.
+root@node1:~# otpme-site show --fields +rest_fqdn munich
+```
+
+The certificate is made by the CA of the site. A program must trust that CA
+and the CAs above it:
+
+```console
+# Write the CAs a program needs into ca.pem.
+dave@host1:~$ (otpme-ca dump_cert SITE_CA; otpme-ca dump_ca_chain SITE_CA) > ca.pem
+```
+
+With a certificate of a public CA (`otpme-site rest_cert`) a program needs
+none of this.
+
+### A Token for the HR Program
+
+The program gets a user of its own, without a token to log in, and a JWT
+token. `add` shows the JWT once: OTPme keeps only its ID. With `--valid 1Y`
+the JWT works for one year; without it, it works until you make a new one:
+
+```console
+# Add a user for the program, without a default token.
+dave@host1:~$ otpme-user add --no-default-token hr-sync
+
+# Add its JWT token. Keep the JWT for the program.
+dave@host1:~$ otpme-token --type jwt add --valid 1Y hr-sync/rest
+Adding token: rest
+<jwt>
+```
+
+The program should do what joe does in chapter 15: manage the users of
+`management/users`, and nothing outside. So put the token into the role
+`management-admin`. Like every token that manages OTPme, it must also be in
+the access group `MGMT`:
+
+```console
+# Give the token the rights of the role management-admin.
+dave@host1:~$ otpme-role add_token management-admin hr-sync/rest
+Add token 'hr-sync/rest' to role 'management-admin'?: y
+
+# Let the token use the REST API.
+dave@host1:~$ otpme-accessgroup add_token MGMT hr-sync/rest
+Add token 'hr-sync/rest' to accessgroup 'MGMT'?: y
+
+# Check the JWT the way the REST API does.
+dave@host1:~$ otpme-token test hr-sync/rest
+JWT: <jwt>
+JWT verified: hr-sync/rest
+```
+
+The REST API answers a wrong JWT only with 401, it does not say why.
+`otpme-token test` does, e.g. that a newer JWT replaced it or that it ran
+out.
+
+### Requests
+
+The examples use `curl` and `jq`. A short shell function keeps them
+readable: `rest <type>/<command> '<JSON>'` sends the JSON with the JWT, and
+passes more options on to curl:
+
+```console
+dave@host1:~$ JWT='<jwt>'
+dave@host1:~$ API=https://rest.munich.otpme.org:2032/api/v1
+dave@host1:~$ rest() { curl -s --cacert ca.pem -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" -d "$2" "${@:3}" "$API/$1"; }
+```
+
+A command is `POST /api/v1/<type>/<command>`, e.g. `user/add` for
+`otpme-user add`. The object goes in the field `object`. Every other field has
+the name the command line gives the value, not the name of the option:
+`--roles` fills `default_roles`. The OpenAPI document lists all commands with
+their fields. It needs no JWT:
+
+```console
+# List all commands of the API.
+dave@host1:~$ curl -s --cacert ca.pem "$API/openapi.json" | jq -r '.paths | keys[]'
+
+# Show the fields of user/add.
+dave@host1:~$ curl -s --cacert ca.pem "$API/openapi.json" | jq '.paths["/api/v1/user/add"].post.requestBody.content["application/json"].schema.properties | keys'
+```
+
+Add bob to `management/users`, in the group `management` and the role
+`management-user`. A list is a JSON list, not a text with commas. The answer
+has `status`, and in `output` what the command says on the command line:
+
+```console
+# Add the user bob.
+dave@host1:~$ rest user/add '{"object": "management/users/bob", "group": "management", "default_roles": ["management-user"]}' | jq
+```
+
+`--force` is set for every request: there is nobody to answer "Are you
+sure?". A command that still wants to ask something, e.g. for a password, is
+stopped with 409, and nothing is written.
+
+### Data
+
+Commands that list or find objects answer with a JSON list in `data` too.
+`show` gives a JSON object for each row of its table, with the column headers
+as keys. A cell with more values is a list, a cell the token may not see is
+`null`. That is what a program works with:
+
+```console
+# Show the enabled users of the group management, one name a line.
+dave@host1:~$ rest user/show '{"object": "*", "output_fields": "username,group,status", "max_len": 1000}' | jq -r '.data[] | select(.group == "management" and .status == "Enabled") | .username'
+
+# List the tokens in the role management-user. bob/login is there now.
+dave@host1:~$ rest role/list_tokens '{"object": "management-user"}' | jq -r '.data[]'
+```
+
+`show` gives 10 users at most, as on the command line. `max_len` is the size
+limit, as `-z` there. `show` with the name of one object gives its details as
+text, as on the command line.
+
+### Errors
+
+When bob leaves, the program disables the user. The token may not touch a user
+outside `management/users`, and a field the command does not have is refused.
+The HTTP status says what went wrong:
+
+```console
+# Disable bob.
+dave@host1:~$ rest user/disable '{"object": "bob"}' | jq
+
+# dave is not in management/users: refused with 422, output says why.
+dave@host1:~$ rest user/disable '{"object": "dave"}' | jq
+
+# A field user/disable does not have: refused with 400.
+dave@host1:~$ rest user/disable '{"object": "bob", "reason": "left"}' | jq
+{
+  "status": false,
+  "output": "",
+  "error": "Unknown field: reason"
+}
+
+# Show only the HTTP status.
+dave@host1:~$ rest user/disable '{"object": "dave"}' -o /dev/null -w '%{http_code}\n'
+422
+```
+
+| Status | Meaning |
+|---|---|
+| 200 | The command worked. |
+| 400 | The request does not fit the command. |
+| 401 | No valid JWT. |
+| 404 | No such command, or not one the REST API has, or no such object. |
+| 409 | The command wanted to ask something. |
+| 422 | The command failed. `output` says why. |
+| 503 | Not the master node, or the cluster is not ready. |
+
+Not every command is there: keys and everything that shows or sets a secret
+are not. `otpme-restd(8)` lists what is left out.
+
+### A New JWT
+
+A token has one JWT at a time. `gen_jwt` makes a new one, and the old one
+stops working at once. To swap a JWT without a gap, add a second JWT token
+with the same roles, move the program over, then delete the first one:
+
+```console
+# Make a new JWT for the HR program.
+dave@host1:~$ otpme-token gen_jwt --valid 1Y hr-sync/rest
+The old JWT stops working. Generate a new JWT for token 'hr-sync/rest'?: y
+<jwt>
+```
+
+`del_jwt` stops the JWT and keeps the token. Disabling the token or its user
+stops it too.
+
+### Checking Logins
+
+A web app can also check the logins of its users through the REST API, as a
+RADIUS server does. This is a normal auth request, not a login to the API:
+the client of the app decides the access group, and with it the tokens, the
+policies, the failed login count and the session times. Here the app checks
+the PIN and the TOTP of joe (chapter 26):
+
+```console
+# Add the access group of the app.
+dave@host1:~$ otpme-accessgroup add intranet
+
+# Add the client of the app, and connect it to the access group.
+dave@host1:~$ otpme-client add intranet-web
+dave@host1:~$ otpme-client access_group intranet-web intranet
+Change access group of client 'intranet-web' to 'intranet'?: y
+
+# Take requests for this client only from the server of the app, here host1.
+dave@host1:~$ otpme-client add_address intranet-web <address_of_host1>
+
+# Let joe log in with the TOTP token, through a role.
+dave@host1:~$ otpme-role add intranet-user
+dave@host1:~$ otpme-accessgroup add_role intranet intranet-user
+dave@host1:~$ otpme-role add_token intranet-user joe/totp
+```
+
+The app has a JWT token of its own. It needs no rights, only `MGMT`:
+
+```console
+dave@host1:~$ otpme-user add --no-default-token intranet-app
+dave@host1:~$ otpme-token --type jwt add intranet-app/rest
+dave@host1:~$ otpme-accessgroup add_token MGMT intranet-app/rest
+dave@host1:~$ JWT='<jwt_of_intranet-app>'
+```
+
+`auth/verify` takes the user name, the password as the user types it at a
+login prompt, and the client. `otp` is put after the password, so a PIN and
+an OTP can come in two fields. The address of the client is always the address
+the request comes from. The answer has the SLP of the new session:
+
+```console
+# Check the PIN and the OTP of joe.
+dave@host1:~$ rest auth/verify '{"username": "joe", "password": "<pin>", "otp": "<otp>", "client": "intranet-web"}' | jq
+{
+  "status": true,
+  "output": "AUTH_OK_OTP",
+  "data": {
+    "slp": "<slp>"
+  }
+}
+```
+
+A wrong PIN or OTP gives 422 and counts as a failed login. When joe logs out
+of the app, it ends the session with the SLP. This only logs out, it is never
+a login and never a failed one:
+
+```console
+# End the session of joe.
+dave@host1:~$ rest auth/logout '{"username": "joe", "slp": "<slp>", "client": "intranet-web"}' | jq
+{
+  "status": true,
+  "output": "SESSION_LOGOUT_OK"
+}
+```
+
+Tokens a user types work: password, hotp, totp, motp and the script types.
+fido2, ssh and otp_push do not.
+
+## 39. Renewing Certificates
+
+The goal of this chapter: the certificate of the site gets a new end date, and
+the hosts renew their certificates by themselves, on time.
+
+Certificates run out. The certificate of the site is renewed by hand. In
+chapter 1, `--site-valid 3650` made it good for 10 years. A host renews its
+own certificate before it runs out, without anyone doing anything.
+
+### The Certificate of the Site
+
+Look when the certificate of the site runs out, and renew it. `renew_cert`
+makes a new certificate for the key the site has. Nodes and hosts only use
+that key, so they need nothing for it. The site CA, and the certificates of
+nodes and hosts it signed, stay as they are:
+
+```console
+# Show when the certificate of the site runs out.
+dave@host1:~$ otpme-site dump_cert munich | openssl x509 -noout -enddate
+notAfter=<date>
+
+# Renew it for the key the site has.
+dave@host1:~$ otpme-site renew_cert munich
+Renew the certificate of site 'munich'? The key stays: y
+Site certificate renewed. The key stays, nothing else has to be done.
+```
+
+The new certificate is good for 5475 days (15 years). `--valid` takes
+another number of days.
+
+### A New Key for the Site
+
+Do not do this now, it is only described here. Only when the key of the site
+may be known to others, give the site a new key with `--key`. The old
+certificate is revoked. This is more work, because every node and every host
+keeps the certificate of the site it knows, of this site and of the other
+sites. Until it fetches the new one, its logins and connections to `munich`
+fail. So it goes in two steps:
+
+1. Renew the certificate and the key: `otpme-site renew_cert --key munich`.
+   It asks first, and at the end says what has to follow.
+2. On every node and every host, of this site and of the other sites, fetch
+   the new certificate: `otpme-tool sync --request-site-cert sites`.
+
+What else changes with the new key:
+
+- **Encrypted config parameters.** `backup_key`, `backup_repo_password`,
+  `smtp_relay_password`, `push_token_api_key` and `push_token_api_password`
+  are encrypted with the key of the site. `renew_cert --key` encrypts them
+  again with the new key. If one of them cannot be decrypted, nothing is
+  changed.
+- **RADIUS.** Devices that trust the CA of the realm go on working. A device
+  that was told to trust the old certificate itself needs the new one.
+- **JWTs.** A JWT is signed with the key of the site, so every JWT of the site
+  stops working. Make new ones with `otpme-token gen_jwt`, e.g. for the
+  programs of chapter 38.
+- **Requests under way** at that moment (logins, jobs on other sites, backup
+  mounts) fail once. Start them again.
+
+### The Certificates of the Hosts
+
+A host renews its certificate by itself. Once an hour `hostd` asks a node of
+its site whether the certificate is due, and the node decides. Look when the
+certificate of `host1` runs out, or ask the inventory (chapter 36) about all
+hosts:
+
+```console
+# Show when the certificate of host1 runs out.
+root@host1:~# openssl x509 -noout -enddate -in /etc/otpme/ssl/cert.pem
+notAfter=<date>
+
+# Show the hosts whose certificate runs out by the end of 2027.
+dave@host1:~$ otpme-inventory search --cert-valid-until '<=31.12.2027'
+```
+
+Four config parameters of the site say how it goes. Each can also be set on a
+unit or a host:
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `host_cert_valid` | `15Y` | How long a new host certificate is good: at the join, with `otpme-tool renew_cert` and with the renewal by hostd. |
+| `host_cert_renew` | `6M` | How long before its end a host renews its certificate. At most half of the lifetime is used. |
+| `host_cert_key_renew` | off | The host makes a new key with each renewal. |
+| `host_cert_renew_at` | not set | Every host certificate made before this day is renewed. |
+
+Shorter certificates are safer: a stolen one is of use for less time. Let
+them be good for 2 years, renewed 3 months before the end. With
+`host_cert_key_renew` each renewal also brings a new key, so a key is good
+only until the next renewal. That counts where a copy of `/etc/otpme/ssl` may
+be left somewhere, e.g. in an old backup of the host or on a disk that was
+thrown out. The host itself is fine; a host that was broken into needs more
+than a new key.
+
+```console
+# New host certificates are good for 2 years.
+dave@host1:~$ otpme-site config munich host_cert_valid 2Y
+
+# Renew them 3 months before the end.
+dave@host1:~$ otpme-site config munich host_cert_renew 3M
+
+# Make a new key with each renewal.
+dave@host1:~$ otpme-site config munich host_cert_key_renew True
+```
+
+A certificate a host has now keeps its end date until it is renewed. A host
+that is offline the whole time from the start of the renewal until its
+certificate runs out cannot connect any more and must join again. The
+default of 6 months leaves room for a host that is away for a long time.
+
+Renew the certificate of one host now, by hand, on the host:
+
+```console
+# Renew the certificate of host1. OTPme and otpme-agent are reloaded.
+root@host1:~# otpme-tool renew_cert
+```
+
+### Renewing All Host Certificates at Once
+
+`host_cert_valid 2Y` counts only for new certificates. The hosts that joined
+before keep their certificates of 15 years, and with them their keys, until
+these are renewed. To bring them all to the new rules now, renew all host
+certificates at once. `host_cert_renew_at` takes a day: every host certificate
+made before that day is renewed. Today or a day in the past means at the next
+hourly check of `hostd`, a day still to come means on that day. With
+`host_cert_key_renew` set above, the hosts get new keys too:
+
+```console
+# Renew every host certificate made before today.
+dave@host1:~$ otpme-site config munich host_cert_renew_at $(date +%F)
+```
+
+The renewal goes in two steps, so a host always has a good certificate:
+
+1. The host sends a certificate request. The node signs it and keeps the new
+   certificate as pending. The host writes it to
+   `/etc/otpme/ssl/cert-new.pem`. The old certificate stays good.
+2. The host connects with the new certificate. That shows it has the
+   certificate and its key. Now the node takes the new certificate and revokes
+   the old one. The host writes it to `cert.pem` and removes `cert-new.pem`.
+
+If the host stops in between, `hostd` finishes the renewal when it runs
+again. Watch it on the host:
+
+```console
+# While cert-new.pem is there, a renewal is under way.
+root@host1:~# ls /etc/otpme/ssl/
+
+# hostd logs each renewal that is done.
+root@host1:~# grep "Host certificate renewed" /var/log/otpme/otpme-hostd.log
+```
+
+The inventory shows the new dates after the next report of the host. Then
+remove the day again. It does no harm to keep it, a certificate made on that
+day or later is not renewed again, but a day left behind is easy to forget:
+
+```console
+# Show the hosts that have a certificate from today.
+dave@host1:~$ otpme-inventory search --cert-valid-from ">=$(date +%d.%m.%Y)"
+
+# Remove the day.
+dave@host1:~$ otpme-site config -d munich host_cert_renew_at
+```
+
+Processes of users, `otpme-agent` among them, take the renewed certificate
+with their next connection. See *Certificates and Keys* in `otpme-host(1)` and
+the parameters in `otpme(7)`.
+
+## 40. Updating OTPme
 
 The goal of this chapter: node1 and node2 run a new version of OTPme, and the
 site is brought up to it.
 
 A new version may store objects in another way, or bring config parameters,
 ACLs of the base groups and changes that have to happen once to the site.
+
+Before you update, read the section *Incompatible* in
+[CHANGELOG.md](https://github.com/the2nd/otpme/blob/main/CHANGELOG.md) for
+the new version and for every version between it and the one you run. It
+says when the steps of this chapter are not enough, for example when all
+nodes of a site, or the nodes and the hosts, must be updated together.
+
 While the nodes run different versions, nothing may be changed. So update one
 node after the other in maintenance, and bring the site up to the new version
 with `otpme-site upgrade` when all of them run it.

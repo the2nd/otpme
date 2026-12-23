@@ -25,6 +25,7 @@ except Exception:
     pass
 
 from otpme.lib import oid
+from otpme.lib import sotp
 from otpme.lib import trash
 from otpme.lib import cache
 from otpme.lib import stuff
@@ -153,18 +154,28 @@ class OTPmeClusterP1(OTPmeServer1):
         signal.signal(signal.SIGTERM, self.signal_handler)
         signal.signal(signal.SIGINT, self.signal_handler)
 
-    def _preauth_check(self, preauth_args):
-        """ Do preauth check. """
-        # Try to cluster key.
+    def _host_auth_check(self, command_args):
+        """ Besides its host key the peer proves the cluster key of the
+        site with an OTP of it, bound to the session key of this
+        connection (see OTPmeClient1.authenticate_host()). It comes
+        inside the encrypted session, and the key itself never comes. """
+        # Without a session key there is nothing to bind to, and the
+        # OTP would be good on any connection for a minute.
+        if not self.session_key:
+            msg = _("Cluster connections must be encrypted.")
+            raise OTPmeException(msg)
         try:
-            cluster_key = preauth_args['cluster_key']
+            cluster_sotp = command_args['cluster_sotp']
         except Exception:
-            msg = _("Missing cluster key.")
+            msg = _("Missing cluster OTP.")
             raise OTPmeException(msg) from None
         own_site = backend.get_object(uuid=config.site_uuid)
-        if own_site.cluster_key == cluster_key:
-            return
-        msg = _("Received invalid cluster key.")
+        if own_site.cluster_key:
+            if sotp.verify(password_hash=own_site.cluster_key,
+                            password=cluster_sotp,
+                            cluster_session_key=self.session_key):
+                return
+        msg = _("Received invalid cluster OTP.")
         raise OTPmeException(msg)
 
     def get_master_failover_blockers(self):

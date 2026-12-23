@@ -19,6 +19,42 @@ cmd_help = {
     '_need_command'             : True,
     '_include_global_opts'      : True,
     '_usage_help'               : _("Usage: otpme-accessgroup {command} [accessgroup]"),
+    # The commands of the REST API (restd, see otpme/lib/rest).
+    '_rest_commands'            : [
+                                    'show', 'list', 'add', 'del', 'enable',
+                                    'disable', 'rename', 'move', 'touch',
+                                    'description', 'info', 'show_info',
+                                    'get_config', 'show_config', 'show_oid',
+                                    'show_uuid', 'changelog', 'auto_disable',
+                                    'auto_delete', 'remove_orphans',
+                                    'add_acl', 'del_acl', 'add_policy',
+                                    'remove_policy', 'list_policies',
+                                    'add_role', 'remove_role', 'add_token',
+                                    'remove_token', 'add_host',
+                                    'remove_host', 'add_device',
+                                    'remove_device', 'add_child_group',
+                                    'remove_child_group',
+                                    'add_child_session',
+                                    'remove_child_session',
+                                    'enable_sessions', 'disable_sessions',
+                                    'enable_sotp_signing',
+                                    'disable_sotp_signing',
+                                    'enable_force_sotp_signing',
+                                    'disable_force_sotp_signing',
+                                    'enable_timeout_pass_on',
+                                    'disable_timeout_pass_on',
+                                    'list_auto_remove', 'list_tokens',
+                                    'list_roles', 'list_hosts',
+                                    'list_devices',
+                                ],
+    # The REST commands that answer with a list in "data" too. show: a
+    # dict a row, without an object only (with one it is the config).
+    '_rest_data'                : [
+                                    'show', 'list',
+                                    'list_policies', 'list_tokens',
+                                    'list_roles', 'list_hosts',
+                                    'list_devices',
+                                ],
 
     'show'      : {
                     '_cmd_usage_help' : _('Usage: otpme-accessgroup show [--policy-limit <limit>] [--fields <field1,field2,field3>] [-z <size_limit>] [-a] [--limit <limit>] [--sort-by <attribute>] [--reverse] [--raw] [--csv] [--csv-sep <separator>] [accessgroup]'),
@@ -454,6 +490,9 @@ cmd_help = {
     'list_tokens'   : {
                     '_cmd_usage_help' : _('Usage: otpme-accessgroup list_tokens [--return-type <type>] [--token-types <hotp,totp>] {accessgroup}'),
                     'cmd'   :   '--return-type :"return_type": --token-types :[token_types]: [|object|]',
+                    'ovals' :   {
+                                'return_type'   : ['rel_path', 'read_oid', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                   : _('List assigned tokens.'),
                                     '--return-type'             : _('Attribute to return.'),

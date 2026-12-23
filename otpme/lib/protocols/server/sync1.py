@@ -1012,6 +1012,64 @@ class OTPmeSyncP1(OTPmeServer1):
         self.logger.info(log_msg)
         return True, {'status':True}
 
+    def handle_cert_renew(self, command, command_args):
+        """ A host renews its certificate, see host_cert_renew.py.
+
+        Only a host of our own site: the CA of the site signs it. The
+        host is the one the connection authenticated, it renews nothing
+        but its own certificate. """
+        from otpme.lib import host_cert_renew
+        from otpme.lib.host_cert_renew import CertRenewRefused
+        if self.peer.type != "host":
+            return False, "SYNC_PERMISSION_DENIED"
+        if self.peer.realm_uuid != config.realm_uuid:
+            return False, "SYNC_PERMISSION_DENIED"
+        if self.peer.site_uuid != config.site_uuid:
+            return False, "SYNC_PERMISSION_DENIED"
+        host = backend.get_object(object_type="host", uuid=self.peer.uuid)
+        if not host:
+            return False, "SYNC_UNKNOWN_HOST"
+
+        if command == "get_cert_renew":
+            return True, host.get_cert_renew_status()
+
+        callback = config.get_callback()
+        try:
+            if command == "renew_cert":
+                cert_req = command_args.get('cert_req')
+                if not isinstance(cert_req, str):
+                    raise CertRenewRefused(host_cert_renew.CERT_REQUEST_INVALID)
+                response = host.request_renew_cert(cert_req=cert_req,
+                                                callback=callback)
+                event = "request"
+            else:
+                # The certificate of this connection, not one the host
+                # names: that it can open one with it is the point.
+                peer_cert = (self.peer_cert or {}).get('pem')
+                if not peer_cert:
+                    raise CertRenewRefused(host_cert_renew.CERT_UNKNOWN)
+                if isinstance(peer_cert, bytes):
+                    peer_cert = peer_cert.decode()
+                response = host.confirm_renew_cert(cert=peer_cert,
+                                                callback=callback)
+                event = "confirm"
+            if callback.write_modified_objects() is False:
+                raise CertRenewRefused(host_cert_renew.CERT_RENEW_FAILED)
+        except CertRenewRefused as e:
+            log_msg = _("Host certificate renewal refused: {host}: {code}", log=True)[1]
+            log_msg = log_msg.format(host=self.peer.fqdn, code=e.code)
+            self.logger.warning(log_msg)
+            return False, e.code
+        except Exception as e:
+            log_msg = _("Host certificate renewal failed: {host}: {error}", log=True)[1]
+            log_msg = log_msg.format(host=self.peer.fqdn, error=e)
+            self.logger.critical(log_msg, exc_info=True)
+            return False, host_cert_renew.CERT_RENEW_FAILED
+        finally:
+            callback.release_cache_locks()
+        emit_audit("HostCert", event, actor=self.peer.fqdn)
+        return True, response
+
     def peer_may_report_inventory(self):
         """ Whether the peer may keep its inventory with us.
 
@@ -1707,6 +1765,9 @@ class OTPmeSyncP1(OTPmeServer1):
                         "update_host_inventory",
                         "get_os_packages",
                         "update_os_packages",
+                        "get_cert_renew",
+                        "renew_cert",
+                        "confirm_cert",
                         ]
 
         # Indicates if the command was successful.
@@ -1842,6 +1903,12 @@ class OTPmeSyncP1(OTPmeServer1):
                                     arch=command_args.get('arch'),
                                     set_packages=command_args.get('set_packages'),
                                     del_packages=command_args.get('del_packages'))
+            return self.build_response(status, response)
+
+        # The certificate of the host, see host_cert_renew.py. No object
+        # sync either.
+        if command in ("get_cert_renew", "renew_cert", "confirm_cert"):
+            status, response = self.handle_cert_renew(command, command_args)
             return self.build_response(status, response)
 
         # Before the sync parameters as well: the peer asks about objects

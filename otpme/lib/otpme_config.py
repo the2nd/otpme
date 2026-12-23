@@ -1016,6 +1016,7 @@ class OTPmeConfig(object):
                     'ssod'      : '2029',
                     'idled'     : '2030',
                     'racd'      : '2031',
+                    'restd'     : '2032',
                     }
         self.register_config_var("default_ports", dict, default_ports)
 
@@ -1032,6 +1033,7 @@ class OTPmeConfig(object):
                     'ssod'      : '2029',
                     'idled'     : '2030',
                     'racd'      : '2031',
+                    'restd'     : '2032',
                     }
         self.register_config_var("default_listen_ports", dict, default_listen_ports)
 

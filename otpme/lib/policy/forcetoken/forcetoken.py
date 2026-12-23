@@ -49,7 +49,8 @@ REGISTER_AFTER = []
 # The pass types of the token types (self.pass_type of each token class,
 # kept in step by tests/unit/test_forcetoken_types.py). A script token
 # has its token type as pass type. A link token is checked as the token
-# it points to, so "link" is never looked at.
+# it points to, so "link" is never looked at. Nor is "jwt": a jwt token
+# does not log in, restd checks its JWT itself (rest/auth.py).
 PASS_TYPES = [
             'otp',
             'otp_push',

@@ -27,10 +27,16 @@ class OTPmeJob(object):
     """ Class to run a OTPme job as thread. """
     def __init__(self, name, target_method, thread=True, process=False,
         timeout=None, lock_wait_timeout=0, client=None,
-        cache_update_interval=None, _caller="API", args=None):
+        cache_update_interval=None, _caller="API", args=None,
+        callback_class=None):
         # Set our name.
         if args is None:
             args = {}
+        # What talks to the client. restd has its own, which keeps the
+        # messages and refuses every question (see rest/handler.py).
+        if callback_class is None:
+            callback_class = JobCallback
+        self.callback_class = callback_class
         self.name = name
         # Connected client.
         self.client = client
@@ -212,7 +218,7 @@ class OTPmeJob(object):
         multiprocessing.job_uuid = self.uuid
 
         # Create job callback
-        self.callback = JobCallback(name=self.name, job=self)
+        self.callback = self.callback_class(name=self.name, job=self)
         # Add callback to target method args
         self.args['callback'] = self.callback
         # Set job start time.

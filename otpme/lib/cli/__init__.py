@@ -212,6 +212,33 @@ def list_getter(object_type):
         return list_objects(object_type, *args, **kwargs)
     return list_x
 
+class HiddenValue(str):
+    """ A cell of a row the token may not see: "-" in the table, None in
+    the data of show_objects(). """
+    pass
+
+# Row getters append this for a cell the token may not see.
+HIDDEN = HiddenValue("-")
+
+class ListValue(str):
+    """ The values of one cell of a row: a line each in the table, a
+    list in the data of show_objects(). """
+    def __new__(cls, values):
+        values = list(values)
+        obj = super().__new__(cls, "\n".join(str(x) for x in values))
+        obj.values = values
+        return obj
+
+def cell_value(value):
+    """ A cell of a row, for the data of show_objects(). """
+    if isinstance(value, HiddenValue):
+        return None
+    if isinstance(value, ListValue):
+        return [str(x) for x in value.values]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)
+
 def get_unit_string(unit_uuid):
     """ Get unit string of objects unit. """
     from otpme.lib import backend
@@ -266,7 +293,7 @@ def get_policies_string(object_type, object_uuid, max_policies=None):
                 x = x.format(processed_policies=processed_policies, policies_count=policies_count)
                 policies_strings.append(x)
                 break
-    policies_string = "\n".join(policies_strings)
+    policies_string = ListValue(policies_strings)
     return policies_string
 
 def get_auth_script_string(script_uuid):
@@ -1018,8 +1045,16 @@ def get_unit_filter(search_regex, realm=None, site=None):
 def show_objects(object_type, realm=None, site=None, search_regex=None,
     sort_by=None, reverse=False, max_len=None, id_attr=None, output_fields=None,
     border=True, header=True, csv=False, csv_sep=";", show_all=False, _caller="API",
-    verify_acls=None, show_templates=False, callback=default_callback, **kwargs):
-    """ Generate table to show <object_type> on terminal. """
+    verify_acls=None, show_templates=False, as_table=False,
+    callback=default_callback, **kwargs):
+    """ Generate table to show <object_type> on terminal.
+
+    With _caller="API" the rows come back as data: a dict a row, its
+    keys the column headers, a list for a cell of more values and None
+    for one the token may not see (HIDDEN, ListValue). What the table
+    says under it goes to the callback. as_table=True: the table as
+    text, for "API" callers that show it in their own output.
+    """
     if output_fields is None:
         output_fields = []
     from otpme.lib import backend
@@ -1427,7 +1462,7 @@ def show_objects(object_type, realm=None, site=None, search_regex=None,
             ldif_attribute = attr.split(":", 1)[1]
             if not ldif_viewer.get_visible([ldif_attribute], object_type,
                                         ldif_acls.get(x_uuid, [])):
-                x_row.append("-")
+                x_row.append(HIDDEN)
                 continue
             try:
                 attr_value = result[x_uuid][attr]
@@ -1435,7 +1470,7 @@ def show_objects(object_type, realm=None, site=None, search_regex=None,
                 x_row.append("")
                 continue
             attr_value = [str(a) for a in attr_value]
-            attr_value = "\n".join(attr_value)
+            attr_value = ListValue(attr_value)
             x_row.append(attr_value)
 
         if object_type == "unit":
@@ -1481,6 +1516,26 @@ def show_objects(object_type, realm=None, site=None, search_regex=None,
         # Handle reverse sorting.
         if reverse:
             rows_list = reversed(rows_list)
+
+    # The rows as data: the columns and rows the table would show.
+    if _caller == "API" and not as_table:
+        rows_list = list(rows_list)[:max_rows]
+        data = []
+        for row in rows_list:
+            entry = {}
+            for header, value in zip(table_headers, row):
+                if output_fields and header not in output_fields:
+                    continue
+                entry[header] = cell_value(value)
+            data.append(entry)
+        if object_count > max_rows:
+            footer = _("Size limit exceeded. Listed {list_len} {object_type}s out of {object_count}.")
+            footer = footer.format(list_len=len(data), object_type=object_type, object_count=object_count)
+        else:
+            footer = _("Total {list_len} {object_type}(s).")
+            footer = footer.format(list_len=len(data), object_type=object_type)
+        callback.send(footer)
+        return data
 
     # Add base objects first.
     csv_list = []
@@ -2153,8 +2208,9 @@ def show_sessions(search_regex=None, sort_by="creation_time", reverse_sort=False
 
 @object_list_cache.cache_function()
 def list_objects(object_type, show_all=False, reverse=False,
-    show_templates=False, search_regex=None, attribute=None, **kwargs):
-    """ Handle object 'list' command. """
+    show_templates=False, search_regex=None, attribute=None,
+    _caller="CLIENT", **kwargs):
+    """ Handle object 'list' command. A line each, a list for "API". """
     from otpme.lib import backend
     write_acls = [
                 "edit",
@@ -2262,6 +2318,8 @@ def list_objects(object_type, show_all=False, reverse=False,
         return response
 
     object_list = sorted(set([str(x) for x in object_list]))
+    if _caller == "API":
+        return object_list
     response = "\n".join(object_list)
 
     return response

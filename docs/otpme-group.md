@@ -304,8 +304,8 @@ Needs **view:hosts**.
 A sync user is a user whose account is copied to a host without any
 token of theirs going with it. A group passes its sync users on to the
 hosts that name it as sync group (**otpme-host add_sync_group**, with
-**enable_sync_groups**), together with the sync users of its roles and
-of the roles inside them. A sync user is no member of the group on the
+**enable_sync_users**), together with the sync users of its roles and of
+the roles inside them. A sync user is no member of the group on the
 hosts.
 
 **add_sync_user *group* *user***  

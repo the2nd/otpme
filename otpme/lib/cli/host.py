@@ -12,6 +12,8 @@ except Exception:
 
 from otpme.lib import config
 from otpme.lib import backend
+from otpme.lib.cli import HIDDEN
+from otpme.lib.cli import ListValue
 from otpme.lib.cli import register_cli
 from otpme.lib.cli import get_unit_string
 from otpme.lib.cli import get_policies_string
@@ -143,7 +145,7 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                     enabled_string = _("Disabled")
                 row.append(enabled_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Roles/Tokens.
         get_roles = False
         role_access = False
@@ -187,12 +189,12 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                         x = msg
                         member_roles.append(x)
                     break
-            row.append("\n".join(member_roles))
+            row.append(ListValue(member_roles))
         elif "roles" in output_fields:
             if role_access:
                 row.append("")
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # The other direction: roles and groups that hold this host.
         # The columns above say what the host holds.
         for field, member_type, find_acl in [
@@ -202,7 +204,7 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
             if field not in output_fields:
                 continue
             if not check_acl(find_acl):
-                row.append("-")
+                row.append(HIDDEN)
                 continue
             return_attrs = ['name', 'enabled', 'site']
             member_count, member_result = backend.search(
@@ -233,7 +235,7 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                                         total=member_count)
                         member_strings.append(msg)
                     break
-            row.append("\n".join(member_strings))
+            row.append(ListValue(member_strings))
         # Tokens.
         get_tokens = False
         token_access = False
@@ -273,12 +275,12 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                 x = msg
                 host_tokens.append(x)
 
-            row.append("\n".join(host_tokens))
+            row.append(ListValue(host_tokens))
         elif "tokens" in output_fields:
             if token_access:
                 row.append("")
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Accessgroups.
         if "accessgroups (m)" in output_fields:
             if check_acl("view:accessgroups"):
@@ -337,9 +339,9 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                     if ag_uuid not in host_ags:
                         ag_string = f"({ag_string})"
                     ag_strings.append(ag_string)
-                row.append("\n".join(ag_strings))
+                row.append(ListValue(ag_strings))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Sync users.
         get_sync_users = False
         user_access = False
@@ -380,12 +382,12 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                 x = msg
                 host_users.append(x)
 
-            row.append("\n".join(host_users))
+            row.append(ListValue(host_users))
         elif "sync_users" in output_fields:
             if user_access:
                 row.append("")
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Sync groups.
         get_sync_groups = False
         group_access = False
@@ -426,12 +428,12 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                 x = msg
                 host_groups.append(x)
 
-            row.append("\n".join(host_groups))
+            row.append(ListValue(host_groups))
         elif "sync_groups" in output_fields:
             if group_access:
                 row.append("")
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Sync roles.
         if "sync_roles" in output_fields:
             if check_acl("view:sync_roles"):
@@ -462,9 +464,9 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                     msg = _("({processed_roles} of {roles_count} roles total)")
                     msg = msg.format(processed_roles=len(host_roles), roles_count=host_roles_count)
                     host_roles.append(msg)
-                row.append("\n".join(host_roles))
+                row.append(ListValue(host_roles))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Logins limited.
         if "logins" in output_fields:
             if check_acl("view:logins_limited") \
@@ -475,7 +477,7 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                 else:
                     row.append(_("Unlimited"))
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Policies.
         if "policies" in output_fields:
             if check_acl("view:policies") \
@@ -486,7 +488,7 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                                                     max_policies=max_policies)
                 row.append(policies_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Inherit.
         if "inherit" in output_fields:
             if check_acl("view:acl_inheritance") \
@@ -498,7 +500,7 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                     acl_inheritance_string = "Disabled"
                 row.append(acl_inheritance_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Description.
         if "description" in output_fields:
             if check_acl("view:description") \
@@ -509,7 +511,7 @@ def row_getter(realm, site, host_order, host_data, acls, object_type=None,
                     description_string = description
                 row.append(description_string)
             else:
-                row.append("-")
+                row.append(HIDDEN)
         # Build row entry.
         entry = {
                 'uuid'              : host_uuid,

@@ -76,6 +76,11 @@ read_value_acls = {
                                     "shares",
                                     "scopes",
                                     "roles",
+                                    # Not view:hosts: those are the
+                                    # hosts in this role (add_host).
+                                    "hosts",
+                                    "nodes",
+                                    "vlans",
                                 ],
             }
 
@@ -562,6 +567,36 @@ commands = {
                     'method'            : 'find_objects',
                     'oargs'             : ['return_type'],
                     'dargs'             : {'object_type':'client', 'return_type':'name'},
+                    'job_type'          : 'thread',
+                    },
+                },
+            },
+    'find_hosts'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'find_objects',
+                    'oargs'             : ['return_type'],
+                    'dargs'             : {'object_type':'host', 'return_type':'name'},
+                    'job_type'          : 'thread',
+                    },
+                },
+            },
+    'find_nodes'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'find_objects',
+                    'oargs'             : ['return_type'],
+                    'dargs'             : {'object_type':'node', 'return_type':'name'},
+                    'job_type'          : 'thread',
+                    },
+                },
+            },
+    'find_vlans'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'find_objects',
+                    'oargs'             : ['return_type'],
+                    'dargs'             : {'object_type':'vlan', 'return_type':'name'},
                     'job_type'          : 'thread',
                     },
                 },

@@ -41,8 +41,9 @@ new password.
 ### Tokens
 
 OTPme knows passwords, HOTP, TOTP, FIDO2/U2F, passkeys, YubiKey HMAC,
-YubiKey GPG, YubiKey PIV, mOTP, SSH keys, tiqr, script tokens and link
-tokens (a token that points to the token of another user).
+YubiKey GPG, YubiKey PIV, mOTP, SSH keys, tiqr, script tokens, link
+tokens (a token that points to the token of another user) and JWT tokens
+for programs that use the REST API.
 `otpme-token deploy` writes a token onto its hardware. A YubiKey in PIV
 mode gets a sign and an encrypt key, and a backup of the keys can be kept,
 so a lost key can be replaced.
@@ -91,6 +92,20 @@ address book, for example for SOGo.
 The `dc` of the bind DN names the OTPme client, for example
 `uid=alice,ou=users,ou=munich,dc=nextcloud,dc=otpme,dc=org`. So the OTP is
 good for this one client only, as with the SSO helper.
+
+### REST API
+
+Programs manage OTPme over HTTPS with JSON, for example an HR system that
+adds users and disables them when they leave. A program sends the JWT of a
+token of type `jwt` instead of a login. It may do what the roles, groups
+and ACLs of that token allow, as a user on the command line. Commands that
+list or show objects answer with JSON data, and an OpenAPI document lists
+every command with its fields. Keys and secrets are left out.
+
+A web application can also check the password or OTP of its users over the
+REST API, as a RADIUS server does: the client of the application decides
+the access group, and the session ends with its logout password. See
+[otpme-restd(8)](https://otpme.readthedocs.io/en/latest/otpme-restd.8/).
 
 ### Sites
 

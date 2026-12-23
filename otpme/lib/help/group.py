@@ -19,6 +19,35 @@ cmd_help = {
     '_need_command'             : True,
     '_include_global_opts'      : True,
     '_usage_help'               : _("Usage: otpme-group {command} [group]"),
+    # The commands of the REST API (restd, see otpme/lib/rest).
+    '_rest_commands'            : [
+                                    'show', 'list', 'add', 'del', 'enable',
+                                    'disable', 'rename', 'move', 'touch',
+                                    'description', 'info', 'show_info',
+                                    'get_config', 'show_config', 'show_oid',
+                                    'show_uuid', 'changelog', 'auto_disable',
+                                    'auto_delete', 'remove_orphans',
+                                    'add_acl', 'del_acl', 'add_policy',
+                                    'remove_policy', 'list_policies',
+                                    'add_role', 'remove_role', 'add_token',
+                                    'remove_token', 'add_host',
+                                    'remove_host', 'add_sync_user',
+                                    'remove_sync_user', 'list_auto_remove',
+                                    'list_sync_users', 'list_users',
+                                    'list_default_group_users',
+                                    'list_tokens', 'list_roles',
+                                    'list_hosts', 'find_scopes',
+                                    'find_shares',
+                                ],
+    # The REST commands that answer with a list in "data" too. show: a
+    # dict a row, without an object only (with one it is the config).
+    '_rest_data'                : [
+                                    'show', 'list',
+                                    'list_policies', 'list_sync_users',
+                                    'list_users', 'list_default_group_users',
+                                    'list_tokens', 'list_roles', 'list_hosts',
+                                    'find_scopes', 'find_shares',
+                                ],
 
     'show'      : {
                     '_cmd_usage_help' : _('Usage: otpme-group show [--policy-limit <limit>] [--role-limit <limit>] [--token-limit <limit>] [--host-limit <limit>] [--fields <field1,field2,field3>] [-z <size_limit>] [-a] [--limit <limit>] [--sort-by <attribute>] [--reverse] [--raw] [--csv] [--csv-sep <separator>] [group]'),

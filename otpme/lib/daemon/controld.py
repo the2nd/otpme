@@ -57,7 +57,7 @@ HOST_DAEMONS = ('hostd', 'confd')
 # Started and stopped by clusterd when the cluster is ready and when
 # this node takes or gives up the master role. Not on the lists above,
 # so configure() must not take a running one for one we no longer want.
-ON_DEMAND_DAEMONS = ('ldapd', 'idled', 'racd')
+ON_DEMAND_DAEMONS = ('ldapd', 'idled', 'racd', 'restd')
 # Every daemon we know, for "otpme-controld restart|reload <daemon>".
 KNOWN_DAEMONS = NODE_DAEMONS + ON_DEMAND_DAEMONS
 
@@ -1447,6 +1447,7 @@ class ControlDaemon(UnixDaemon):
             from otpme.lib.daemon.ssod import SSODaemon
             from otpme.lib.daemon.idled import IdleDaemon
             from otpme.lib.daemon.racd import RacDaemon
+            from otpme.lib.daemon.restd import RestDaemon
             from otpme.lib.daemon.httpd import HttpDaemon
             from otpme.lib.daemon.authd import AuthDaemon
             from otpme.lib.daemon.mgmtd import MgmtDaemon
@@ -1496,6 +1497,8 @@ class ControlDaemon(UnixDaemon):
             daemon_class = IdleDaemon
         elif daemon_name == "racd":
             daemon_class = RacDaemon
+        elif daemon_name == "restd":
+            daemon_class = RestDaemon
         elif daemon_name == "fsd":
             daemon_class = FsDaemon
         elif daemon_name == "backupd":

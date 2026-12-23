@@ -1,4 +1,4 @@
-.TH OTPME-GROUP 1 "2026-10-31" "OTPme 0.3.0a288" "OTPme Manual"
+.TH OTPME-GROUP 1 "2026-10-31" "OTPme" "OTPme Manual"
 .SH NAME
 otpme-group \- manage groups: the POSIX groups of the users, in LDAP and on the hosts
 .SH SYNOPSIS
@@ -331,7 +331,7 @@ Needs \fBview:hosts\fR.
 .na
 .nh
 A sync user is a user whose account is copied to a host without any token of theirs going with it.
-A group passes its sync users on to the hosts that name it as sync group (\fBotpme\-host add_sync_group\fR, with \fBenable_sync_groups\fR), together with the sync users of its roles and of the roles inside them.
+A group passes its sync users on to the hosts that name it as sync group (\fBotpme\-host add_sync_group\fR, with \fBenable_sync_users\fR), together with the sync users of its roles and of the roles inside them.
 A sync user is no member of the group on the hosts.
 .TP
 .B add_sync_user \fIgroup\fR \fIuser\fR

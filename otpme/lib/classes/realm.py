@@ -1598,10 +1598,13 @@ class Realm(OTPmeObject):
         master_site.add_base_groups(callback=callback)
         master_site.add_per_site_objects(callback=callback)
 
-        # Gen mgmt fqdn cert/key.
-        master_site.gen_mgmt_cert()
-        # Gen sso fqdn cert/key.
-        master_site.gen_sso_cert()
+        # Gen mgmt, SSO and REST fqdn cert/key. The callback carries the
+        # reason when one fails.
+        for gen_cert in (master_site.gen_mgmt_cert,
+                        master_site.gen_sso_cert,
+                        master_site.gen_rest_cert):
+            if not gen_cert(callback=callback):
+                return callback.error()
 
         # Write objects.
         cache.flush()

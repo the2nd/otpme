@@ -17,6 +17,10 @@ def register():
 
 cmd_help = {
     '_need_command'             : True,
+    # The commands of the REST API (restd, see otpme/lib/rest). Not the
+    # secret, the PIN or an OTP.
+    '_rest_commands'            : ['add', 'enable_pin', 'disable_pin',
+                                    'mode'],
     'add'    : {
                     '_cmd_usage_help' : _('Usage: otpme-token add [-r] [--mode <mode>] [--no-qrcode] {token}'),
                     'cmd'   :   '-r :replace=True: --mode :"mode": --no-qrcode :gen_qrcode=False: <|object|>',

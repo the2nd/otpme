@@ -30,8 +30,14 @@ table_headers = [
                 "auth_fqdn",
                 "mgmt_fqdn",
                 "sso_fqdn",
+                "rest_fqdn",
                 "policies",
                 "description",
+                ]
+
+# Shown with "--fields +rest_fqdn".
+optional_fields = [
+                "rest_fqdn",
                 ]
 
 REGISTER_BEFORE = []
@@ -44,6 +50,7 @@ def register():
                         'auth_fqdn',
                         'mgmt_fqdn',
                         'sso_fqdn',
+                        'rest_fqdn',
                         'address',
                         'enabled',
                         'description',
@@ -71,6 +78,7 @@ def register():
                 row_getter=row_getter,
                 write_acls=write_acls,
                 read_acls=read_acls,
+                optional_fields=optional_fields,
                 max_len=30)
 
 def row_getter(realm, site, site_order, site_data, acls,
@@ -105,6 +113,11 @@ def row_getter(realm, site, site_order, site_data, acls,
             site_sso_fqdn = site_data[site_uuid]['sso_fqdn'][0]
         except KeyError:
             site_sso_fqdn = "Unknown"
+        # A site from before upgrade 21 has none yet.
+        try:
+            site_rest_fqdn = site_data[site_uuid]['rest_fqdn'][0]
+        except KeyError:
+            site_rest_fqdn = ""
         try:
             enabled = site_data[site_uuid]['enabled'][0]
         except Exception:
@@ -217,6 +230,12 @@ def row_getter(realm, site, site_order, site_data, acls,
             if check_acl("view:sso_fqdn") \
             or check_acl("edit:sso_fqdn"):
                 row.append(site_sso_fqdn)
+            else:
+                row.append("-")
+        if "rest_fqdn" in output_fields:
+            if check_acl("view:rest_fqdn") \
+            or check_acl("edit:rest_fqdn"):
+                row.append(site_rest_fqdn)
             else:
                 row.append("-")
         # Policies.

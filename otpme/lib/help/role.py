@@ -19,6 +19,43 @@ cmd_help = {
     '_need_command'             : True,
     '_include_global_opts'      : True,
     '_usage_help'               : _("Usage: otpme-role {command} [role]"),
+    # The commands of the REST API (restd, see otpme/lib/rest).
+    '_rest_commands'            : [
+                                    'show', 'list', 'add', 'del', 'enable',
+                                    'disable', 'rename', 'move', 'touch',
+                                    'description', 'info', 'show_info',
+                                    'get_config', 'show_config', 'show_oid',
+                                    'show_uuid', 'changelog', 'auto_disable',
+                                    'auto_delete', 'remove_orphans',
+                                    'add_acl', 'del_acl', 'add_policy',
+                                    'remove_policy', 'list_policies',
+                                    'add_token', 'remove_token', 'add_role',
+                                    'remove_role', 'add_host', 'remove_host',
+                                    'add_device', 'remove_device',
+                                    'add_dynamic_group',
+                                    'remove_dynamic_group', 'add_sync_user',
+                                    'remove_sync_user', 'list_auto_remove',
+                                    'list_sync_users', 'list_users',
+                                    'list_tokens', 'list_roles',
+                                    'list_hosts', 'list_devices',
+                                    'list_dynamic_groups', 'find_roles',
+                                    'find_accessgroups', 'find_groups',
+                                    'find_clients', 'find_hosts',
+                                    'find_nodes', 'find_vlans',
+                                    'find_scopes', 'find_shares',
+                                ],
+    # The REST commands that answer with a list in "data" too. show: a
+    # dict a row, without an object only (with one it is the config).
+    '_rest_data'                : [
+                                    'show', 'list',
+                                    'list_policies', 'list_sync_users',
+                                    'list_users', 'list_tokens', 'list_roles',
+                                    'list_hosts', 'list_devices',
+                                    'list_dynamic_groups', 'find_roles',
+                                    'find_accessgroups', 'find_groups',
+                                    'find_clients', 'find_hosts', 'find_nodes',
+                                    'find_vlans', 'find_scopes', 'find_shares',
+                                ],
 
     'show'      : {
                     '_cmd_usage_help' : _('Usage: otpme-role show [--policy-limit <limit>] [--token-limit <limit>] [--role-limit <limit>] [--accessgroup-limit <limit>] [--group-limit <limit>] [--scope-limit <limit>] [--fields <field1,field2,field3>] [-z <size_limit>] [-a] [--limit <limit>] [--sort-by <attribute>] [--reverse] [--raw] [--csv] [--csv-sep <separator>] [role]'),
@@ -526,6 +563,9 @@ cmd_help = {
     'list_sync_users'   : {
                     '_cmd_usage_help' : _('Usage: otpme-role list_sync_users [--return-type <type>] {role}'),
                     'cmd'   :   '--return-type :"return_type": [|object|]',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                       : _('List sync users.'),
                                     '--return-type'             : _('Attribute to return.'),
@@ -534,6 +574,9 @@ cmd_help = {
     'list_users'   : {
                     '_cmd_usage_help' : _('Usage: otpme-role list_users [--return-type <type>] {role}'),
                     'cmd'   :   '--return-type :"return_type": [|object|]',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                       : _('List users.'),
                                     '--return-type'             : _('Attribute to return.'),
@@ -542,6 +585,9 @@ cmd_help = {
     'list_tokens'   : {
                     '_cmd_usage_help' : _('Usage: otpme-role list_tokens [--return-type <type>] [--token-types <hotp,totp>] {role}'),
                     'cmd'   :   '--return-type :"return_type": --token-types :[token_types]: [|object|]',
+                    'ovals' :   {
+                                'return_type'   : ['rel_path', 'read_oid', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                   : _('List assigned tokens.'),
                                     '--return-type'             : _('Attribute to return.'),
@@ -559,6 +605,10 @@ cmd_help = {
     'find_roles'   : {
                     '_cmd_usage_help' : _('Usage: otpme-role find_roles [--return-type <return_type>] [-r] {role}'),
                     'cmd'   :   '--return-type :"return_type": -r :recursive=True: <|object|>',
+                    'ovals' :   {
+                                # role.get_roles() knows no read_oid.
+                                'return_type'   : ['name', 'full_oid', 'uuid'],
+                                },
                     '_help' :   {
                                     'cmd'                   : _('Find roles this role is in.'),
                                     '--return-type'         : _('Attribute to return.'),
@@ -629,6 +679,39 @@ cmd_help = {
                                 },
                     '_help' :   {
                                     'cmd'                   : _('Find clients this role is assigned to.'),
+                                    '--return-type'         : _('Attribute to return.'),
+                                },
+                },
+    'find_hosts'   : {
+                    '_cmd_usage_help' : _('Usage: otpme-role find_hosts [--return-type <return_type>] {role}'),
+                    'cmd'   :   '--return-type :"return_type": <|object|>',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
+                    '_help' :   {
+                                    'cmd'                   : _('Find hosts this role is assigned to.'),
+                                    '--return-type'         : _('Attribute to return.'),
+                                },
+                },
+    'find_nodes'   : {
+                    '_cmd_usage_help' : _('Usage: otpme-role find_nodes [--return-type <return_type>] {role}'),
+                    'cmd'   :   '--return-type :"return_type": <|object|>',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
+                    '_help' :   {
+                                    'cmd'                   : _('Find nodes this role is assigned to.'),
+                                    '--return-type'         : _('Attribute to return.'),
+                                },
+                },
+    'find_vlans'   : {
+                    '_cmd_usage_help' : _('Usage: otpme-role find_vlans [--return-type <return_type>] {role}'),
+                    'cmd'   :   '--return-type :"return_type": <|object|>',
+                    'ovals' :   {
+                                'return_type'   : ['name', 'read_oid', 'full_oid', 'uuid'],
+                                },
+                    '_help' :   {
+                                    'cmd'                   : _('Find VLANs this role is assigned to.'),
                                     '--return-type'         : _('Attribute to return.'),
                                 },
                 },

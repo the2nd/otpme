@@ -1,4 +1,4 @@
-.TH OTPME-PASS 1 "2026-10-22" "OTPme 0.3.0a286" "OTPme Manual"
+.TH OTPME-PASS 1 "2026-10-22" "OTPme" "OTPme Manual"
 .SH NAME
 otpme-pass \- manage passwords
 .SH SYNOPSIS
@@ -86,7 +86,8 @@ the host also checks the encrypt public key of each member against the one
 written down on the host.
 The host must know the members for this.
 .B otpme\-host add_sync_role
-brings the users of a role to the host, without allowing them to log in, see
+brings the users of a role to the host, without allowing them to log in.
+It counts only on a host with sync users enabled, see
 .BR otpme\-host (1).
 .SS Who may do what
 ACLs decide what a user may do with a password object.

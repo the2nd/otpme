@@ -508,13 +508,16 @@ def authenticate(authData):
             # Decode auth_challenge we got from MS-CHAP-Challenge attribute.
             auth_challenge_bin = decode(auth_challenge, "hex")
 
-            # Get peer challenge from MSCHAPv2 response.
-            peer_challenge = mschapv2_response[4:36]
-            peer_challenge_bin = decode(peer_challenge, "hex")
-
-            # Get peer nt response from MSCHAPv2 response.
-            peer_nt_response = mschapv2_response[52:100]
-            peer_nt_response_bin = decode(peer_nt_response, "hex")
+            # Get peer challenge and NT response from MSCHAPv2 response.
+            try:
+                peer_challenge_bin, \
+                peer_nt_response_bin = mschap.split_mschapv2_response(decode(mschapv2_response, "hex"))
+            except Exception as e:
+                log_msg = _("Invalid MS-CHAP2-Response: {error}", log=True)[1]
+                log_msg = log_msg.format(error=e)
+                logger.warning(log_msg)
+                return radiusd.RLM_MODULE_FAIL
+            peer_nt_response = encode(peer_nt_response_bin, "hex")
 
             # Generate MSCHAPv1 challenge from auth_challenge and peer_challenge.
             mschapv1_challenge_bin = mschap.challenge_hash(peer_challenge_bin,
@@ -572,28 +575,20 @@ def authenticate(authData):
                 except KeyError:
                     vlan = None
 
-                # Generate authenticator response.
-                auth_response = mschap.generate_authenticator_response(peer_nt_response_bin,
-                                                                        peer_challenge_bin,
-                                                                        auth_challenge_bin,
-                                                                        username,
-                                                                        password_hash_hash=nt_key_bin)
-                # Generate mppe send and receive keys.
-                master_key = mschap.get_master_key(nt_response=peer_nt_response_bin,
-                                                    password_hash_hash=nt_key_bin)
-                master_send_key_bin = mschap.get_asymetric_start_key(master_key=master_key,
-                                                                    session_key_len=16,
-                                                                    is_send=False,
-                                                                    is_server=True)
-                master_recv_key_bin = mschap.get_asymetric_start_key(master_key=master_key,
-                                                                    session_key_len=16,
-                                                                    is_send=True,
-                                                                    is_server=True)
-
-                # Encode master send key.
-                master_send_key = encode(master_send_key_bin, "hex")
-                # Encode master recv key
-                master_recv_key = encode(master_recv_key_bin, "hex")
+                # Generate authenticator response and MPPE keys.
+                auth_response, \
+                server_send_key_bin, \
+                server_recv_key_bin = mschap.mschapv2_server_reply(peer_nt_response_bin,
+                                                            peer_challenge_bin,
+                                                            auth_challenge_bin,
+                                                            username,
+                                                            password_hash_hash=nt_key_bin)
+                # MS-MPPE-Send-Key is the send key of the server, as
+                # FreeRADIUS rlm_mschap has it (RFC 3079: the key with
+                # Magic3). It used to get the receive key, and the two
+                # were the other way round for an MPPE client.
+                master_send_key = encode(server_send_key_bin, "hex")
+                master_recv_key = encode(server_recv_key_bin, "hex")
 
                 # Create success packet.
                 # http://tools.ietf.org/html/rfc2759#section-5

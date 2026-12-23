@@ -313,6 +313,16 @@ the role may log in at all.
 **find_clients** \[**--return-type** *type*\] *role*  
 The clients this role is assigned to.
 
+**find_hosts** \[**--return-type** *type*\] *role*  
+The hosts this role is assigned to. Not the hosts that are in the role,
+those are **list_hosts**.
+
+**find_nodes** \[**--return-type** *type*\] *role*  
+The nodes this role is assigned to.
+
+**find_vlans** \[**--return-type** *type*\] *role*  
+The VLANs this role is assigned to.
+
 **find_groups** \[**--return-type** *type*\] *role*  
 The groups this role is in.
 
@@ -442,7 +452,8 @@ belongs to them, a service runs as them — and nobody logs in with it.
 A host that names this role takes its sync users — **otpme-host
 add_role**, not **otpme-role add_host,** which is for the VLAN and the
 shares. A sync group that names this role takes them as well, and so do
-the roles inside this one.
+the roles inside this one. All of this counts only on a host with sync
+users enabled (**otpme-host enable_sync_users**).
 
 A user who is to log in there needs a token in the role instead. That
 brings the account along with it.

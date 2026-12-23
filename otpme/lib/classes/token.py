@@ -116,6 +116,8 @@ read_value_acls = {
                         "shares",
                         "hosts",
                         "nodes",
+                        "clients",
+                        "vlans",
                         ],
             }
 
@@ -642,6 +644,26 @@ commands = {
                     'job_type'          : 'thread',
                     'oargs'             : ['return_type'],
                     'dargs'             : {'return_type':'name', 'skip_disabled':False},
+                    },
+                },
+            },
+    'find_clients'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'find_objects',
+                    'oargs'             : ['return_type'],
+                    'dargs'             : {'object_type':'client', 'return_type':'name'},
+                    'job_type'          : 'thread',
+                    },
+                },
+            },
+    'find_vlans'   : {
+            'default'    : {
+                'exists'    : {
+                    'method'            : 'find_objects',
+                    'oargs'             : ['return_type'],
+                    'dargs'             : {'object_type':'vlan', 'return_type':'name'},
+                    'job_type'          : 'thread',
                     },
                 },
             },
