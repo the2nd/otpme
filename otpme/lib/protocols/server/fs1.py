@@ -2,6 +2,7 @@
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
 import os
 import grp
+import stat
 import zlib
 import time
 import errno
@@ -25,8 +26,10 @@ from otpme.lib import maintenance
 from otpme.lib import connections
 from otpme.lib import multiprocessing
 from otpme.lib.fuse import CONF_FILE
+from otpme.lib.fuse import DIRIV_NAME
 from otpme.lib.fuse import init_cryptfs
 from otpme.lib.fuse import KEY_CHECK_NAME
+from otpme.lib.fuse import LONGNAME_PREFIX
 from otpme.lib.fuse import read_cryptfs_settings
 from otpme.lib.fuse import load_cryptfs_settings
 from otpme.lib.classes.backup import CHUNK_SIZE
@@ -37,6 +40,7 @@ from otpme.lib.classes.backup import _derive_id_key
 
 from otpme.lib.protocols import status_codes
 from otpme.lib.multiprocessing import drop_privileges
+from otpme.lib.share_change_alarm import ChangeCounter
 from otpme.lib.protocols.server.fs import OTPmeFsServer1
 
 from otpme.lib.exceptions import *
@@ -165,6 +169,8 @@ class OTPmeFsP1(OTPmeFsServer1):
         # Auth token UUID. Needs to be cached because of handle_share_setttings() runs as user.
         self.auth_token_uuid = None
         self.auth_user_uuid = None
+        # Counts the files the user changes, with share_change_alarm set.
+        self.change_counter = None
         # Call parent class init.
         OTPmeFsServer1.__init__(self, **kwargs)
 
@@ -205,6 +211,7 @@ class OTPmeFsP1(OTPmeFsServer1):
                 hostd_conn = connections.get("hostd")
             except Exception:
                 continue
+            self.send_change_report(hostd_conn)
             try:
                 status, \
                 response = hostd_conn.check_share_access(share_uuid=self.share_uuid,
@@ -815,6 +822,12 @@ class OTPmeFsP1(OTPmeFsServer1):
                         return self.build_response(status, response)
                 # Get share settings.
                 self.read_only = share.read_only
+                # Count changed files? Read here, as the user we become
+                # below we may not read the site.
+                change_alarm = share.get_config_parameter("share_change_alarm")
+                if change_alarm:
+                    window = share.get_config_parameter("share_change_alarm_window")
+                    self.change_counter = ChangeCounter(change_alarm, window)
                 if share.directory_mode != "0o000":
                     self.directory_mode = int(share.directory_mode, 0)
                 if share.create_mode != "0o000":
@@ -1989,9 +2002,120 @@ class OTPmeFsP1(OTPmeFsServer1):
             pass
         return self.backupd_conn.release(path)
 
+    # ---- share_change_alarm: count what the user changes, once it is
+    # done. See share_change_alarm.py. ----
+
+    def count_change(self, method, *paths, **kwargs):
+        """ Tell the counter of this mount. Whatever goes wrong in here,
+        the file operation it is about was fine. """
+        try:
+            if self.encrypted:
+                # The files an encrypted share keeps beside the data are
+                # no files of the user.
+                name = os.path.basename(paths[0])
+                if name == DIRIV_NAME:
+                    return
+                if name.startswith(LONGNAME_PREFIX) and name.endswith(".name"):
+                    return
+            getattr(self.change_counter, method)(*paths, **kwargs)
+        except Exception as e:
+            log_msg = _("Failed to count change on share: {share}: {error}", log=True)[1]
+            log_msg = log_msg.format(share=self.share, error=e)
+            self.logger.warning(log_msg)
+
+    def _file_mode(self, path):
+        """ The mode of what is at <path>, None for nothing. """
+        try:
+            return os.lstat(os.path.abspath(self.root + path)).st_mode
+        except (OSError, ValueError):
+            return None
+
+    def create(self, path: str, mode, fi=None) -> int:
+        if not self.change_counter:
+            return super().create(path, mode, fi)
+        # A create may hit a file that is there, see OTPmeFsServer1.create().
+        is_new = self._file_mode(path) is None
+        result = super().create(path, mode, fi)
+        if is_new:
+            self.count_change("add_created", path)
+        return result
+
+    def mkdir(self, path: str, mode: int) -> int:
+        result = super().mkdir(path, mode)
+        if self.change_counter:
+            self.count_change("add_created", path)
+        return result
+
+    def symlink(self, target: str, source: str):
+        result = super().symlink(target, source)
+        if self.change_counter:
+            self.count_change("add_created", target)
+        return result
+
+    def open(self, path: str, flags) -> int:
+        result = super().open(path, flags)
+        if self.change_counter and flags & os.O_TRUNC:
+            self.count_change("add_overwritten", path)
+        return result
+
+    def write(self, path: str, data, offset: int, fh: Optional[int] = None) -> int:
+        result = super().write(path, data, offset, fh=fh)
+        if self.change_counter:
+            self.count_change("add_overwritten", path)
+        return result
+
+    def truncate(self, path: str, length: int, fh: Optional[int] = None) -> int:
+        result = super().truncate(path, length, fh=fh)
+        if self.change_counter:
+            self.count_change("add_overwritten", path)
+        return result
+
+    def unlink(self, path: str) -> int:
+        result = super().unlink(path)
+        if self.change_counter:
+            self.count_change("add_deleted", path)
+        return result
+
+    def rename(self, old: str, new: str):
+        if not self.change_counter:
+            return super().rename(old, new)
+        old_mode = self._file_mode(old)
+        replaced = self._file_mode(new) is not None
+        result = super().rename(old, new)
+        self.count_change("add_renamed", old, new, replaced=replaced,
+                        is_dir=old_mode is not None and stat.S_ISDIR(old_mode))
+        return result
+
+    def send_change_report(self, hostd_conn=None):
+        """ Hand a waiting alarm to hostd, which may write the audit log
+        and send mails. We run as the user. """
+        if not self.change_counter:
+            return
+        report = self.change_counter.take_report()
+        if not report:
+            return
+        try:
+            if hostd_conn is None:
+                hostd_conn = connections.get("hostd")
+            status, \
+            response = hostd_conn.report_share_changes(share_uuid=self.share_uuid,
+                                                    host_uuid=self.peer.uuid,
+                                                    user_uuid=self.auth_user_uuid,
+                                                    changes=report)
+        except Exception as e:
+            status = False
+            response = e
+        if status:
+            return
+        log_msg = _("Failed to report many changed files: {share}: {error}", log=True)[1]
+        log_msg = log_msg.format(share=self.share, error=response)
+        self.logger.warning(log_msg)
+
     def _close(self, *args, **kwargs):
         self.shutdown = True
         if not self.share_handler_thread:
             return
         self.share_handler_thread.join()
+        # An alarm of the last second.
+        self.send_change_report()
 

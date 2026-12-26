@@ -236,8 +236,11 @@ class OTPmeSyncP1(OTPmeServer1):
             self.logger.warning(log_msg)
             return None
 
-    def get_site_objects(self, realm, site):
-        """ Get site object and all its objects needed to start a sync. """
+    def get_site_objects(self, realm, site, realm_master_node):
+        """ Get site object and all its objects needed to start a sync.
+
+        <realm_master_node>: if we were the realm master node when the
+        request came, see get_sites_command(). """
         result = backend.search(realm=realm,
                                 object_type="site",
                                 attribute="name",
@@ -249,7 +252,7 @@ class OTPmeSyncP1(OTPmeServer1):
         site = result[0]
 
         # Realm master node must not send node from other site its own site.
-        if config.realm_master_node:
+        if realm_master_node:
             if self.peer.type == "node":
                 if site.uuid != config.site_uuid:
                     if site.uuid == self.peer.site_uuid:
@@ -265,7 +268,7 @@ class OTPmeSyncP1(OTPmeServer1):
                 add_realm = False
 
         # Only realm master nodes must send realm objects to other sites.
-        if not config.realm_master_node:
+        if not realm_master_node:
             if self.peer.site_uuid != config.site_uuid:
                 add_realm = False
 
@@ -363,8 +366,12 @@ class OTPmeSyncP1(OTPmeServer1):
     def get_sites_command(self):
         """ Handle get_sites command. """
         offer_all_sites = False
+        # Read once for the whole answer: with a failover in between we
+        # offered all sites as the realm master node, and then no longer
+        # left out the site of the peer.
+        realm_master_node = config.realm_master_node
         # Realm master node must offer all sites to any node.
-        if config.realm_master_node:
+        if realm_master_node:
             offer_all_sites = True
 
         # Master nodes must offer all sites to its non-master nodes.
@@ -408,7 +415,8 @@ class OTPmeSyncP1(OTPmeServer1):
                     object_configs[x.oid.full_oid] = []
                 continue
             # Get site and its master node to be synced.
-            site_objects = self.get_site_objects(realm=x.realm, site=x.name)
+            site_objects = self.get_site_objects(realm=x.realm, site=x.name,
+                                                realm_master_node=realm_master_node)
             if not site_objects:
                 continue
             object_configs[x.oid.full_oid] = site_objects

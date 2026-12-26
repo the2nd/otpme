@@ -2947,6 +2947,19 @@ class OTPmeSyncP1(OTPmeClient1):
                         continue
             # Remember site we synced
             self.sites_status['sites'].append(site_oid)
+            # Our own site comes from a node of our own site only. What
+            # another site has of it is the reduced copy: written here,
+            # the CA of our site lost its key. The peer leaves our site
+            # out, but it did not when it stopped being the master node
+            # while it answered. Who we asked decides, and not if we are
+            # the master node: that may change just as well.
+            if peer_site.uuid != config.site_uuid:
+                if site_oid.realm == config.realm \
+                and site_oid.name == config.site:
+                    log_msg = _("Ignoring our own site received from another site: {site}: {site_oid}", log=True)[1]
+                    log_msg = log_msg.format(site=peer_site.oid, site_oid=site_oid)
+                    self.logger.warning(log_msg)
+                    continue
             # Load, verify and write all site objects.
             for x_id, encoded_config, object_checksum in response[site_oid]:
                 # Get object ID.

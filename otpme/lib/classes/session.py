@@ -3,6 +3,7 @@
 import os
 import hmac
 import time
+import hashlib
 import secrets
 from typing import List
 from typing import Union
@@ -361,6 +362,9 @@ class Session(OTPmeLockObject):
         # whose PIN the node checked. Passed on to the OIDC sessions made
         # from this one, read for the amr of their ID tokens.
         self.extra_amr = []
+        # Hash of the challenge in the SSO JWT of the login that made this
+        # session, see set_sso_challenge(). None: no portal login.
+        self.sso_challenge_hash = None
         # Be compatible with OTPmeLockObject.
         self.offline = False
         self.no_transaction = False
@@ -555,6 +559,25 @@ class Session(OTPmeLockObject):
         """
         return secrets.token_hex(16)
 
+    def _hash_sso_challenge(self, challenge: str):
+        return hashlib.sha256(challenge.encode()).hexdigest()
+
+    def set_sso_challenge(self, challenge: str):
+        """ Bind this session to the SSO JWT with this challenge.
+
+        authd makes one per portal login, and the site that signs the JWT
+        puts it in: the home site of the user, before this session
+        exists. So the JWT cannot name the session, but the session can
+        name the JWT. """
+        self.sso_challenge_hash = self._hash_sso_challenge(challenge)
+
+    def check_sso_challenge(self, challenge: Union[str,None]):
+        """ Is this the session of the SSO JWT with this challenge? """
+        if not challenge or not self.sso_challenge_hash:
+            return False
+        return hmac.compare_digest(self._hash_sso_challenge(str(challenge)),
+                                self.sso_challenge_hash)
+
     def get_session_name(self):
         """ Gen session name. """
         session_name = f"{self.username}:{self.access_group}:{self.session_type}:{self.uuid}:{self.session_id}"
@@ -725,6 +748,7 @@ class Session(OTPmeLockObject):
         self.object_config['AUTHORIZE_HOST'] = self.authorize_host
         self.object_config['AUTH_TOKEN'] = self.auth_token
         self.object_config['EXTRA_AMR'] = ",".join(self.extra_amr or [])
+        self.object_config['SSO_CHALLENGE_HASH'] = self.sso_challenge_hash
         self.object_config['SESSION_TIMEOUT'] = self.timeout
         self.object_config['UNUSED_SESSION_TIMEOUT'] = self.unused_timeout
         self.object_config['SESSION_ID'] = self.session_id
@@ -798,6 +822,7 @@ class Session(OTPmeLockObject):
         self.auth_token = self.get_config_parameter('AUTH_TOKEN')
         extra_amr = self.get_config_parameter('EXTRA_AMR')
         self.extra_amr = [x for x in (extra_amr or "").split(",") if x]
+        self.sso_challenge_hash = self.get_config_parameter('SSO_CHALLENGE_HASH')
         self.timeout = self.get_config_parameter('SESSION_TIMEOUT')
         self.unused_timeout = self.get_config_parameter('UNUSED_SESSION_TIMEOUT')
         self.origin = self.get_config_parameter('ORIGIN')

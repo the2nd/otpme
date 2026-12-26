@@ -58,6 +58,51 @@ def denied_msg(o, acls, others=None):
     msg = msg.format(object=acl_object_name(o), acls=_(" or ").join(ways))
     return msg
 
+def audit_denied(o, method, **fields):
+    """ Write a refusal to the audit log: who asked, for what on <o>. """
+    actor = None
+    try:
+        if config.auth_token:
+            actor = config.auth_token.rel_path
+    except Exception:
+        pass
+    obj_type = getattr(o, 'type', None) or o.__class__.__name__
+    obj_name = getattr(o, 'rel_path', None) or getattr(o, 'name', None)
+    emit_audit("AuthZ", "denied",
+               level='warning',
+               actor=actor,
+               object_type=obj_type,
+               object=obj_name,
+               method=method,
+               **fields)
+
+def require_admin(o, method, msg, callback=default_callback,
+    superuser=False, **fields):
+    """ Refuse <method> of <o> to anybody but an admin.
+
+    For the few things no ACL can allow, as an ACL may be given on to
+    others. What an ACL can allow is for check_acls(). Called where the
+    check belongs, which may be deep in a method: often only the
+    arguments tell whether an admin is needed. verify_acls is for the
+    caller to look at.
+
+    Without a token it is OTPme itself that asks. superuser: only the
+    admin token of the site will do, see Token.is_superuser(). <fields>
+    go to the audit log. Returns True, or what callback.error() does.
+    """
+    if not config.auth_token:
+        return True
+    if superuser:
+        allowed = config.auth_token.is_superuser()
+        reason = "superuser_required"
+    else:
+        allowed = config.auth_token.is_admin()
+        reason = "admin_required"
+    if allowed:
+        return True
+    audit_denied(o, method, reason=reason, **fields)
+    return callback.error(msg, exception=PermissionDenied)
+
 def check_acls(acls, need_exact_acl=False):
     """ Decorator to check ACLs in class methods.
 
@@ -94,23 +139,8 @@ def check_acls(acls, need_exact_acl=False):
                     access_granted = True
                     break
                 if not access_granted:
-                    actor = None
-                    try:
-                        if config.auth_token:
-                            actor = config.auth_token.rel_path
-                    except Exception:
-                        pass
-                    obj_type = getattr(self, 'type', None) \
-                            or self.__class__.__name__
-                    obj_name = getattr(self, 'rel_path', None) \
-                            or getattr(self, 'name', None)
-                    emit_audit("AuthZ", "denied",
-                               level='warning',
-                               actor=actor,
-                               object_type=obj_type,
-                               object=obj_name,
-                               method=f.__name__,
-                               required_acls=','.join(acls))
+                    audit_denied(self, f.__name__,
+                                required_acls=','.join(acls))
                     msg = denied_msg(self, acls)
                     return callback.error(msg, exception=PermissionDenied)
 

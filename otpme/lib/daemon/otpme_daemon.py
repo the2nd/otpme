@@ -575,6 +575,10 @@ class OTPmeDaemon(object):
         # when a worker takes a connection, so it has to be in place
         # before they fork.
         self.load_idle_timeout()
+        # All modules are loaded and nothing is forked yet: from here on
+        # our listeners, workers and connection handlers share this
+        # memory with us.
+        multiprocessing.freeze_objects()
         # Run child class method.
         try:
             self._run(**kwargs)

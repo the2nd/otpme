@@ -1654,6 +1654,36 @@ wins over it on a single host.
 Can only be changed by an admin.
 .br
 Object types: site, unit
+.TP
+.B share_change_alarm \fR(int, default: 0)
+How many files of a share a user may change within
+.B share_change_alarm_window
+before there is an alarm in the log and the audit log.
+\fB0\fR means no alarm.
+Nothing is stopped.
+What counts as a change is in
+.BR otpme\-share (1).
+.br
+A new value counts from the next mount on.
+.br
+Object types: site, unit, share
+.TP
+.B share_change_alarm_window \fR(int, default: 60)
+The time for \fBshare_change_alarm\fR, in seconds.
+.br
+Object types: site, unit, share
+.TP
+.B share_change_alarm_mail_from \fR(str)
+The address the mail about an alarm comes from.
+.br
+Object types: site, unit, share
+.TP
+.B share_change_alarm_mail_to \fR(str)
+The address the mail about an alarm goes to.
+Without it no mail is sent.
+The mail goes through \fBsmtp_relay_server\fR.
+.br
+Object types: site, unit, share
 .SS Passwords
 .TP
 .B password_store_members \fR(str)

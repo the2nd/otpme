@@ -3847,7 +3847,7 @@ class OTPmeMgmtP1(OTPmeServer1):
                 except Exception as e:
                     status = False
                     response = _("Failed to get arguments: {e}")
-                    response = job_response.format(e=e)
+                    response = response.format(e=e)
                     return self.build_response(status, response)
                 try:
                     response = command_method(**_method_args)

@@ -14,6 +14,7 @@ except Exception:
 
 from otpme.lib import config
 from otpme.lib.otpme_acl import denied_msg
+from otpme.lib.otpme_acl import require_admin
 from otpme.lib import backend
 from otpme.lib import otpme_acl
 from otpme.lib import maintenance
@@ -439,10 +440,8 @@ class AutodisablePolicy(Policy):
         does a change of it for each object it is assigned to, whatever
         one may do with them. Removed or switched off, what was to end
         goes on. A new object gets it all the same, see admin_only. """
-        if not config.auth_token or config.auth_token.is_admin():
-            return True
         msg = _("You must be admin to assign, remove or change an auto-disable policy.")
-        return callback.error(msg, exception=PermissionDenied)
+        return require_admin(self, "check_permissions", msg, callback=callback)
 
     def enable(self, callback=default_callback, **kwargs):
         """ Enable policy. """

@@ -14,6 +14,111 @@ Sections, if a version has any:
 
 ## Unreleased
 
+## 0.3.0a300 - 2026-12-26
+
+### Incompatible
+
+- All users have to log in to the SSO portal once more after the
+  update: a session from before is not bound to its login (see
+  Security). Update all nodes of a site: as long as one runs the old
+  version, a portal login that it handles does not work on the others.
+
+### Security
+
+- SSO portal: the login of a deleted session could go on with another
+  session of the same user and token, by somebody who had copied its
+  cookies and knew the UUID of the other session. Now each login works
+  only with its own session.
+- SSO portal: a node of another site could delete nearly any token of a
+  user logged in to its portal, not only the device tokens it manages.
+  Now the home site of the user checks that the token is a device token
+  of that portal.
+- OIDC: the access tokens of a client went on working after the client
+  was disabled or `disable_oidc` was run for it, until they ran out.
+  Now `/userinfo` refuses them, and `/introspect` says they are not
+  active, also if another client of the access group asks. If the client
+  is enabled again, a token that has not run out works again.
+- Mounted backups: a changed client could read a file of a snapshot
+  that the user was not allowed to read when the snapshot was made, if
+  the permissions of the file in the repository let them. Now a read
+  checks the permissions of the snapshot, as opening the file does.
+- The auth cache of the RADIUS module (`otpme-client
+  enable_auth_cache`) let a user in for longer than
+  `auth_cache_timeout`: each answer from the cache started the time
+  anew, and after the first one a deleted session no longer ended the
+  entry. So a disabled user or an old password still worked as long as
+  requests kept coming. Now only a login that authd checked is cached.
+  LDAP was not affected.
+
+### Added
+
+- Shares: an alarm when a user changes many files in a short time, as
+  ransomware does. Set `share_change_alarm` to a number of files on the
+  site, unit or share (default 0: off); `share_change_alarm_window` is
+  the time in seconds (default 60). A file that is overwritten, renamed
+  or deleted counts once, files made on the same mount do not count.
+  The alarm goes to the log and the audit log, and as a mail to
+  `share_change_alarm_mail_to` if that and
+  `share_change_alarm_mail_from` are set. Nothing is stopped. See
+  otpme-share(1).
+
+### Changed
+
+- The audit log has an "AuthZ denied" entry also if a command is
+  refused because it is for admins only, e.g. adding a resolver,
+  `find_acls` or setting some config parameters. It says
+  `reason=admin_required` or `reason=superuser_required`. Before, only
+  a missing ACL was logged that way.
+- The daemons need less memory: a process they start shares the memory
+  of its parent for longer. Before, Python's garbage collector made a
+  copy of nearly all of it in each process, which could fill the memory
+  of a small node.
+
+### Fixed
+
+- A backup could lose the content of a file with several hardlinks: if
+  the directory of its first path was renamed, moved out of the source
+  or excluded since the previous snapshot, the other paths still
+  pointed to the old one. The backup said nothing, a restore failed
+  with "The file of the hardlink is not in the snapshot". The next
+  backup stores such files again; snapshots already made stay as they
+  are.
+- A mounted snapshot of a repository in tree mode could show an old
+  symlink target, or the content of another file for a hardlink, if the
+  link had changed since the previous snapshot. New snapshots are
+  right; a restore was right before, also of the old ones.
+- The `list` commands, e.g. `otpme-user list`, reported success if the
+  search failed, with the error message in place of the list. The REST
+  API answered 200 with `status: true`. Now the command fails, and the
+  REST API answers 422 with the message in `error`.
+- The `show` commands, e.g. `otpme-user show`, printed columns with
+  more than one value, such as the policies, one character per line if
+  an older version of the Python package `prettytable` was installed.
+- A command such as `list` with a missing argument failed with an
+  internal error of mgmtd instead of "Failed to get arguments: ...".
+- REST API: stopping `otpme-controld` with Ctrl-C could leave the web
+  server of `otpme-restd` behind. It kept port 2032, so the REST API
+  did not work any more after the next start, also after a restart or a
+  master failover, and the log still said "REST API listening". If you
+  see "Address already in use" there, stop the old process once: it is
+  called "gunicorn: master [otpme-restd]".
+- `otpme-restd` starts its web server again if it is gone.
+- The preferred master node (`preferred_master_node`) could start idled,
+  racd and restd twice when it came up. The second ones failed with
+  "Address already in use", and a failover left the first ones running.
+- REST API: a new certificate that could not be loaded, e.g. because the
+  disk was full, was not tried again: the old one stayed in use until
+  `otpme-restd` was restarted. Now the next reload tries it again.
+- The CA of a site could lose its key when the master node of the master
+  site changed while it sent the list of sites: the master node of the
+  other site wrote the reduced copy over its own CA. Now a node takes
+  nothing of its own site from another site. If the log says "Cannot
+  update CRL, the CA has no key", restore the CA from a backup.
+- One CA without the time of its last CRL update stopped the daily CRL
+  update of all CAs of the site.
+- `otpme-ca show_config` failed for the CA of another site. Its last CRL
+  update is not known here and is now shown empty.
+
 ## 0.3.0a299 - 2026-12-23
 
 ### Incompatible

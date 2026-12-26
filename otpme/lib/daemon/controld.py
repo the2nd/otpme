@@ -1165,6 +1165,8 @@ class ControlDaemon(UnixDaemon):
 
         # Start process to handle daemon commands. This is needed to prevent
         # problems when child daemons are started from a process of controld.
+        # It shares our memory, see freeze_objects().
+        multiprocessing.freeze_objects()
         try:
             self.daemon_handler_proc = multiprocessing.start_process(name=self.name,
                                                                 target=self._run)
@@ -1350,9 +1352,7 @@ class ControlDaemon(UnixDaemon):
                     daemon_name = data['daemon']
                 except Exception:
                     continue
-                if daemon_name not in self.daemons:
-                    self.daemons.append(daemon_name)
-                self.start_daemon(daemon_name)
+                self.start_on_demand(daemon_name)
             elif command == "stop":
                 try:
                     daemon_name = data['daemon']
@@ -1438,6 +1438,21 @@ class ControlDaemon(UnixDaemon):
             msg = _("Cache not started.")
             raise NotRunning(msg)
         _cache.flushall()
+
+    def start_on_demand(self, daemon_name):
+        """ Start a daemon we are asked for, unless it runs already.
+
+        A second one would take the place of the first in self.childs:
+        nobody stops the first one any more, and it keeps its port. """
+        if daemon_name not in self.daemons:
+            self.daemons.append(daemon_name)
+        daemon = self.get_child(daemon_name)
+        if daemon and self.child_is_alive(daemon):
+            log_msg = _("Child daemon '{daemon} ({pid})' is running already, not starting it again.", log=True)[1]
+            log_msg = log_msg.format(daemon=daemon_name, pid=daemon.pid)
+            self.logger.warning(log_msg)
+            return
+        self.start_daemon(daemon_name)
 
     def start_daemon(self, daemon_name, reload=False, master_node=False):
         """ Start child daemon by name. """
@@ -1721,6 +1736,10 @@ class ControlDaemon(UnixDaemon):
 
         # Add reload kwarg to daemon start.
         target_kwargs = {'reload':reload, 'master_node':master_node}
+
+        # The daemon shares our memory, and start_daemon() may just have
+        # loaded its module.
+        multiprocessing.freeze_objects()
 
         # Create process instance.
         p = multiprocessing.start_process(name=daemon.name,

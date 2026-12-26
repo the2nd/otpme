@@ -1681,6 +1681,27 @@ The directory must exist when you set the parameter. **SHARE_ROOT** in
 Can only be changed by an admin.  
 Object types: site, unit
 
+**share_change_alarm (int, default: 0)**  
+How many files of a share a user may change within
+**share_change_alarm_window** before there is an alarm in the log and
+the audit log. **0** means no alarm. Nothing is stopped. What counts as
+a change is in **otpme-share**(1).  
+A new value counts from the next mount on.  
+Object types: site, unit, share
+
+**share_change_alarm_window (int, default: 60)**  
+The time for **share_change_alarm**, in seconds.  
+Object types: site, unit, share
+
+**share_change_alarm_mail_from (str)**  
+The address the mail about an alarm comes from.  
+Object types: site, unit, share
+
+**share_change_alarm_mail_to (str)**  
+The address the mail about an alarm goes to. Without it no mail is sent.
+The mail goes through **smtp_relay_server**.  
+Object types: site, unit, share
+
 ## Passwords
 
 **password_store_members (str)**  

@@ -18,6 +18,7 @@ from otpme.lib import config
 #from otpme.lib import locking
 from otpme.lib import backend
 from otpme.lib import multiprocessing
+from otpme.lib import share_change_alarm
 from otpme.lib.protocols import status_codes
 from otpme.lib.protocols.otpme_server import OTPmeServer1
 from otpme.lib.daemon.clusterd import cluster_radius_reload
@@ -142,6 +143,31 @@ class OTPmeHostP1(OTPmeServer1):
         if self.client_user in ("root", config.user):
             return True
         return bool(username) and self.client_user == username
+
+    def report_share_changes(self, command_args):
+        """ fsd says a user changed many files of a share, see
+        share_change_alarm.py. fsd runs as that user by then, so any
+        local user can call this, but only about themselves. """
+        share_uuid = command_args.get('share_uuid')
+        user_uuid = command_args.get('user_uuid')
+        changes = command_args.get('changes')
+        if not share_uuid or not user_uuid or not isinstance(changes, dict):
+            return False, "INCOMPLETE_COMMAND"
+        share = backend.get_object(object_type="share", uuid=share_uuid)
+        if not share:
+            return False, "Unknown share."
+        user = backend.get_object(object_type="user", uuid=user_uuid)
+        if not user:
+            return False, "Unknown user."
+        if not self._caller_may_act_for(user.name):
+            return False, _("Permission denied.")
+        host = None
+        host_uuid = command_args.get('host_uuid')
+        if host_uuid:
+            host = backend.get_object(uuid=host_uuid)
+        host_name = host.name if host else "unknown"
+        share_change_alarm.report(share, user, host_name, changes)
+        return True, "Report received."
 
     def _get_offline_token(self, username):
         from otpme.lib.offline_token import OfflineToken
@@ -327,6 +353,7 @@ class OTPmeHostP1(OTPmeServer1):
                             "get_sync_status",
                             "get_daemon_socket",
                             "check_share_access",
+                            "report_share_changes",
                             "acquire_lock",
                             "release_lock",
                             "reload_radius",
@@ -1231,6 +1258,9 @@ class OTPmeHostP1(OTPmeServer1):
                         'message'           : "Share access allowed.",
                     }
             return self.build_response(status, message)
+
+        elif command == "report_share_changes":
+            status, message = self.report_share_changes(command_args)
 
         # NOTE: Currently not in use. Was intended to be used with otpme-agent but
         #       we now use ~/.otpme/locks as lock dir. May be used in the future for

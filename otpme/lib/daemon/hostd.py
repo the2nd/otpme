@@ -71,6 +71,8 @@ def register():
     """ Register OTPme daemon. """
     config.register_otpme_daemon("hostd")
     locking.register_lock_type(LOCK_TYPE, module=__file__)
+    # When a user last had an alarm on a share, see share_change_alarm.py.
+    multiprocessing.register_shared_dict("share_change_alarms")
 
 def handle_sync_child():
     """ Decorator to handle sync child processes. """
@@ -1687,17 +1689,32 @@ class HostDaemon(OTPmeDaemon):
                                 site=config.site,
                                 return_type="instance")
         for ca in result:
-            crl_age = time.time() - ca.last_crl_update
+            # A CA of our own site must have its key. Say so: without it
+            # the CA signs nothing any more, no CRL and no certificate.
+            if not ca.key:
+                log_msg = _("Cannot update CRL, the CA has no key. Please restore it from a backup: {ca}", log=True)[1]
+                log_msg = log_msg.format(ca=ca.oid)
+                self.logger.critical(log_msg)
+                continue
+            # None if the stored CA does not have the time.
+            crl_age = time.time() - (ca.last_crl_update or 0)
             if crl_age < 86400:
                 continue
             callback = config.get_callback()
             # The daily run is no change anybody made: it goes neither to
             # the audit log nor to the changelog of the CA.
-            ca.update_crl(force=True,
-                        verify_acls=False,
-                        no_audit_log=True,
-                        changelog=False,
-                        callback=callback)
+            try:
+                ca.update_crl(force=True,
+                            verify_acls=False,
+                            no_audit_log=True,
+                            changelog=False,
+                            callback=callback)
+            except Exception as e:
+                # The other CAs still get their CRL.
+                log_msg = _("Failed to update CRL: {ca}: {e}", log=True)[1]
+                log_msg = log_msg.format(ca=ca.oid, e=e)
+                self.logger.critical(log_msg)
+                continue
             if not config.master_node:
                 continue
             if not config.cluster_status:

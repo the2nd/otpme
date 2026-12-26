@@ -309,6 +309,20 @@ class OTPmeHostP1(OTPmeClient1):
         binary_data = self.connection.send(command, command_args)
         return status, response
 
+    def report_share_changes(self, share_uuid, host_uuid, user_uuid, changes):
+        """ Many files of a share were changed, see share_change_alarm.py. """
+        command = "report_share_changes"
+        command_args = {}
+        command_args['share_uuid'] = share_uuid
+        command_args['host_uuid'] = host_uuid
+        command_args['user_uuid'] = user_uuid
+        command_args['changes'] = changes
+        status, \
+        status_code, \
+        response, \
+        binary_data = self.connection.send(command, command_args)
+        return status, response
+
     def do_daemon_reload(self):
         """ Send daemon reload command. """
         command = "do_daemon_reload"

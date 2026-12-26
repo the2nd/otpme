@@ -696,9 +696,12 @@ class OTPmeSsoP1(OTPmeServer1):
         signed by the home site before this site has opened the session.
         So the web layer sends the session from its cookie -- a value the
         browser supplies -- and it counts only when the session exists
-        here, belongs to this user and was opened with the token of this
-        JWT: the login token, the link it came through, or a link whose
-        destination it is.
+        here, belongs to this user, was made by the login of this JWT
+        (Session.check_sso_challenge()) and was opened with its token:
+        the login token, the link it came through, or a link whose
+        destination it is. The token alone is not enough: another login
+        with it has a session too, which would carry the JWT on after its
+        own was ended.
 
         Returns None if the request names no session (a request from a
         node of another site, see _request_session_refused()), True if
@@ -718,6 +721,8 @@ class OTPmeSsoP1(OTPmeServer1):
         if session is None:
             return False
         if session.user_uuid != user.uuid:
+            return False
+        if not session.check_sso_challenge(jwt_data.get('challenge')):
             return False
         login_token_uuid = jwt_data.get('login_token')
         jwt_tokens = (login_token_uuid, jwt_data.get('src_token'))
@@ -9837,9 +9842,41 @@ class OTPmeSsoP1(OTPmeServer1):
         response.update(reveal)
         return self.build_response(True, response)
 
+    def _is_portal_device_token(self, user, token, command_args):
+        """ Is this a device token of a role the portal offers the user?
+
+        One that is in no role at all counts by its name, which only the
+        portal of that site and role gives (see
+        _sanitize_device_token_name()): add_device_token() of the portal
+        deletes the token it had made when it could not add it to the
+        role, and the role here may not have it either. """
+        if token.owner_uuid != user.uuid:
+            return False
+        if token.token_type not in DEVICE_TOKEN_TYPES:
+            return False
+        roles = self._resolve_device_token_roles(user, command_args)
+        if any(token.uuid in role.tokens for role in roles):
+            return True
+        if token.get_roles(return_type="uuid", skip_disabled=False):
+            return False
+        if not token.name.startswith(self._token_name_prefix("device",
+                                                            command_args)):
+            return False
+        for role in roles:
+            suffix = role.get_config_parameter("device_token_suffix")
+            if suffix and token.name.endswith(f"-{suffix}"):
+                return True
+        return False
+
     def sso_delete_device_token(self, username, sso_jwt, command_args):
-        """ Internal cross-site command: delete a password device token on
-        the user's home site. """
+        """ Internal cross-site command: delete a device token on the
+        user's home site.
+
+        The portal checked that it is one (del_device_token()), and it is
+        checked again here: this deletes without ACLs, and the word of a
+        node of another site must not be enough for any other token of
+        the user. Without portal_mgmt, as in del_device_token(): the
+        delete is what is left then. """
         refused = self._refuse_unless_other_site_node("sso_delete_device_token")
         if refused:
             return refused
@@ -9856,6 +9893,16 @@ class OTPmeSsoP1(OTPmeServer1):
             return self.build_response(False, {'message':'JWT_INVALID', 'status':False})
         if user.site != config.site:
             return self.build_response(False, {'message':'WRONG_SITE', 'status':False})
+        token = user.token(token_name)
+        if not token:
+            return self.build_response(False, {'message':'UNKNOWN_TOKEN', 'status':False})
+        # The portal is the site that asks, whatever it says it is.
+        portal_args = dict(command_args, portal_site=self.peer.site)
+        if not self._is_portal_device_token(user, token, portal_args):
+            log_msg = _("Refused to delete token '{token}' for a node of site '{site}': not a device token of its portal.", log=True)[1]
+            log_msg = log_msg.format(token=token.rel_path, site=self.peer.site)
+            self.logger.warning(log_msg)
+            return self.build_response(False, {'message':'Not a device token.', 'status':False})
         callback = self.get_callback()
         callback.raise_exception = True
         add_to_trash = self._add_to_trash(user, "add_device_token_to_trash")
@@ -10563,6 +10610,24 @@ class OTPmeSsoP1(OTPmeServer1):
         if not auth_token.enabled:
             return None, f"login token '{auth_token.rel_path}' is disabled"
         return user, None
+
+    def _oidc_session_client(self, oidc_session):
+        """ The client an OIDC session was made for, if it may still
+        use OIDC.
+
+        Returns (client, None), or (None, reason) to log. /userinfo gets
+        no client credentials, and at /introspect another client of the
+        accessgroup may ask, so _verify_oidc_client() does not see this
+        one. The session stays; enabled again, it goes on. """
+        client = backend.get_object(object_type="client",
+                                    uuid=oidc_session.client)
+        if client is None:
+            return None, f"client uuid {oidc_session.client} not found"
+        if not client.enabled:
+            return None, f"client '{client.name}' disabled"
+        if not client.oidc_auth:
+            return None, f"client '{client.name}' has OIDC disabled"
+        return client, None
 
     def _verify_oidc_client(self, client_id, client_secret):
         """ Look up the OIDC RP by name and constant-time-compare its
@@ -11509,11 +11574,9 @@ class OTPmeSsoP1(OTPmeServer1):
         if user is None:
             return _fail('invalid_token', GENERIC_INVALID_TOKEN, refused)
 
-        client = backend.get_object(object_type="client",
-                                    uuid=oidc_session.client)
+        client, refused = self._oidc_session_client(oidc_session)
         if client is None:
-            return _fail('invalid_token', GENERIC_INVALID_TOKEN,
-                         f"client uuid {oidc_session.client} not found")
+            return _fail('invalid_token', GENERIC_INVALID_TOKEN, refused)
 
         site = backend.get_object(object_type="site",
                                 realm=oidc_session.realm,
@@ -11673,10 +11736,12 @@ class OTPmeSsoP1(OTPmeServer1):
                             token_kind=token_kind,
                             access_group=client.access_group,
                             ip=client_ip)
-            token_client = backend.get_object(object_type="client",
-                                            uuid=oidc_session.client)
+            token_client, refused = self._oidc_session_client(oidc_session)
             if token_client is None:
-                # Removed since: its tokens are worth nothing.
+                # Removed or disabled since: its tokens are worth nothing.
+                log_msg = _("OIDC introspect: token inactive ({reason}).", log=True)[1]
+                log_msg = log_msg.format(reason=refused)
+                self.logger.info(log_msg)
                 return self.build_response(True, {'active': False})
 
         user, refused = self._oidc_session_owner(oidc_session)

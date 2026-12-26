@@ -229,6 +229,13 @@ class ListValue(str):
         obj.values = values
         return obj
 
+    def __getnewargs__(self):
+        """ A copy is made from the values. By default str gives its text
+        to __new__(), which took it for a list and made a line of each
+        character. Older versions of PrettyTable (seen up to 3.12) copy
+        the rows they print. """
+        return (self.values,)
+
 def cell_value(value):
     """ A cell of a row, for the data of show_objects(). """
     if isinstance(value, HiddenValue):
@@ -2313,9 +2320,10 @@ def list_objects(object_type, show_all=False, reverse=False,
                                 return_type=return_type,
                                 verify_acls=verify_acls)
     except Exception as e:
-        response = _("Failed to list {object_type}: {e}")
-        response = response.format(object_type=object_type, e=e)
-        return response
+        # Not returned: it would be the list for whoever asked.
+        msg = _("Failed to list {object_type}: {e}")
+        msg = msg.format(object_type=object_type, e=e)
+        raise OTPmeException(msg) from e
 
     object_list = sorted(set([str(x) for x in object_list]))
     if _caller == "API":

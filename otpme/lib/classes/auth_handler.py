@@ -253,9 +253,13 @@ class AuthHandler(object):
             # If we found a session that matches this authentication request set
             # auth_session.
             self.auth_session = session
-            # If we have a session no need to create a new one.
+            # If we have a session no need to create a new one. A portal
+            # login gets one of its own all the same: this one is not
+            # bound to its JWT (e.g. a child session, if the SSO
+            # accessgroup is a child of another one).
             if self.auth_session.access_group == self.access_group:
-                self.create_sessions = False
+                if not self.sso_challenge:
+                    self.create_sessions = False
             # Set password hash from matched session hash.
             self.password_hash = session.pass_hash
             if self.auth_type == "mschap":
@@ -2774,6 +2778,9 @@ class AuthHandler(object):
                         if x not in extra_amr:
                             extra_amr.append(x)
                 session.extra_amr = extra_amr
+                if self.access_group == config.sso_access_group \
+                and self.sso_challenge:
+                    session.set_sso_challenge(self.sso_challenge)
                 # Invoke method to create child sessions which also creates
                 # parent session so we need no session.add() here. Child
                 # sessions are always created regardless if sessions are
@@ -2886,7 +2893,8 @@ class AuthHandler(object):
         auth_group=None, auth_client=None, oidc_context=False, oidc_scope="",
         oidc_nonce=None, oidc_redirect_uri=None, oidc_code_challenge=None,
         oidc_code_challenge_method=None, oidc_skip_backchannel_client=None,
-        oidc_skip_backchannel=False, extra_amr=None, otp_push_id=None):
+        oidc_skip_backchannel=False, extra_amr=None, otp_push_id=None,
+        sso_challenge=None):
         """
         Try to authenticate user:
             auth_type can be clear-text, mschap or ssh:
@@ -2998,6 +3006,9 @@ class AuthHandler(object):
         # of a tiqr token), see Session.extra_amr. A PIN checked here is
         # added in create_user_sessions().
         self.extra_amr = list(extra_amr or [])
+        # The challenge in the SSO JWT of a portal login. The session it
+        # makes is bound to it, see Session.set_sso_challenge().
+        self.sso_challenge = sso_challenge
         self.vlan = None
         self.share = share
         self.authorize_host = authorize_host

@@ -2130,7 +2130,8 @@ class OTPmeBackupP1(OTPmeFsServer1):
             raise PermissionError(errno.EROFS, "Permission denied")
         return super().open(path, flags)
 
-    @fix_snapshot_path()
+    # As open(): a client may send a read without one.
+    @fix_snapshot_path(amode=os.R_OK)
     def read(self, path: str, size: int, offset: int, fh: Optional[int] = None) -> bytes:
         # No handles here, see use_open_handles.
         return super().read(path, size, offset)

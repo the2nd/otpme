@@ -1871,10 +1871,11 @@ class Ca(OTPmeObject):
                 crl_validity = self.crl_validity
         lines.append(f'CRL_VALIDITY="{crl_validity}"')
 
+        # Not known for the CA of another site, its copy comes without.
         last_crl_update = ""
-        last_crl_update = self.last_crl_update
-        last_crl_update = datetime.datetime.fromtimestamp(last_crl_update)
-        last_crl_update = last_crl_update.strftime('%d.%m.%Y %H:%M:%S')
+        if self.last_crl_update:
+            last_crl_update = datetime.datetime.fromtimestamp(self.last_crl_update)
+            last_crl_update = last_crl_update.strftime('%d.%m.%Y %H:%M:%S')
         lines.append(f'LAST_CRL_UPDATE="{last_crl_update}"')
 
         crl = ""

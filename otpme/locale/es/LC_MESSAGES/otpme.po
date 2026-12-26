@@ -6457,6 +6457,97 @@ msgstr "MS-CHAP2-Response necesita {length} bytes."
 msgid "Invalid MS-CHAP2-Response: {error}"
 msgstr "MS-CHAP2-Response no válida: {error}"
 
+#: otpme/lib/daemon/restd.py:152
+#, python-brace-format
+msgid "gunicorn is not running (exit code {code}), starting it again."
+msgstr "gunicorn no está en ejecución (código de salida {code}), se inicia de nuevo."
+
+#: otpme/lib/daemon/controld.py:1449
+#, python-brace-format
+msgid "Child daemon '{daemon} ({pid})' is running already, not starting it again."
+msgstr "El daemon hijo '{daemon} ({pid})' ya está en ejecución, no se inicia otra vez."
+
+#: otpme/lib/protocols/client/sync1.py:2959
+#, python-brace-format
+msgid "Ignoring our own site received from another site: {site}: {site_oid}"
+msgstr "Se ignora nuestro propio sitio recibido de otro sitio: {site}: {site_oid}"
+
+#: otpme/lib/daemon/hostd.py:1695
+#, python-brace-format
+msgid "Cannot update CRL, the CA has no key. Please restore it from a backup: {ca}"
+msgstr "No se puede actualizar la CRL, la CA no tiene clave. Restáurela desde una copia de seguridad: {ca}"
+
+#: otpme/lib/daemon/hostd.py:1714
+#, python-brace-format
+msgid "Failed to update CRL: {ca}: {e}"
+msgstr "No se pudo actualizar la CRL: {ca}: {e}"
+
+#: otpme/lib/share_change_alarm.py:177
+msgid "Cannot send share change alarm: share_change_alarm_mail_from or smtp_relay_server not configured."
+msgstr "No se puede enviar la alarma de archivos modificados: share_change_alarm_mail_from o smtp_relay_server no configurado."
+
+#: otpme/lib/share_change_alarm.py:201
+#, python-brace-format
+msgid "Failed to send share change alarm: {error}"
+msgstr "No se pudo enviar la alarma de archivos modificados: {error}"
+
+#: otpme/lib/share_change_alarm.py:224
+#, python-brace-format
+msgid "Many files changed on share '{share}' by user '{user}' from host '{host}' within {window} seconds: {overwritten} overwritten, {renamed} renamed, {deleted} deleted, for example: {paths}"
+msgstr "Muchos archivos modificados en el recurso compartido '{share}' por el usuario '{user}' desde el host '{host}' en {window} segundos: {overwritten} sobrescritos, {renamed} renombrados, {deleted} eliminados, por ejemplo: {paths}"
+
+#: otpme/lib/share_change_alarm.py:235
+#, python-brace-format
+msgid "OTPme: many files changed on share '{share}'"
+msgstr "OTPme: muchos archivos modificados en el recurso compartido '{share}'"
+
+#: otpme/lib/share_change_alarm.py:237
+#, python-brace-format
+msgid "User '{user}' changed many files on share '{share}' from host '{host}' within {window} seconds."
+msgstr "El usuario '{user}' modificó muchos archivos en el recurso compartido '{share}' desde el host '{host}' en {window} segundos."
+
+#: otpme/lib/share_change_alarm.py:241
+#, python-brace-format
+msgid "Overwritten: {count}"
+msgstr "Sobrescritos: {count}"
+
+#: otpme/lib/share_change_alarm.py:242
+#, python-brace-format
+msgid "Renamed: {count}"
+msgstr "Renombrados: {count}"
+
+#: otpme/lib/share_change_alarm.py:243
+#, python-brace-format
+msgid "Deleted: {count}"
+msgstr "Eliminados: {count}"
+
+#: otpme/lib/share_change_alarm.py:245
+msgid "Some of the files (encrypted names on an encrypted share):"
+msgstr "Algunos de los archivos (nombres cifrados en un recurso compartido cifrado):"
+
+#: otpme/lib/protocols/server/fs1.py:2022
+#, python-brace-format
+msgid "Failed to count change on share: {share}: {error}"
+msgstr "No se pudo contar la modificación en el recurso compartido: {share}: {error}"
+
+#: otpme/lib/protocols/server/fs1.py:2110
+#, python-brace-format
+msgid "Failed to report many changed files: {share}: {error}"
+msgstr "No se pudo notificar la modificación de muchos archivos: {share}: {error}"
+
+#: otpme/lib/classes/share.py:1194
+msgid "Number of files cannot be negative."
+msgstr "El número de archivos no puede ser negativo."
+
+#: otpme/lib/classes/share.py:1199
+msgid "Need at least one second."
+msgstr "Se necesita al menos un segundo."
+
+#: otpme/lib/protocols/server/sso1.py:9902
+#, python-brace-format
+msgid "Refused to delete token '{token}' for a node of site '{site}': not a device token of its portal."
+msgstr "Se rechazó eliminar el token '{token}' para un nodo del sitio '{site}': no es un token de dispositivo de su portal."
+
 #, python-brace-format
 msgid "REST request: {client}: {token}: {type} {command}"
 msgstr "Solicitud REST: {client}: {token}: {type} {command}"

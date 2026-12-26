@@ -21,6 +21,7 @@ from otpme.lib.changelog import object_changelog
 from otpme.lib.locking import object_lock
 from otpme.lib import otpme_acl
 from otpme.lib.otpme_acl import denied_msg
+from otpme.lib.otpme_acl import require_admin
 from otpme.lib.job.callback import JobCallback
 from otpme.lib.typing import match_class_typing
 from otpme.lib.classes import get_object_module_path
@@ -1222,7 +1223,9 @@ class Aclgroup(OTPmeObject):
             return True
         msg = _("You must be admin to change what base ACL group {aclgroup} grants.")
         msg = msg.format(aclgroup=base_name)
-        return callback.error(msg, exception=PermissionDenied)
+        return require_admin(self, "check_base_admin", msg,
+                            callback=callback,
+                            base_aclgroup=base_name)
 
     def check_base_aclgroup(self, callback: JobCallback=default_callback):
         """ Refuse to rename, move, disable or delete a base ACL group:
@@ -1927,9 +1930,9 @@ class Aclgroup(OTPmeObject):
         there, e.g. "(PASSUSER in mine in top)": nothing else shows
         which groups have us as a member.
         """
-        if config.auth_token and not config.auth_token.is_admin():
-            msg = _("You must be admin for this command.")
-            return callback.error(msg)
+        msg = _("You must be admin for this command.")
+        if not require_admin(self, "find_acls", msg, callback=callback):
+            return False
         acls = []
         acls_callback_result = []
         for aclgroup_uuid, way in self.get_granting_aclgroups():

@@ -29,6 +29,7 @@ from otpme.lib.classes.group import Group
 from otpme.lib.locking import object_lock
 from otpme.lib.otpme_acl import check_acls
 from otpme.lib.otpme_acl import denied_msg
+from otpme.lib.otpme_acl import require_admin
 from otpme.lib.job.callback import JobCallback
 from otpme.lib.typing import match_class_typing
 from otpme.lib.protocols.utils import register_commands
@@ -1998,9 +1999,9 @@ class Resolver(OTPmeObject):
         # allowed to do that is an admin decision, so creating a resolver
         # is one too. _prepare_add() only checks add:resolver on the unit,
         # which is delegatable.
-        if config.auth_token and not config.auth_token.is_admin():
-            msg = _("You need to be admin to add a resolver.")
-            return callback.error(msg, exception=PermissionDenied)
+        msg = _("You need to be admin to add a resolver.")
+        if not require_admin(self, "add", msg, callback=callback):
+            return False
         # Run parent class stuff e.g. verify ACLs.
         result = self._prepare_add(callback=callback, **kwargs)
         if result is False:

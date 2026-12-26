@@ -108,6 +108,53 @@ A change to a restore share is not put into the list a host keeps for
 later logins, unless **--persist-mount** is given. A restore share
 cannot be backed up itself.
 
+# ALARM FOR MANY CHANGED FILES
+
+Ransomware changes a lot of files in a short time. A share can report
+this:
+
+>     otpme-share config projects share_change_alarm 500
+>     otpme-share config projects share_change_alarm_window 60
+
+Now there is an alarm when a user changes 500 files of the share within
+60 seconds. **share_change_alarm** is **0** by default, which means no
+alarm. Both can also be set on the unit or the site. A new value counts
+from the next mount on.
+
+A file counts when it is overwritten, renamed or deleted. It counts
+once, also if more than one of these happens to it. Files the user made
+on the same mount do not count, so unpacking an archive is no alarm.
+Reading does not count, and a renamed directory counts as one file.
+
+The alarm goes to the log and to the audit log of the node, as **Share
+change_alarm**. It names the user, the host, the share, how many files
+were overwritten, renamed and deleted, and up to five of them. On an
+encrypted share these names are encrypted. After an alarm there is no
+other one for the same user and share for 10 minutes.
+
+To get a mail as well, set the two addresses. It is sent through the
+relay in **smtp_relay_server**:
+
+>     otpme-share config projects share_change_alarm_mail_from otpme@example.org
+>     otpme-share config projects share_change_alarm_mail_to admin@example.org
+
+Know the limits:
+
+-   Nothing is stopped. The user can go on changing files, so look into
+    an alarm at once. To stop the user, disable the user or the share: a
+    running mount loses its access within seconds.
+
+-   Work that changes many files, like **git checkout** or **rsync**,
+    can raise an alarm too. Choose a number that fits the share.
+
+-   Each mount counts for itself, and a new connection starts at zero.
+    Who changes files slowly is not noticed.
+
+-   Only changes through a mount are seen, not those made on the node
+    itself.
+
+An alarm does not replace a backup, see **otpme-backup**(1).
+
 # COMMANDS
 
 ## Telling the hosts
@@ -1081,6 +1128,10 @@ resolved, is in **otpme**(7).
 **send_share_notifications (bool, default: false)**  
 Whether the hosts are told when the share changes, see **Telling the
 hosts** above.
+
+**share_change_alarm**, **share_change_alarm_window**, **share_change_alarm_mail_from**, **share_change_alarm_mail_to**  
+The alarm when a user changes many files, see **ALARM FOR MANY CHANGED
+FILES** above.
 
 **backup_enabled**, **backup_mode**, **backup_server**, ...  
 The backup of the share, see **Backup** in **otpme**(7) and

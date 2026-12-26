@@ -1160,14 +1160,12 @@ class OTPmeSignature(object):
             raise VerificationFailed(msg)
 
     def verify(self, public_key, sign_data, tags=None, login_interface=None):
-        """ Verify signature and tags. """
-        # FIXME: how to handle signature check cache?
-        ## Check cache.
-        #cache_result = self.verify_sign_cache(check_signers,
-        #                                    description=description)
-        #if cache_result != None:
-        #    return cache_result
+        """ Verify signature and tags.
 
+        The result is not cached, on purpose: the tags, the data and the
+        revocation have to be checked each time anyway, and what is left
+        takes less than a tenth of a millisecond with an RSA key. A cache
+        would only be a place to make a signature valid. """
         # Tags first: a signature that was made for other tags (e.g.
         # another host) is simply not the one we are looking for, and
         # saying that is more helpful than complaining about its data.

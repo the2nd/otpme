@@ -1182,6 +1182,41 @@ def register_config_parameters():
                                     default_value=MOUNT_SCRIPT_PATH,
                                     orphans=uuid_orphans,
                                     object_types=object_types)
+    # Report a user who changes many files in a short time, see
+    # share_change_alarm.py. Read at mount.
+    alarm_object_types = [
+                        'site',
+                        'unit',
+                        'share',
+                    ]
+    def change_alarm_setter(change_alarm, **kwargs):
+        if change_alarm < 0:
+            msg = _("Number of files cannot be negative.")
+            raise ValueError(msg)
+        return change_alarm
+    def change_alarm_window_setter(window, **kwargs):
+        if window < 1:
+            msg = _("Need at least one second.")
+            raise ValueError(msg)
+        return window
+    # Number of files, 0 for no alarm.
+    config.register_config_parameter(name="share_change_alarm",
+                                    ctype=int,
+                                    setter=change_alarm_setter,
+                                    default_value=0,
+                                    object_types=alarm_object_types)
+    # Seconds.
+    config.register_config_parameter(name="share_change_alarm_window",
+                                    ctype=int,
+                                    setter=change_alarm_window_setter,
+                                    default_value=60,
+                                    object_types=alarm_object_types)
+    config.register_config_parameter(name="share_change_alarm_mail_from",
+                                    ctype=str,
+                                    object_types=alarm_object_types)
+    config.register_config_parameter(name="share_change_alarm_mail_to",
+                                    ctype=str,
+                                    object_types=alarm_object_types)
 
 def register_oid():
     full_oid_schema = [ 'realm', 'site', 'unit', 'name' ]

@@ -45,6 +45,7 @@ from otpme.lib.otpme_acl import OTPmeACL
 from otpme.lib.locking import object_lock
 from otpme.lib.otpme_acl import check_acls
 from otpme.lib.otpme_acl import denied_msg
+from otpme.lib.otpme_acl import require_admin
 from otpme.lib.encoding.base import encode
 from otpme.lib.cache import ldap_search_cache
 from otpme.lib.job.callback import JobCallback
@@ -9509,9 +9510,9 @@ class OTPmeObject(OTPmeBaseObject):
         Not the ACLs set on this object -- those are list_acls. This
         searches everything else for a grant to us.
         """
-        if config.auth_token and not config.auth_token.is_admin():
-            msg = _("You must be admin for this command.")
-            return callback.error(msg)
+        msg = _("You must be admin for this command.")
+        if not require_admin(self, "find_acls", msg, callback=callback):
+            return False
         acl_search_regex = f"{self.type}:{self.uuid}:*"
         result = backend.search(attribute="acl",
                                 value=acl_search_regex,
@@ -14176,10 +14177,12 @@ class OTPmeObject(OTPmeBaseObject):
                 msg = _("Invalid parameter: {obj}: {param}")
                 msg = msg.format(obj=self, param=parameter)
                 return callback.error(msg)
-            if verify_acls and config.auth_token:
-                if not config.auth_token.is_admin():
-                    msg = _("You need to be admin to remove an unknown config parameter.")
-                    return callback.error(msg, exception=PermissionDenied)
+            if verify_acls:
+                msg = _("You need to be admin to remove an unknown config parameter.")
+                if not require_admin(self, "set_config_param", msg,
+                                    callback=callback,
+                                    config_param=parameter):
+                    return False
             if run_policies:
                 try:
                     self.run_policies("set_config_parameter",
@@ -14212,15 +14215,20 @@ class OTPmeObject(OTPmeBaseObject):
         # here rather than in the setters: this also covers deletion, which
         # never reaches the setter, and parameters that have no setter.
         if verify_acls and para_data.get('admin_only', False):
-            if config.auth_token and not config.auth_token.is_admin():
-                msg = _("You need to be admin to change this config parameter.")
-                return callback.error(msg, exception=PermissionDenied)
+            msg = _("You need to be admin to change this config parameter.")
+            if not require_admin(self, "set_config_param", msg,
+                                callback=callback,
+                                config_param=parameter):
+                return False
         # And some set a boundary the admins of the site are kept inside
         # of, so not even the ADMIN role may move it.
         if verify_acls and para_data.get('superuser_only', False):
-            if config.auth_token and not config.auth_token.is_superuser():
-                msg = _("You need to be superuser to change this config parameter.")
-                return callback.error(msg, exception=PermissionDenied)
+            msg = _("You need to be superuser to change this config parameter.")
+            if not require_admin(self, "set_config_param", msg,
+                                callback=callback,
+                                superuser=True,
+                                config_param=parameter):
+                return False
         if run_policies:
             try:
                 self.run_policies("set_config_parameter",

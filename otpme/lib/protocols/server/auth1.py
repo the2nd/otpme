@@ -785,7 +785,8 @@ class OTPmeAuthP1(OTPmeServer1):
                                     jwt_reason=jwt_reason,
                                     verify_jwt_ag=False,
                                     redirect_challenge=redirect_challenge,
-                                    redirect_response=redirect_response)
+                                    redirect_response=redirect_response,
+                                    sso_challenge=sso_challenge)
         auth_status = auth_response['status']
         if not auth_status:
             status = False
@@ -1395,6 +1396,7 @@ class OTPmeAuthP1(OTPmeServer1):
                 realm_logout=False,
                 smartcard_data=smartcard_data,
                 user_token=token,
+                sso_challenge=sso_challenge,
             )
             auth_status = auth_result['status']
         except Exception as e:
@@ -1781,6 +1783,7 @@ class OTPmeAuthP1(OTPmeServer1):
                     realm_logout=False,
                     token_auth_data=token_auth_data,
                     user_token=token,
+                    sso_challenge=sso_challenge,
                 )
         except Exception as e:
             log_msg = _("tiqr authentication failed: {e}", log=True)[1]
@@ -1945,7 +1948,8 @@ class OTPmeAuthP1(OTPmeServer1):
                                         verify_jwt_ag=False,
                                         redirect_challenge=redirect_challenge,
                                         redirect_response=redirect_response,
-                                        extra_amr=extra_amr)
+                                        extra_amr=extra_amr,
+                                        sso_challenge=sso_challenge)
         except Exception as e:
             log_msg = _("tiqr JWT authentication failed: {e}", log=True)[1]
             log_msg = log_msg.format(e=e)
@@ -3220,7 +3224,8 @@ class OTPmeAuthP1(OTPmeServer1):
                                     password=otp,
                                     otp_push_id=push_id,
                                     user_token=token,
-                                    allowed_token_types=_sso_allowed_token_types(user))
+                                    allowed_token_types=_sso_allowed_token_types(user),
+                                    sso_challenge=sso_challenge)
         except Exception as e:
             log_msg = _("Push token authentication failed: {e}", log=True)[1]
             log_msg = log_msg.format(e=e)
@@ -3644,7 +3649,8 @@ class OTPmeAuthP1(OTPmeServer1):
                                     jwt_reason=jwt_reason,
                                     verify_jwt_ag=False,
                                     redirect_challenge=redirect_challenge,
-                                    redirect_response=redirect_response)
+                                    redirect_response=redirect_response,
+                                    sso_challenge=sso_challenge)
         auth_status = auth_response['status']
         if not auth_status:
             status = False
@@ -3702,6 +3708,7 @@ class OTPmeAuthP1(OTPmeServer1):
                     'oidc_code_challenge_method': oidc_code_challenge_method,
                     'oidc_skip_backchannel_client': oidc_skip_backchannel_client,
                     'oidc_skip_backchannel'     : oidc_skip_backchannel,
+                    'sso_challenge'             : sso_challenge,
                 }
         # Token types a portal login may not use (sso_allow_totp).
         if client == config.sso_client_name \
@@ -4041,6 +4048,14 @@ class OTPmeAuthP1(OTPmeServer1):
                 status = status_codes.PERMISSION_DENIED
                 message = _("Access denied.")
                 return self.build_response(status, message)
+
+        # What binds the session of a portal login to its SSO JWT, see
+        # Session.set_sso_challenge(). Made here for every way to log in,
+        # whatever the portal sent. Not for a token_verify: the site that
+        # asks makes the session, and we sign the challenge it sent.
+        if client == config.sso_client_name \
+        and not command.startswith("token_verify") and not sso_logout:
+            sso_challenge = stuff.gen_secret(len=32)
 
         if command == "fido2_auth_begin":
             log_msg = _("Processing command fido2_auth_begin.", log=True)[1]

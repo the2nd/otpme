@@ -16,6 +16,7 @@ would set them for each other.
 """
 import os
 import ssl
+import time
 import signal
 
 from gunicorn.glogging import Logger
@@ -51,6 +52,11 @@ RESTD_WORKERS = 4
 # daemon (DAEMON_TERMINATE_WAIT in controld.py), see httpd.py.
 GUNICORN_STOP_TIMEOUT = 8
 GUNICORN_KILL_TIMEOUT = 2
+# How often we look whether gunicorn still runs, and how long after its
+# last start we wait with the next one. It gives up after 5 seconds if
+# its port is taken.
+GUNICORN_CHECK_INTERVAL = 5
+GUNICORN_RESTART_WAIT = 30
 
 def register():
     """ Register OTPme daemon. """
@@ -72,20 +78,86 @@ def worker_exit(_server, _worker):
 
 class RestDaemon(OTPmeDaemon):
     """ restd """
+    gunicorn_child = None
+    gunicorn_started = 0
+    cert_file = None
+    key_file = None
+    # For signal_handler(): what it must not interrupt.
+    starting = False
+    stopping = False
+    stop_requested = False
+
     def signal_handler(self, _signal, frame):
         """ Handle signals """
         if _signal != 15:
             if _signal != 2:
                 return
+        # A child that did not set its own handler yet.
+        if os.getpid() != self.pid:
+            return
+        # Ctrl-C comes twice: SIGINT from the terminal and SIGTERM from
+        # controld. The second one must not end us while the first one
+        # stops gunicorn: it was left behind that way and kept the port,
+        # so no restd after it could listen (2026-12-24).
+        if self.stopping:
+            return
+        # The same while it starts and we do not know its process yet.
+        if self.starting:
+            self.stop_requested = True
+            return
+        self.shutdown()
+        # SIGINT ends us too, a SIGTERM may have come and gone by now.
+        return super().signal_handler(signal.SIGTERM, frame)
+
+    def shutdown(self):
+        """ Stop gunicorn and remove what we made for it. """
+        self.stopping = True
         self.stop_gunicorn()
         self.remove_cert_files()
-        return super().signal_handler(_signal, frame)
+
+    def start_gunicorn(self):
+        """ Start gunicorn. A signal that comes meanwhile is handled
+        when we know the process, see signal_handler(). """
+        gunicorn_run = self.gunicorn_run
+
+        def run():
+            # Until gunicorn sets its own handlers SIGTERM ends it.
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            gunicorn_run()
+
+        self.gunicorn_started = time.monotonic()
+        self.starting = True
+        try:
+            self.gunicorn_child = multiprocessing.start_process(
+                                                name="gunicorn-restd",
+                                                target=run,
+                                                new_process_group=True)
+        finally:
+            self.starting = False
+            if self.stop_requested:
+                self.signal_handler(signal.SIGTERM, None)
+
+    def check_gunicorn(self):
+        """ Start gunicorn again if it is gone, e.g. because its port
+        was taken.
+
+        Done here and not by controld: we would have to end for that,
+        and controld waits for a daemon that does not answer. Nothing
+        else is done in that time, the floating IP included. """
+        child = self.gunicorn_child
+        if child is None or child.is_alive():
+            return
+        if time.monotonic() - self.gunicorn_started < GUNICORN_RESTART_WAIT:
+            return
+        log_msg = _("gunicorn is not running (exit code {code}), starting it again.", log=True)[1]
+        log_msg = log_msg.format(code=child.exitcode)
+        self.logger.critical(log_msg)
+        self.start_gunicorn()
 
     def stop_gunicorn(self):
         child = self.gunicorn_child
         if child is None:
             return
-        self.gunicorn_child = None
         try:
             child.terminate()
             child.join(timeout=GUNICORN_STOP_TIMEOUT)
@@ -100,6 +172,8 @@ class RestDaemon(OTPmeDaemon):
             log_msg = _("Error stopping gunicorn: {error}", log=True)[1]
             log_msg = log_msg.format(error=e)
             self.logger.warning(log_msg)
+        # Not before it is gone, see signal_handler().
+        self.gunicorn_child = None
 
     def remove_cert_files(self):
         for x in (self.cert_file, self.key_file):
@@ -120,35 +194,40 @@ class RestDaemon(OTPmeDaemon):
             raise OTPmeException(msg) from e
         return own_site.rest_cert, own_site.rest_key
 
-    def write_cert_files(self):
+    def write_cert_files(self, ssl_cert, ssl_key):
         """ The REST cert and key of the site for gunicorn. The key
-        encrypted with a passphrase only we know, like httpd does. """
-        ssl_key = SSLCert(key=self.ssl_key).encrypt_key(passphrase=self.key_pass)
-        for path, content in ((self.cert_file, self.ssl_cert),
-                            (self.key_file, ssl_key)):
-            tmp = f"{path}.new"
-            fd = open(tmp, "w")
-            try:
-                filetools.set_fs_permissions(path=tmp, mode=0o600,
-                                            recursive=False)
-                if self.user or self.group:
-                    filetools.set_fs_ownership(path=tmp,
-                                            user=self.user,
-                                            group=self.group,
-                                            recursive=False)
-                fd.write(content)
-                fd.flush()
-                os.fsync(fd.fileno())
-            finally:
-                fd.close()
-            os.replace(tmp, path)
+        encrypted with a passphrase only we know, like httpd does.
+
+        Both are written before the first one is put in place: a new
+        certificate next to the old key is a pair no worker can load. """
+        ssl_key = SSLCert(key=ssl_key).encrypt_key(passphrase=self.key_pass)
+        new_files = []
+        try:
+            for path, content in ((self.cert_file, ssl_cert),
+                                (self.key_file, ssl_key)):
+                tmp = f"{path}.new"
+                new_files.append((tmp, path))
+                with open(tmp, "w") as fd:
+                    filetools.set_fs_permissions(path=tmp, mode=0o600,
+                                                recursive=False)
+                    if self.user or self.group:
+                        filetools.set_fs_ownership(path=tmp,
+                                                user=self.user,
+                                                group=self.group,
+                                                recursive=False)
+                    fd.write(content)
+                    fd.flush()
+                    os.fsync(fd.fileno())
+            for tmp, path in new_files:
+                os.replace(tmp, path)
+        finally:
+            for tmp, _path in new_files:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
 
     def _run(self, **kwargs):
         """ Start daemon loop. """
         self.logger = log.setup_logger(pid=True)
-        self.gunicorn_child = None
-        self.cert_file = None
-        self.key_file = None
         # Sets self.listen_sockets.
         self.configure()
 
@@ -164,7 +243,7 @@ class RestDaemon(OTPmeDaemon):
         self.key_pass = stuff.gen_secret(len=32).encode()
         self.cert_file = os.path.join(config.tmp_dir, f"{stuff.gen_secret(len=32)}-restd-cert.pem")
         self.key_file = os.path.join(config.tmp_dir, f"{stuff.gen_secret(len=32)}-restd-key.pem")
-        self.write_cert_files()
+        self.write_cert_files(self.ssl_cert, self.ssl_key)
 
         cert_file = self.cert_file
         key_file = self.key_file
@@ -210,6 +289,12 @@ class RestDaemon(OTPmeDaemon):
         for x in self.listen_sockets:
             binds.append(x)
 
+        def when_ready(_server):
+            # Said by gunicorn, when it has the port.
+            log_msg = _("REST API listening on: {sockets}", log=True)[1]
+            log_msg = log_msg.format(sockets=", ".join(binds))
+            daemon_logger.info(log_msg)
+
         options = {
             'bind': binds,
             'workers': RESTD_WORKERS,
@@ -230,18 +315,14 @@ class RestDaemon(OTPmeDaemon):
             'group': self.group,
             'proc_name': 'otpme-restd',
             'logger_class': CustomLogger,
+            'when_ready': when_ready,
             'post_fork': post_fork,
             'worker_exit': worker_exit,
         }
 
         from otpme.lib.rest.app import app
-        gunicorn_app = GunicornApp(app, options)
-        self.gunicorn_child = multiprocessing.start_process(name="gunicorn-restd",
-                                                target=gunicorn_app.run,
-                                                new_process_group=True)
-        log_msg = _("REST API listening on: {sockets}", log=True)[1]
-        log_msg = log_msg.format(sockets=", ".join(binds))
-        self.logger.info(log_msg)
+        self.gunicorn_run = GunicornApp(app, options).run
+        self.start_gunicorn()
 
         self.__run()
 
@@ -258,16 +339,21 @@ class RestDaemon(OTPmeDaemon):
             return False
         if ssl_cert == self.ssl_cert and ssl_key == self.ssl_key:
             return True
-        self.ssl_cert = ssl_cert
-        self.ssl_key = ssl_key
         try:
-            self.write_cert_files()
-            os.kill(self.gunicorn_child.pid, signal.SIGHUP)
+            self.write_cert_files(ssl_cert, ssl_key)
+            # One that is gone reads the files when it is started again,
+            # see check_gunicorn().
+            if self.gunicorn_child.is_alive():
+                os.kill(self.gunicorn_child.pid, signal.SIGHUP)
         except Exception as e:
             log_msg = _("Certificate reload failed: {error}", log=True)[1]
             log_msg = log_msg.format(error=e)
             self.logger.critical(log_msg, exc_info=True)
             return False
+        # Not before it worked: the next reload compares with these, and
+        # tries again if they are the old ones.
+        self.ssl_cert = ssl_cert
+        self.ssl_key = ssl_key
         return True
 
     def __run(self):
@@ -280,10 +366,13 @@ class RestDaemon(OTPmeDaemon):
 
         while True:
             try:
+                self.check_gunicorn()
                 try:
                     sender, \
                     daemon_command, \
-                    data = self.comm_handler.recv()
+                    data = self.comm_handler.recv(timeout=GUNICORN_CHECK_INTERVAL)
+                except TimeoutReached:
+                    continue
                 except ExitOnSignal:
                     break
                 except Exception as e:
@@ -312,5 +401,4 @@ class RestDaemon(OTPmeDaemon):
                 log_msg = _("Unhandled error in restd: {error}", log=True)[1]
                 log_msg = log_msg.format(error=e)
                 self.logger.critical(log_msg)
-        self.stop_gunicorn()
-        self.remove_cert_files()
+        self.shutdown()

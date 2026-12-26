@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2014 the2nd <the2nd@otpme.org>
+import gc
 import os
 import sys
 import pwd
@@ -96,6 +97,25 @@ def register_at_exit(method):
         return
     exit_methods.append(method)
     atexit.register(method)
+
+def freeze_objects():
+    """ Keep the garbage collector away from all objects we have now.
+
+    Call this in a process that is about to fork, once everything the
+    children need is loaded. A child shares the memory of its parent
+    until one of them writes to it, and the garbage collector writes to
+    every object it looks at. So the first full collection, no matter
+    on which side, made a copy of nearly all of it: about 48 MB for
+    each child, with 3 MB left when the objects are frozen.
+
+    It has to be the parent: freezing in the child does not help while
+    the parent goes on collecting.
+
+    Frozen objects are still freed when nothing refers to them anymore.
+    Only reference cycles among them stay, that is why we collect first.
+    """
+    gc.collect()
+    gc.freeze()
 
 def register_atfork_method(method):
     global atfork_methods

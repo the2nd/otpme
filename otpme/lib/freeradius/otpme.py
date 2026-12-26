@@ -478,8 +478,11 @@ def authenticate(authData):
                 log_msg = log_msg.format(auth_type=auth_type, username=username, nasid=nasid, client_ip=client_ip, vlan=vlan)
                 logger.info(log_msg)
 
-                # Cache auth request.
-                if cache_auth:
+                # Cache auth request. Only one authd answered: an answer
+                # from the cache has no session, and adding it again took
+                # the session out of the entry (so a deleted one did not
+                # end it any more) and started its time anew.
+                if cache_auth and do_auth:
                     auth_cache.add(auth_client['name'], username, password, session_uuid)
 
                 # Set return code.

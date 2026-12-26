@@ -3288,14 +3288,11 @@ class ClusterDaemon(OTPmeDaemon):
                 if preferred_master_node == self.host_name:
                     is_preferred_master_node = True
 
-            if current_master_node == new_master_node:
-                if is_preferred_master_node:
-                    if self.preferred_master_node_set:
-                        time.sleep(quorum_check_interval)
-                        continue
-                else:
-                    time.sleep(quorum_check_interval)
-                    continue
+            if self.master_role_settled(current_master_node,
+                                        new_master_node,
+                                        is_preferred_master_node):
+                time.sleep(quorum_check_interval)
+                continue
 
             while True:
                 cluster_journal_files = self.get_cluster_in_journal()
@@ -3322,6 +3319,26 @@ class ClusterDaemon(OTPmeDaemon):
                 self.logger.critical(log_msg)
 
             time.sleep(quorum_check_interval)
+
+    def master_role_settled(self, current_master_node, new_master_node,
+        is_preferred_master_node):
+        """ Whether an election left the master role where it is, and
+        nothing is to be done.
+
+        The preferred master node goes on if another node holds the role,
+        to ask for it. Not if it holds the role itself: elected before
+        the cluster was ready, it went through switch_master_node() once
+        more in the next round, from itself to itself, and idled, racd
+        and restd were started a second time (2026-12-24). """
+        if current_master_node != new_master_node:
+            return False
+        if not is_preferred_master_node:
+            return True
+        if new_master_node == self.host_name:
+            if config.cluster_status:
+                self.preferred_master_node_set = True
+            return True
+        return self.preferred_master_node_set
 
     def ask_for_master_role(self, master_node):
         """ Ask the node that holds the master role to hand it over.

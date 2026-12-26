@@ -5662,7 +5662,22 @@ class BackupClient:
 
             # Fast path: if ctime unchanged, nothing has changed at all
             prev_ctime = self._prev_ctime(enc_rel) if prev_snap else None
-            if prev_ctime is not None and prev_ctime == st.st_ctime:
+            unchanged = prev_ctime is not None and prev_ctime == st.st_ctime
+            # But which path of an inode has the content can change with
+            # the same ctime: the directory of the first one was renamed,
+            # moved away or is excluded now. The old entry of another
+            # path then named a file that is not in this snapshot, and
+            # the content was lost, without a word. So a hardlink is
+            # written anew with the path that has it now, and the first
+            # path is taken over only if it had the content before.
+            if unchanged and entry_type == "hardlink":
+                unchanged = False
+            if unchanged and entry_type == "file" and st.st_nlink > 1:
+                prev = self.server.get_entry_full(prev_snap, enc_rel)
+                # Only a file has a file_size, in both modes.
+                if not prev or "file_size" not in prev:
+                    unchanged = False
+            if unchanged:
                 is_dir = (entry_type == "dir")
                 if entry_type == "file":
                     if st.st_nlink > 1:
@@ -5722,8 +5737,6 @@ class BackupClient:
                     dir_entries.append((rel, enc_rel, meta))
 
                 elif entry_type == "file":
-                    if st.st_nlink > 1:
-                        seen_inodes[ino_key] = enc_rel
                     file_count += 1
                     blocks = []
 
@@ -5770,9 +5783,7 @@ class BackupClient:
                         # Removed while we read it: not a file of this
                         # snapshot, the same as one gone before. Not a
                         # half one either. A hardlink to it found later
-                        # is the file then.
-                        if seen_inodes.get(ino_key) == enc_rel:
-                            del seen_inodes[ino_key]
+                        # is the file then (see seen_inodes below).
                         file_count -= 1
                         total_bytes -= read_bytes
                         self.logger.debug("Removed while it was read: %s", fpath)
@@ -5804,9 +5815,20 @@ class BackupClient:
                         meta["chunk_hashes"] = [block.hash() for block in blocks]
                         self.server.write_entry(snap_name, enc_rel, meta)
                         store_meta(enc_rel, meta, fpath)
+                    # Not before it is in the snapshot: one that could
+                    # not be opened, or was gone by then, is no target
+                    # for the hardlinks to come.
+                    if st.st_nlink > 1:
+                        seen_inodes[ino_key] = enc_rel
 
+                # The entries below are written anew whenever the ctime
+                # changed. They used to link the tree/ entry of the
+                # previous snapshot if the owner was the same, and that
+                # entry holds the type and the target: a symlink with a
+                # new target, a hardlink to another file or a file that
+                # is a symlink now were the old thing in tree mode, for
+                # a mount (the index, which a restore reads, was right).
                 elif entry_type == "symlink":
-                    prev = self.server.get_entry_full(prev_snap, enc_rel) if prev_snap else None
                     meta = {
                         "type": "symlink",
                         "mode": mode,
@@ -5816,19 +5838,11 @@ class BackupClient:
                         "xattrs": entry_xattrs,
                         "symlink_target": self.encrypt_symlink_target(os.readlink(fpath)),
                     }
-                    if (prev
-                            and prev["uid"] == st.st_uid
-                            and prev["gid"] == st.st_gid
-                            and self.server.link_entry(prev_snap, snap_name, enc_rel,
-                                                        is_dir=False, meta=meta)):
-                        pass
-                    else:
-                        self.server.write_entry(snap_name, enc_rel, meta)
-                        if repo_mode != "pack":
-                            store_meta(enc_rel, meta, fpath)
+                    self.server.write_entry(snap_name, enc_rel, meta)
+                    if repo_mode != "pack":
+                        store_meta(enc_rel, meta, fpath)
 
                 elif entry_type == "hardlink":
-                    prev = self.server.get_entry_full(prev_snap, enc_rel) if prev_snap else None
                     meta = {
                         "type": "hardlink",
                         "link_target": seen_inodes[ino_key],
@@ -5838,20 +5852,11 @@ class BackupClient:
                         "ctime": st.st_ctime,
                         "xattrs": entry_xattrs,
                     }
-                    if (prev
-                            and prev["uid"] == st.st_uid
-                            and prev["gid"] == st.st_gid
-                            and self.server.link_entry(prev_snap, snap_name, enc_rel,
-                                                        is_dir=False, meta=meta)):
-                        pass
-                    else:
-                        self.server.write_entry(snap_name, enc_rel, meta)
-                        if repo_mode != "pack":
-                            store_meta(enc_rel, meta, fpath)
-                    continue
+                    self.server.write_entry(snap_name, enc_rel, meta)
+                    if repo_mode != "pack":
+                        store_meta(enc_rel, meta, fpath)
 
                 elif entry_type in ("blockdev", "chardev"):
-                    prev = self.server.get_entry_full(prev_snap, enc_rel) if prev_snap else None
                     meta = {
                         "type": entry_type,
                         "mode": mode,
@@ -5862,20 +5867,11 @@ class BackupClient:
                         "devmajor": os.major(st.st_rdev),
                         "devminor": os.minor(st.st_rdev),
                     }
-                    if (prev
-                            and prev["uid"] == st.st_uid
-                            and prev["gid"] == st.st_gid
-                            and stat.S_IMODE(prev["mode"]) == stat.S_IMODE(mode)
-                            and self.server.link_entry(prev_snap, snap_name, enc_rel,
-                                                        is_dir=False, meta=meta)):
-                        pass
-                    else:
-                        self.server.write_entry(snap_name, enc_rel, meta)
-                        if repo_mode != "pack":
-                            store_meta(enc_rel, meta, fpath)
+                    self.server.write_entry(snap_name, enc_rel, meta)
+                    if repo_mode != "pack":
+                        store_meta(enc_rel, meta, fpath)
 
                 elif entry_type in ("fifo", "socket"):
-                    prev = self.server.get_entry_full(prev_snap, enc_rel) if prev_snap else None
                     meta = {
                         "type": entry_type,
                         "mode": mode,
@@ -5884,17 +5880,9 @@ class BackupClient:
                         "ctime": st.st_ctime,
                         "xattrs": entry_xattrs,
                     }
-                    if (prev
-                            and prev["uid"] == st.st_uid
-                            and prev["gid"] == st.st_gid
-                            and stat.S_IMODE(prev["mode"]) == stat.S_IMODE(mode)
-                            and self.server.link_entry(prev_snap, snap_name, enc_rel,
-                                                        is_dir=False, meta=meta)):
-                        pass
-                    else:
-                        self.server.write_entry(snap_name, enc_rel, meta)
-                        if repo_mode != "pack":
-                            store_meta(enc_rel, meta, fpath)
+                    self.server.write_entry(snap_name, enc_rel, meta)
+                    if repo_mode != "pack":
+                        store_meta(enc_rel, meta, fpath)
 
             except FileNotFoundError as exc:
                 # Removed while the backup ran.
